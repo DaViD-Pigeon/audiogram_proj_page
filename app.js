@@ -23,11 +23,12 @@ copyCitation.onclick = async () => {
 }
 
 $('#toplink').onclick=()=>window.scrollTo({top:0,behavior:'smooth'})
+const overviewPath=$('.figure img').getAttribute('src')
 $('#figures').onclick=e=>{
   const key=e.target.dataset.fig
   if(!key)return
   for(const b of $('#figures').children)b.setAttribute('aria-pressed',String(b===e.target))
-  const path='assets/'+key+'.png'
+  const path=key==='overview'?overviewPath:'assets/teaser.png'
   $('.figure').href=path
   $('.figure img').src=path
   $('.figure img').alt=key==='overview'?'Acoustic interfaces and task distribution':'Sample results and frontier model comparison'
