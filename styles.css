@@ -145,6 +145,29 @@ sup{line-height:0;font-size:.72em;font-weight:650;color:var(--purple)}
 #copy-citation:hover{background:var(--tint)}
 @media(max-width:760px){.citation-box{padding-top:56px}}
 .results{max-width:1200px}
+.demo-links{display:grid;grid-template-columns:1fr 1fr;align-items:stretch;gap:18px;margin-top:26px}
+.demo-link{
+  display:flex;align-items:center;gap:17px;padding:18px 23px;text-align:left;
+  color:#5144bd;border-radius:14px;border:1px solid #dcd7fa;background:linear-gradient(105deg,#f3f0ff,#fafaff)
+}
+.demo-link[href="#reading"]{color:#066f8d;border-color:#c6e6ef;background:linear-gradient(105deg,#ecf9fc,#f8fdfe)}
+.demo-link svg{width:34px;flex-shrink:0;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.demo-link b{font-size:19px;letter-spacing:-.55px}
+.demo-link small{display:block;text-wrap:balance;color:#425371;font-size:14px;line-height:1.5;letter-spacing:-.13px;margin-top:2px}
+.demo-link .demo-arrow{margin-left:auto;width:21px;stroke-width:2}
+.demo-link:is(:hover,:focus-visible){border-color:currentColor}
+@media(max-width:1060px){
+  .demo-link{padding:16px;gap:12px}
+  .demo-link b{font-size:17px}
+  .demo-link small{font-size:13px}
+  .demo-link svg{width:28px}
+}
+@media(max-width:750px){
+  .demo-links{grid-template-columns:1fr;gap:10px;margin-top:18px}
+  .demo-link{padding:12px 15px}
+  .demo-link small{line-height:1.35}
+  .demo-link .demo-arrow{width:18px}
+}
 .tablebox{
   overflow:auto;max-height:min(82vh,1120px);scroll-margin-top:90px;
   border:1px solid var(--line);border-radius:14px;margin:0 0 14px;scrollbar-width:thin
@@ -165,6 +188,17 @@ sup{line-height:0;font-size:.72em;font-weight:650;color:var(--purple)}
 .board [aria-sort=descending] button::after{content:'▼';color:var(--purple)}
 .board thead button:hover,.board thead [aria-sort=ascending],.board thead [aria-sort=descending]{color:var(--purple)}
 .board [scope=colgroup]{text-align:center;padding:10px 8px}
+#leader [scope=colgroup]{padding:0}
+#leader [scope=colgroup] a{display:block;padding:10px 8px;outline-offset:-4px}
+#leader [scope=colgroup] a span::after{content:" →";letter-spacing:0;font-weight:700}
+#leader [scope=colgroup] a:is(:hover,:focus-visible) span{box-shadow:0 0 0 1px currentColor}
+@media(max-width:650px){
+  /* Keep the group link in view beside the pinned rank and model columns. */
+  #leader [scope=colgroup] a span{
+    position:sticky;left:12rem;right:8px;display:inline-block;vertical-align:middle;
+    max-width:calc(100vw - 226px);white-space:normal;text-wrap:balance;line-height:1.35;letter-spacing:.04em
+  }
+}
 .board [scope=colgroup] span{
   font:500 10px/1.6 var(--mono);text-transform:uppercase;letter-spacing:.12em;
   padding:2px 7px;border-radius:4px;background:#eae6fd;color:#473c9c

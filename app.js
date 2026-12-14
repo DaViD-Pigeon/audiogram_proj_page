@@ -70,8 +70,8 @@ function leaderboard(rows) {
       }).join('')}</tr>`).join('')
     $('#leader').innerHTML=`<table class="board"><thead><tr>
       ${columns.slice(0,2).map(heading).join('')}
-      <th colspan="7" scope="colgroup"><span>Writing · Generation</span></th>
-      <th colspan="7" scope="colgroup"><span>Reading · Understanding</span></th></tr>
+      <th colspan="7" scope="colgroup"><a href="#writing"><span>Writing · Generation</span></a></th>
+      <th colspan="7" scope="colgroup"><a href="#reading"><span>Reading · Understanding</span></a></th></tr>
       <tr>${columns.slice(2).map((c,i)=>heading(c,i+2)).join('')}</tr>
       </thead><tbody>${rowHTML}</tbody>
       <tfoot><tr><td>–</td><th scope="row">Ground truth</th>
