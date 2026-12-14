@@ -1,0 +1,418 @@
+def _smooth_1d(arr, passes=1, pad_mode="edge"):
+    out = arr.astype(np.float64, copy=True)
+    for _ in range(passes):
+        if pad_mode == "zero":
+            p = np.pad(out, (1, 1), mode="constant", constant_values=0.0)
+        else:
+            p = np.pad(out, (1, 1), mode="edge")
+        out = 0.25 * p[:-2] + 0.5 * p[1:-1] + 0.25 * p[2:]
+    return out
+
+
+def _smooth_2d(arr, passes=2):
+    out = arr.astype(np.float64, copy=True)
+    for _ in range(passes):
+        pf = np.pad(out, ((1, 1), (0, 0)), mode="edge")
+        out = 0.25 * pf[:-2, :] + 0.5 * pf[1:-1, :] + 0.25 * pf[2:, :]
+        pt = np.pad(out, ((0, 0), (1, 1)), mode="edge")
+        out = 0.25 * pt[:, :-2] + 0.5 * pt[:, 1:-1] + 0.25 * pt[:, 2:]
+    return out
+
+
+def _pole_mag(f, fc, bw):
+    f2 = f * f
+    fc2 = fc * fc
+    num = fc2 + 0.25 * bw * bw
+    den = np.sqrt((fc2 - f2) ** 2 + (bw * f) ** 2)
+    return num / np.maximum(den, 1e-6)
+
+
+def _tract_mag(f, f1, f2, f3, b1, b2, b3, nasal):
+    h = _pole_mag(f, f1, b1)
+    h = h * _pole_mag(f, f2, b2)
+    h = h * _pole_mag(f, f3, b3)
+    h = h * _pole_mag(f, 3480.0, 210.0)
+    h = h * _pole_mag(f, 4450.0, 280.0)
+    fz = 1150.0
+    bz = 350.0
+    f2_sq = f * f
+    fz2 = fz * fz
+    z_mag = np.sqrt((f2_sq - fz2) ** 2 + (bz * f) ** 2) / (f2_sq + fz2)
+    return h * ((1.0 - nasal) + nasal * z_mag)
+
+
+def _pair(val):
+    if isinstance(val, tuple):
+        return float(val[0]), float(val[1])
+    v = float(val)
+    return v, v
+
+
+def _make_speckle(n_bins, n_frames):
+    k_idx = np.arange(n_bins, dtype=np.float64)[:, None]
+    t_idx = np.arange(n_frames, dtype=np.float64)[None, :]
+    p1 = np.sin(
+        k_idx * 12.9898 + t_idx * 78.233 + np.sin(k_idx * 0.73 + t_idx * 0.41) * 19.31
+    ) * 43758.5453
+    u1 = (p1 - np.floor(p1)) * 2.0 - 1.0
+    p2 = np.sin(
+        k_idx * 45.164 + t_idx * 93.719 + np.cos(k_idx * 0.59 - t_idx * 0.83) * 23.17
+    ) * 31415.9265
+    u2 = (p2 - np.floor(p2)) * 2.0 - 1.0
+    s1 = _smooth_2d(u1, passes=2)
+    s2 = _smooth_2d(u2, passes=2)
+    mag = np.sqrt(s1 * s1 + s2 * s2)
+    rms = np.sqrt(np.mean(mag * mag))
+    return np.clip(mag / np.maximum(rms, 1e-9), 0.2, 2.6)
+
+
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    n_bins = 513
+    hop_ms = 4.0
+    win_sec = 400.0 / sr
+    parseval_norm = 76800.0
+
+    freqs = np.arange(n_bins, dtype=np.float64) * (sr / n_fft)
+
+    MODE_NONE = 0
+    MODE_ASP = 1
+    MODE_S = 2
+    MODE_F = 3
+    MODE_V = 4
+    MODE_DH = 5
+    MODE_PB = 6
+    MODE_TB = 7
+    MODE_DB = 8
+    MODE_KM = 9
+    MODE_KF = 10
+
+    # Segment fields:
+    # (dur_ms, f1, f2, f3, f0, v_rms, v_lpf, nasal, n_rms, n_mode, breath)
+    segs = [
+        # Leading silence
+        (160, 500, 1450, 2450, 114, 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+
+        # "and" /ae n d/
+        (80, (660, 690), (1700, 1740), (2450, 2480), (114, 118), (0.12, 0.14), 4200, 0.15, 0.0, MODE_NONE, 0.010),
+        (60, (280, 270), (1520, 1580), (2480, 2520), (118, 116), (0.085, 0.075), 2200, 1.0, 0.0, MODE_NONE, 0.004),
+        (24, (270, 260), (1650, 1720), (2520, 2550), (115, 114), 0.038, 260, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (260, 320), (1750, 1450), (2550, 2450), (116, 118), 0.025, 450, 0.0, (0.042, 0.014), MODE_DB, 0.0),
+
+        # "pull" /p_h U l/
+        (48, (350, 260), (1200, 750), (2400, 2250), (122, 128), 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (260, 300), (750, 820), (2250, 2280), (132, 132), 0.0, 4200, 0.0, (0.056, 0.024), MODE_PB, 0.0),
+        (40, (310, 440), (830, 1020), (2280, 2360), (133, 132), 0.0, 4200, 0.0, (0.032, 0.014), MODE_ASP, 0.0),
+        (108, (450, 470), (1050, 1040), (2380, 2420), (133, 128), (0.17, 0.18), 4200, 0.0, 0.0, MODE_NONE, 0.012),
+        (84, (470, 450), (920, 820), (2550, 2680), (126, 120), (0.13, 0.11), 3800, 0.0, 0.0, MODE_NONE, 0.008),
+
+        # "your" /j U r/
+        (60, (310, 300), (2180, 2220), (2880, 2920), (118, 118), (0.11, 0.13), 4200, 0.0, 0.0, MODE_NONE, 0.008),
+        (60, (460, 490), (1120, 980), (2280, 1980), (118, 115), (0.14, 0.14), 4200, 0.0, 0.0, MODE_NONE, 0.010),
+        (68, (480, 460), (1160, 1240), (1720, 1620), (115, 113), (0.13, 0.11), 4000, 0.0, 0.0, MODE_NONE, 0.008),
+
+        # "polka-" /p_h oU l k @/
+        (56, (440, 260), (1100, 720), (1850, 2250), (120, 130), 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (260, 300), (720, 780), (2250, 2300), (134, 134), 0.0, 4200, 0.0, (0.056, 0.024), MODE_PB, 0.0),
+        (44, (320, 480), (800, 890), (2320, 2390), (135, 134), 0.0, 4200, 0.0, (0.032, 0.014), MODE_ASP, 0.0),
+        (56, (500, 490), (910, 870), (2400, 2390), (135, 132), (0.18, 0.18), 4200, 0.0, 0.0, MODE_NONE, 0.012),
+        (56, (490, 390), (870, 780), (2390, 2360), (132, 126), (0.17, 0.15), 4200, 0.0, 0.0, MODE_NONE, 0.010),
+        (60, (440, 460), (820, 840), (2600, 2680), (124, 120), (0.12, 0.10), 3800, 0.0, 0.0, MODE_NONE, 0.007),
+        (52, (420, 300), (1050, 1400), (2500, 2180), (118, 118), 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (300, 340), (1400, 1420), (2180, 2240), (120, 119), 0.0, 4200, 0.0, (0.058, 0.024), MODE_KM, 0.0),
+        (24, (350, 480), (1420, 1450), (2260, 2420), (119, 118), 0.0, 4200, 0.0, (0.026, 0.011), MODE_ASP, 0.0),
+        (60, (510, 500), (1450, 1480), (2450, 2470), (118, 115), (0.12, 0.11), 4200, 0.0, 0.0, MODE_NONE, 0.008),
+
+        # "dotted" /d A t I d/
+        (44, (450, 260), (1580, 1780), (2480, 2600), (116, 120), 0.044, 260, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (280, 500), (1780, 1460), (2600, 2520), (124, 128), 0.055, 1400, 0.0, (0.052, 0.020), MODE_DB, 0.0),
+        (124, (680, 730), (1160, 1120), (2460, 2480), (129, 124), (0.18, 0.17), 4200, 0.0, 0.0, MODE_NONE, 0.012),
+        (44, (620, 280), (1380, 1800), (2500, 2600), (120, 118), 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (280, 320), (1800, 1840), (2600, 2590), (118, 117), 0.0, 4200, 0.0, (0.062, 0.026), MODE_TB, 0.0),
+        (20, (330, 400), (1840, 1870), (2590, 2580), (116, 115), 0.0, 4200, 0.0, (0.024, 0.010), MODE_ASP, 0.0),
+        (72, (420, 410), (1880, 1860), (2580, 2580), (115, 111), (0.13, 0.11), 4200, 0.0, 0.0, MODE_NONE, 0.008),
+        (40, (380, 260), (1840, 1780), (2580, 2600), (110, 108), 0.040, 260, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (260, 300), (1780, 1820), (2600, 2620), (109, 110), 0.032, 450, 0.0, (0.048, 0.016), MODE_DB, 0.0),
+
+        # "keister" /k_h i: s t @r/
+        (56, (280, 260), (1950, 2320), (2650, 2880), (118, 130), 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+        (16, (260, 270), (2320, 2300), (2880, 2920), (134, 135), 0.0, 4200, 0.0, (0.068, 0.028), MODE_KF, 0.0),
+        (44, (270, 290), (2300, 2280), (2920, 2970), (135, 134), 0.0, 4200, 0.0, (0.036, 0.015), MODE_ASP, 0.0),
+        (128, (290, 295), (2280, 2250), (2980, 2950), (135, 128), (0.16, 0.15), 4200, 0.0, 0.0, MODE_NONE, 0.012),
+        (116, (290, 280), (2100, 1800), (2850, 2650), (122, 118), 0.0, 4200, 0.0, (0.075, 0.075), MODE_S, 0.0),
+        (56, (280, 280), (1800, 1750), (2600, 2300), (116, 116), 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (280, 340), (1750, 1620), (2300, 2050), (118, 117), 0.0, 4200, 0.0, (0.068, 0.026), MODE_TB, 0.0),
+        (16, (360, 460), (1580, 1400), (2000, 1720), (117, 116), 0.0, 4200, 0.0, (0.022, 0.010), MODE_ASP, 0.0),
+        (112, (480, 485), (1360, 1340), (1640, 1620), (116, 111), (0.13, 0.11), 4000, 0.0, 0.0, MODE_NONE, 0.008),
+
+        # "out" /aU t/
+        (72, (720, 740), (1260, 1180), (2450, 2440), (122, 125), (0.16, 0.17), 4200, 0.0, 0.0, MODE_NONE, 0.011),
+        (76, (720, 410), (1160, 830), (2430, 2350), (124, 116), (0.16, 0.13), 4200, 0.0, 0.0, MODE_NONE, 0.010),
+        (44, (400, 280), (960, 1720), (2380, 2560), (114, 112), 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (280, 340), (1720, 1580), (2560, 2520), (113, 112), 0.0, 4200, 0.0, (0.060, 0.024), MODE_TB, 0.0),
+        (12, (360, 480), (1540, 1380), (2500, 2460), (112, 112), 0.0, 4200, 0.0, (0.018, 0.006), MODE_ASP, 0.0),
+
+        # "of" /V v/
+        (68, (590, 580), (1260, 1220), (2450, 2450), (112, 110), (0.12, 0.11), 4200, 0.0, 0.0, MODE_NONE, 0.008),
+        (60, (440, 420), (1200, 1280), (2450, 2480), (110, 108), (0.060, 0.055), 520, 0.0, (0.024, 0.024), MODE_V, 0.0),
+
+        # "the" /D @/
+        (44, (420, 440), (1420, 1480), (2480, 2480), (108, 108), (0.058, 0.060), 540, 0.0, (0.022, 0.022), MODE_DH, 0.0),
+        (60, (500, 510), (1450, 1420), (2460, 2450), (109, 108), (0.11, 0.10), 4200, 0.0, 0.0, MODE_NONE, 0.008),
+
+        # "fire." /f aI @r/
+        (100, (500, 600), (1320, 1180), (2450, 2450), (116, 126), 0.0, 4200, 0.0, (0.042, 0.042), MODE_F, 0.0),
+        (88, (720, 740), (1180, 1320), (2450, 2480), (128, 132), (0.18, 0.18), 4200, 0.0, 0.0, MODE_NONE, 0.012),
+        (84, (720, 410), (1340, 2080), (2480, 2680), (131, 118), (0.17, 0.15), 4200, 0.0, 0.0, MODE_NONE, 0.011),
+        (168, (470, 490), (1780, 1340), (1850, 1600), (116, 88), (0.14, 0.05), 3900, 0.0, 0.0, MODE_NONE, 0.009),
+
+        # Period pause
+        (340, 480, 1400, 2450, 110, 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+
+        # "You..." /j u:/
+        (80, (295, 300), (2280, 2120), (2950, 2860), (124, 128), (0.11, 0.15), 4200, 0.0, 0.0, MODE_NONE, 0.010),
+        (76, (300, 310), (2080, 900), (2820, 2320), (128, 122), (0.16, 0.16), 4200, 0.0, 0.0, MODE_NONE, 0.011),
+        (160, (310, 320), (900, 850), (2320, 2280), (122, 116), (0.15, 0.06), 4000, 0.0, 0.0, MODE_NONE, 0.010),
+
+        # Ellipsis pause
+        (348, 350, 1450, 2450, 122, 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+
+        # "need" /n i: d/
+        (72, (270, 270), (1560, 1620), (2520, 2580), (126, 130), (0.075, 0.088), 2200, 1.0, 0.0, MODE_NONE, 0.004),
+        (132, (290, 295), (2280, 2240), (2980, 2940), (132, 124), (0.16, 0.15), 4200, 0.0, 0.0, MODE_NONE, 0.012),
+        (44, (290, 260), (2050, 1780), (2780, 2600), (120, 116), 0.042, 260, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (260, 340), (1780, 1650), (2600, 2540), (116, 115), 0.036, 480, 0.0, (0.052, 0.018), MODE_DB, 0.0),
+
+        # "a" /@/
+        (80, (510, 500), (1460, 1420), (2460, 2440), (115, 113), (0.12, 0.11), 4200, 0.0, 0.0, MODE_NONE, 0.008),
+
+        # "partner." /p_h A r t n @r/
+        (60, (480, 270), (1320, 780), (2400, 2250), (118, 128), 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (280, 320), (780, 840), (2250, 2280), (131, 131), 0.0, 4200, 0.0, (0.056, 0.024), MODE_PB, 0.0),
+        (44, (340, 660), (860, 1080), (2300, 2380), (131, 130), 0.0, 4200, 0.0, (0.034, 0.015), MODE_ASP, 0.0),
+        (108, (720, 700), (1100, 1120), (2380, 2200), (130, 123), (0.18, 0.17), 4200, 0.0, 0.0, MODE_NONE, 0.012),
+        (76, (520, 480), (1200, 1260), (1720, 1620), (122, 116), (0.15, 0.13), 4000, 0.0, 0.0, MODE_NONE, 0.009),
+        (56, (440, 280), (1380, 1750), (1800, 2450), (114, 112), 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+        (12, (280, 280), (1750, 1680), (2450, 2460), (112, 111), 0.0, 4200, 0.0, (0.062, 0.024), MODE_TB, 0.0),
+        (16, (280, 275), (1660, 1580), (2460, 2460), (111, 110), 0.0, 4200, 0.0, (0.020, 0.008), MODE_ASP, 0.0),
+        (68, (275, 275), (1520, 1480), (2450, 2350), (110, 107), (0.080, 0.075), 2200, 1.0, 0.0, MODE_NONE, 0.004),
+        (156, (480, 490), (1360, 1330), (1650, 1600), (106, 86), (0.13, 0.04), 3900, 0.0, 0.0, MODE_NONE, 0.008),
+
+        # Trailing silence
+        (200, 490, 1350, 2450, 86, 0.0, 4200, 0.0, 0.0, MODE_NONE, 0.0),
+    ]
+
+    frame_counts = [max(1, int(round(s[0] / hop_ms))) for s in segs]
+    n_frames = sum(frame_counts)
+
+    f1_t = np.zeros(n_frames, dtype=np.float64)
+    f2_t = np.zeros(n_frames, dtype=np.float64)
+    f3_t = np.zeros(n_frames, dtype=np.float64)
+    f0_t = np.zeros(n_frames, dtype=np.float64)
+    v_rms_t = np.zeros(n_frames, dtype=np.float64)
+    v_lpf_t = np.zeros(n_frames, dtype=np.float64)
+    nasal_t = np.zeros(n_frames, dtype=np.float64)
+    n_rms_t = np.zeros(n_frames, dtype=np.float64)
+    n_mode_t = np.zeros(n_frames, dtype=np.int32)
+    breath_t = np.zeros(n_frames, dtype=np.float64)
+
+    fric_modes = (MODE_S, MODE_F, MODE_V, MODE_DH)
+    burst_modes = (MODE_PB, MODE_TB, MODE_DB, MODE_KM, MODE_KF)
+
+    idx = 0
+    for seg, nf in zip(segs, frame_counts):
+        _, f1, f2, f3, f0, v_rms, v_lpf, nasal, n_rms, n_mode, breath = seg
+        sl = slice(idx, idx + nf)
+        a0, a1 = _pair(f1)
+        f1_t[sl] = np.linspace(a0, a1, nf)
+        a0, a1 = _pair(f2)
+        f2_t[sl] = np.linspace(a0, a1, nf)
+        a0, a1 = _pair(f3)
+        f3_t[sl] = np.linspace(a0, a1, nf)
+        a0, a1 = _pair(f0)
+        f0_t[sl] = np.linspace(a0, a1, nf)
+        a0, a1 = _pair(v_rms)
+        v_rms_t[sl] = np.linspace(a0, a1, nf)
+        v_lpf_t[sl] = float(v_lpf)
+        nasal_t[sl] = float(nasal)
+        n_mode_t[sl] = int(n_mode)
+        breath_t[sl] = float(breath)
+
+        n0, n1 = _pair(n_rms)
+        if n_mode in burst_modes:
+            t_rel = np.linspace(0.0, 1.0, nf)
+            n_env = n0 * np.exp(-1.2 * t_rel)
+            if nf > 1:
+                n_env[-1] = min(n_env[-1], n1)
+            n_rms_t[sl] = n_env
+        elif n_mode in fric_modes:
+            n_env = np.linspace(n0, n1, nf)
+            if nf >= 4:
+                n_env[0] *= 0.45
+                n_env[1] *= 0.82
+                n_env[-2] *= 0.82
+                n_env[-1] *= 0.45
+            n_rms_t[sl] = n_env
+        else:
+            n_rms_t[sl] = np.linspace(n0, n1, nf)
+
+        idx += nf
+
+    f1_t = _smooth_1d(f1_t, passes=2, pad_mode="edge")
+    f2_t = _smooth_1d(f2_t, passes=2, pad_mode="edge")
+    f3_t = _smooth_1d(f3_t, passes=2, pad_mode="edge")
+    f0_t = _smooth_1d(f0_t, passes=3, pad_mode="edge")
+    v_rms_t = _smooth_1d(v_rms_t, passes=1, pad_mode="zero")
+    v_lpf_t = _smooth_1d(v_lpf_t, passes=1, pad_mode="edge")
+    nasal_t = _smooth_1d(nasal_t, passes=1, pad_mode="edge")
+    breath_t = _smooth_1d(breath_t, passes=1, pad_mode="zero")
+
+    b1_t = (55.0 + 0.08 * f1_t) * (1.0 + 0.35 * nasal_t)
+    b2_t = (80.0 + 0.03 * f2_t) * (1.0 + 1.10 * nasal_t)
+    b3_t = (115.0 + 0.015 * f3_t) * (1.0 + 0.60 * nasal_t)
+
+    voiced_pow = np.zeros((n_bins, n_frames), dtype=np.float64)
+    df_bin = sr / n_fft
+
+    for h in range(1, 64):
+        fh = h * f0_t
+        fh_min = float(np.min(fh))
+        if fh_min > 7920.0:
+            break
+        fh_max = float(np.max(fh))
+        k0 = max(1, int((fh_min - 84.0) / df_bin))
+        k1 = min(n_bins, int((fh_max + 84.0) / df_bin) + 2)
+        if k0 >= k1:
+            continue
+
+        amp_h = _tract_mag(fh, f1_t, f2_t, f3_t, b1_t, b2_t, b3_t, nasal_t)
+        amp_h = amp_h / (1.0 + (fh / 400.0) ** 0.75)
+        amp_h = amp_h / (1.0 + (fh / np.maximum(v_lpf_t, 120.0)) ** 3.0)
+        amp_h = amp_h / (1.0 + (fh / 4200.0) ** 3.0)
+        amp_h = np.where(fh < 7950.0, amp_h, 0.0)
+
+        x = (freqs[k0:k1, None] - fh[None, :]) * win_sec
+        w = np.where(
+            np.abs(x) < 2.0,
+            np.sinc(x) + 0.5 * np.sinc(x - 1.0) + 0.5 * np.sinc(x + 1.0),
+            0.0,
+        )
+        voiced_pow[k0:k1, :] += (amp_h[None, :] * w) ** 2
+
+    voiced_pow[0, :] = 0.0
+    cur_v_rms = np.sqrt(np.sum(voiced_pow, axis=0) / parseval_norm)
+    v_scale = np.where(
+        (v_rms_t > 0.0) & (cur_v_rms > 1e-12),
+        v_rms_t / np.maximum(cur_v_rms, 1e-12),
+        0.0,
+    )
+    voiced_pow *= (v_scale * v_scale)[None, :]
+
+    speckle = _make_speckle(n_bins, n_frames)
+    f_safe = np.maximum(freqs, 1.0)
+
+    static_shapes = {
+        MODE_S: (
+            (1.0 / (1.0 + (4300.0 / f_safe) ** 6.0))
+            * (0.4 + 0.6 * np.exp(-0.5 * ((freqs - 5800.0) / 1400.0) ** 2))
+            * (1.0 / (1.0 + (freqs / 7600.0) ** 8.0))
+        ),
+        MODE_F: (
+            (1.0 / (1.0 + (1500.0 / f_safe) ** 3.0))
+            * (1.0 / (1.0 + (freqs / 7500.0) ** 6.0))
+            * (0.7 + 0.3 * np.exp(-0.5 * ((freqs - 4200.0) / 2200.0) ** 2))
+        ),
+        MODE_V: (
+            (1.0 / (1.0 + (1400.0 / f_safe) ** 3.0))
+            * (1.0 / (1.0 + (freqs / 6800.0) ** 6.0))
+        ),
+        MODE_DH: (
+            (1.0 / (1.0 + (1800.0 / f_safe) ** 3.0))
+            * (1.0 / (1.0 + (freqs / 6500.0) ** 6.0))
+        ),
+        MODE_PB: (
+            (
+                np.exp(-0.5 * ((freqs - 1100.0) / 850.0) ** 2)
+                + 0.25 * np.exp(-0.5 * ((freqs - 2500.0) / 1000.0) ** 2)
+            )
+            * (1.0 / (1.0 + (300.0 / f_safe) ** 3.0))
+        ),
+        MODE_TB: (
+            (1.0 / (1.0 + (2800.0 / f_safe) ** 4.0))
+            * (1.0 / (1.0 + (freqs / 7200.0) ** 6.0))
+            * (0.5 + 0.5 * np.exp(-0.5 * ((freqs - 4600.0) / 1400.0) ** 2))
+        ),
+        MODE_DB: (
+            (1.0 / (1.0 + (2100.0 / f_safe) ** 4.0))
+            * (1.0 / (1.0 + (freqs / 5800.0) ** 6.0))
+            * (0.5 + 0.5 * np.exp(-0.5 * ((freqs - 3500.0) / 1200.0) ** 2))
+        ),
+        MODE_KM: (
+            np.exp(-0.5 * ((freqs - 1850.0) / 520.0) ** 2)
+            + 0.25 * np.exp(-0.5 * ((freqs - 3200.0) / 900.0) ** 2)
+        ),
+        MODE_KF: (
+            np.exp(-0.5 * ((freqs - 3000.0) / 650.0) ** 2)
+            + 0.25 * np.exp(-0.5 * ((freqs - 4500.0) / 1000.0) ** 2)
+        ),
+    }
+
+    noise_pow = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    for mode_id, shape_vec in static_shapes.items():
+        mask = (n_mode_t == mode_id) & (n_rms_t > 0.0)
+        if np.any(mask):
+            raw = shape_vec[:, None] * speckle[:, mask]
+            raw[0, :] = 0.0
+            cur_rms = np.sqrt(np.sum(raw * raw, axis=0) / parseval_norm)
+            sc = n_rms_t[mask] / np.maximum(cur_rms, 1e-12)
+            noise_pow[:, mask] += (raw * sc[None, :]) ** 2
+
+    asp_mask = (n_mode_t == MODE_ASP) & (n_rms_t > 0.0)
+    if np.any(asp_mask):
+        asp_filt = (
+            (1.0 / (1.0 + (450.0 / f_safe) ** 2.0))
+            * (1.0 / (1.0 + (freqs / 5600.0) ** 4.0))
+        )[:, None]
+        tract_asp = _tract_mag(
+            freqs[:, None],
+            f1_t[None, asp_mask],
+            f2_t[None, asp_mask],
+            f3_t[None, asp_mask],
+            b1_t[None, asp_mask] * 1.4,
+            b2_t[None, asp_mask] * 1.4,
+            b3_t[None, asp_mask] * 1.4,
+            nasal_t[None, asp_mask],
+        )
+        raw = tract_asp * asp_filt * speckle[:, asp_mask]
+        raw[0, :] = 0.0
+        cur_rms = np.sqrt(np.sum(raw * raw, axis=0) / parseval_norm)
+        sc = n_rms_t[asp_mask] / np.maximum(cur_rms, 1e-12)
+        noise_pow[:, asp_mask] += (raw * sc[None, :]) ** 2
+
+    br_mask = breath_t > 0.0
+    if np.any(br_mask):
+        br_filt = (
+            (1.0 / (1.0 + (2200.0 / f_safe) ** 4.0))
+            * (1.0 / (1.0 + (freqs / 5800.0) ** 4.0))
+        )[:, None]
+        tract_br = _tract_mag(
+            freqs[:, None],
+            f1_t[None, br_mask],
+            f2_t[None, br_mask],
+            f3_t[None, br_mask],
+            b1_t[None, br_mask] * 1.3,
+            b2_t[None, br_mask] * 1.3,
+            b3_t[None, br_mask] * 1.3,
+            nasal_t[None, br_mask],
+        )
+        raw = tract_br * br_filt * speckle[:, br_mask]
+        raw[0, :] = 0.0
+        cur_rms = np.sqrt(np.sum(raw * raw, axis=0) / parseval_norm)
+        sc = breath_t[br_mask] / np.maximum(cur_rms, 1e-12)
+        noise_pow[:, br_mask] += (raw * sc[None, :]) ** 2
+
+    total_mag = np.sqrt(voiced_pow + noise_pow)
+    db = 20.0 * np.log10(np.maximum(total_mag, 1e-4) / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(np.float32)

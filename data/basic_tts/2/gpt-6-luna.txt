@@ -1,0 +1,71 @@
+def draw():
+    n = 513
+    hop = 64
+    sr = 16000
+    fft = 1024
+    durations = [0.25, 0.19, 0.30, 0.23, 0.21, 0.27, 0.18, 0.27, 0.30, 0.28, 0.30]
+    initials = ["t", "d", "x", "g", "h", "w", "d", "w", "q", "x", "f"]
+    formants = [
+        (750, 1300, 2700), (500, 1500, 2500), (350, 2200, 3000),
+        (500, 1900, 2800), (500, 1700, 2600), (450, 900, 2500),
+        (500, 1500, 2500), (700, 1400, 2700), (500, 1800, 2800),
+        (550, 2100, 3000), (700, 1400, 2700)
+    ]
+    tones = [
+        (155, 155, 155), (145, 140, 135), (185, 150, 120),
+        (130, 150, 175), (135, 155, 175), (150, 115, 145),
+        (145, 140, 135), (130, 150, 175), (130, 155, 180),
+        (155, 155, 155), (150, 115, 145)
+    ]
+    lead = 36
+    total = lead + int(sum(durations) * sr / hop) + 48
+    mag = np.zeros((n, total), dtype=float)
+    bin_hz = sr / fft
+    pos = lead
+
+    for si in range(len(durations)):
+        count = int(durations[si] * sr / hop)
+        f1, f2, f3 = formants[si]
+        f0a, f0m, f0b = tones[si]
+        onset = {"t": 0.060, "d": 0.045, "g": 0.050, "x": 0.065,
+                 "h": 0.055, "w": 0.035, "q": 0.070, "f": 0.060}[initials[si]]
+        for j in range(count):
+            u = j / max(1, count - 1)
+            t = u * 2.0
+            if t < 1.0:
+                f0 = f0a + (f0m - f0a) * t
+            else:
+                f0 = f0m + (f0b - f0m) * (t - 1.0)
+            f0 += 2.0 * np.sin(np.pi * u)
+            env = min(1.0, j / max(1.0, onset * sr / hop))
+            env *= min(1.0, (count - j) / 7.0)
+            env = max(0.0, env)
+            glide = np.sin(np.pi * u)
+            c1 = f1 + (80 if si in (0, 7, 10) else 0) * glide
+            c2 = f2 + (220 if si in (5, 8, 9) else 0) * (u - 0.5)
+            for h in range(1, int((sr / 2) / f0) + 1):
+                hz = h * f0
+                b = hz / bin_hz
+                form = (0.12
+                        + 1.15 * np.exp(-0.5 * ((hz - c1) / 115.0) ** 2)
+                        + 1.00 * np.exp(-0.5 * ((hz - c2) / 210.0) ** 2)
+                        + 0.55 * np.exp(-0.5 * ((hz - f3) / 330.0) ** 2))
+                amp = 145.0 * env * form / (h ** 0.55)
+                lo = max(0, int(b) - 5)
+                hi = min(n, int(b) + 6)
+                for k in range(lo, hi):
+                    mag[k, pos + j] += amp * np.exp(-0.5 * ((k - b) / 1.25) ** 2)
+
+            if j < onset * sr / hop and initials[si] in ("t", "x", "h", "q", "f"):
+                q = max(0.0, 1.0 - j / max(1.0, onset * sr / hop))
+                center = 5200 if initials[si] in ("x", "q", "f") else 3800
+                strength = (24.0 if initials[si] in ("x", "q", "f") else 17.0) * q
+                for k in range(1, n):
+                    hz = k * bin_hz
+                    band = np.exp(-0.5 * ((hz - center) / 1500.0) ** 2)
+                    mag[k, pos + j] += strength * band
+
+        pos += count
+
+    db = 20.0 * np.log10(np.maximum(mag, 1.0e-4) / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(float)

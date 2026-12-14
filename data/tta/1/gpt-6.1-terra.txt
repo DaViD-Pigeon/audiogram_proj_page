@@ -1,0 +1,57 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+    freqs = np.arange(513, dtype=np.float64) * 15.625
+
+    def chirp(start, duration, low, high, curve, level, width):
+        a = max(0, int(start / 0.004))
+        b = min(1451, int((start + duration) / 0.004) + 1)
+        if b <= a:
+            return
+        t = (np.arange(a, b, dtype=np.float64) * 0.004 - start) / duration
+        t = np.clip(t, 0.0, 1.0)
+        center = low + (high - low) * t + curve * np.sin(np.pi * t)
+        center = center + 35.0 * np.sin(2.0 * np.pi * (3.0 * t + 0.2))
+        env = np.maximum(np.sin(np.pi * t), 0.0001)
+        envelope = 20.0 * np.log10(env)
+        for harmonic in range(1, 4):
+            if harmonic == 1:
+                strength = 0.0
+            elif harmonic == 2:
+                strength = -15.0
+            else:
+                strength = -27.0
+            distance = (freqs[:, np.newaxis] - harmonic * center[np.newaxis, :]) / (width * (1.0 + 0.18 * (harmonic - 1)))
+            tone = level + strength + envelope[np.newaxis, :] - 8.686 * distance * distance
+            grid[:, a:b] = np.maximum(grid[:, a:b], tone)
+
+    chirp(0.37, 0.115, 2750, 4050, 500, -19, 65)
+    chirp(0.53, 0.095, 3550, 4500, 300, -18, 60)
+    chirp(0.67, 0.145, 4300, 3050, 650, -20, 65)
+    chirp(0.91, 0.090, 3100, 4250, 250, -23, 65)
+    chirp(1.03, 0.110, 3800, 4900, 150, -21, 65)
+    chirp(1.19, 0.135, 4550, 3350, 450, -22, 70)
+
+    chirp(1.62, 0.110, 2300, 3350, 500, -24, 75)
+    chirp(1.77, 0.105, 2700, 3900, 450, -20, 70)
+    chirp(1.92, 0.130, 3500, 2650, 900, -19, 70)
+    chirp(2.12, 0.080, 3900, 4700, 250, -25, 60)
+    chirp(2.23, 0.090, 4100, 4900, 200, -24, 60)
+    chirp(2.36, 0.125, 4700, 3650, 500, -23, 65)
+
+    chirp(2.84, 0.125, 3000, 4350, 500, -20, 65)
+    chirp(3.01, 0.095, 3750, 4800, 250, -18, 65)
+    chirp(3.15, 0.140, 4600, 3200, 850, -20, 70)
+    chirp(3.39, 0.090, 2850, 3900, 350, -23, 75)
+    chirp(3.52, 0.095, 3300, 4400, 300, -21, 70)
+    chirp(3.65, 0.145, 4200, 3000, 700, -22, 70)
+
+    chirp(4.10, 0.100, 3600, 4600, 300, -24, 60)
+    chirp(4.24, 0.095, 3900, 4850, 300, -21, 60)
+    chirp(4.38, 0.135, 4650, 3450, 650, -21, 65)
+    chirp(4.65, 0.110, 2600, 3700, 450, -24, 70)
+    chirp(4.80, 0.100, 3250, 4350, 300, -22, 65)
+    chirp(4.94, 0.150, 4100, 2850, 700, -24, 70)
+    chirp(5.23, 0.090, 3500, 4300, 300, -29, 65)
+    chirp(5.36, 0.105, 4000, 3200, 500, -30, 70)
+
+    return np.clip(grid, -80.0, 0.0)

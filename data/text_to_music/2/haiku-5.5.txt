@@ -1,0 +1,100 @@
+def draw():
+    sr = 16000.0
+    hop = 64
+    K = 513
+    T = 2501
+    frame_rate = sr / hop  # 250 frames per second
+
+    P = np.zeros((K, T))
+
+    def fr(sec):
+        return int(sec * frame_rate)
+
+    def midi_f(m):
+        return 440.0 * 2.0 ** ((m - 69) / 12.0)
+
+    def add_tone(f0, start, amp, tau, dur, nh, hdecay, tau_decay):
+        s = int(round(start))
+        if s < 0 or s >= T or dur <= 0:
+            return
+        n = min(T - s, int(dur))
+        if n <= 0:
+            return
+        tt = np.arange(n) * hop / sr
+        for h in range(1, nh + 1):
+            f = f0 * h
+            if f > 7600.0:
+                break
+            kc = f * 1024.0 / sr
+            a = amp / (h ** hdecay)
+            ta = tau / (1.0 + tau_decay * (h - 1))
+            env = a * np.exp(-tt / ta)
+            k0 = max(0, int(np.floor(kc - 3)))
+            k1 = min(K - 1, int(np.ceil(kc + 3)))
+            ks = np.arange(k0, k1 + 1)
+            w = np.exp(-0.5 * ((ks - kc) / 0.8) ** 2)
+            P[k0:k1 + 1, s:s + n] += (w[:, None] * env[None, :]) ** 2
+
+    def add_click(start, amp):
+        s = int(round(start))
+        if s < 0 or s >= T:
+            return
+        n = min(T - s, 8)
+        tt = np.arange(n) * hop / sr
+        ks = np.arange(16, 320)
+        jitter = 0.55 + 0.45 * np.abs(np.sin(ks * 12.9898 + 78.233))
+        env = np.exp(-tt / 0.012)
+        P[16:320, s:s + n] += (amp * jitter[:, None] * env[None, :]) ** 2
+
+    # i - VII - VI - V style progression, Mediterranean-flavored
+    chords = [
+        (45, [40, 45, 48, 52, 57, 60]),  # Am
+        (43, [40, 43, 47, 50, 55, 59]),  # G
+        (41, [41, 48, 53, 57, 60, 65]),  # F
+        (40, [40, 47, 52, 56, 59, 64]),  # E (phrygian-dominant color)
+    ]
+    melody = [
+        [69, 72, 76, 72, 74, 76, 72, 69],
+        [67, 71, 74, 71, 72, 74, 71, 67],
+        [65, 69, 72, 69, 65, 67, 69, 72],
+        [64, 68, 71, 68, 69, 71, 68, 64],
+    ]
+
+    lead = 60        # leading silence, frames
+    bar = 400        # 4 beats at 150 BPM
+    beat = 100
+    eighth = 50
+    nbars = 5
+
+    for b in range(nbars):
+        ci = b % 4
+        bass_m, strings = chords[ci]
+        base = lead + b * bar
+
+        # bass on beats 1 and 3
+        for bt in (0, 2):
+            add_tone(midi_f(bass_m), base + bt * beat, 30.0, 0.35, fr(0.5), 6, 1.5, 0.3)
+
+        # strummed chord on every eighth note, accented on downbeats
+        for e in range(8):
+            s = base + e * eighth
+            if e % 4 == 0:
+                accent = 1.0
+            elif e % 2 == 0:
+                accent = 0.75
+            else:
+                accent = 0.55
+            add_click(s, 7.0 * accent)
+            for j, m in enumerate(strings):
+                off = int(round(j * 0.4))
+                add_tone(midi_f(m), s + off, 14.0 * accent, 0.55, fr(0.8), 8, 1.2, 0.25)
+
+        # plucked melody on eighth notes
+        for i, m in enumerate(melody[ci]):
+            add_tone(midi_f(m), base + i * eighth, 12.0, 0.14, fr(0.2), 5, 1.0, 0.4)
+
+    mag = np.sqrt(P)
+    mag = np.maximum(mag, 1e-4)
+    S = 20.0 * np.log10(mag / 100.0)
+    S = np.clip(S, -80.0, 0.0)
+    return S.astype(np.float64)

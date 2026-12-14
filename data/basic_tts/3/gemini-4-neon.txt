@@ -1,0 +1,485 @@
+def draw():
+    T = 1120
+    grid = np.full((513, T), -80.0)
+    fs = 16000.0
+    n_fft = 1024
+    hop_sec = 0.004
+    n_bins = 513
+    freqs = np.arange(n_bins, dtype=np.float64) * (fs / n_fft)
+
+    t_axis = np.arange(T, dtype=np.float64)
+    f0 = np.full(T, 150.0, dtype=np.float64)
+    voicing = np.zeros_like(t_axis)
+    v_amp = np.zeros_like(t_axis)
+    f1_arr = np.full(T, 500.0, dtype=np.float64)
+    f2_arr = np.full(T, 1500.0, dtype=np.float64)
+    f3_arr = np.full(T, 2500.0, dtype=np.float64)
+    f4_arr = np.full(T, 3500.0, dtype=np.float64)
+    f5_arr = np.full(T, 4500.0, dtype=np.float64)
+    nasal_arr = np.zeros_like(t_axis)
+    fz_arr = np.full(T, 1650.0, dtype=np.float64)
+
+    voiced_mag = np.zeros_like(grid)
+    noise_mag = np.zeros_like(grid)
+
+    def pitch_from_norm(t_frames, y_norm, clause_idx):
+        if clause_idx == 0:
+            prog = np.clip((t_frames - 60.0) / 550.0, 0.0, 1.0)
+            hi = 206.0 - 18.0 * prog
+            lo = 112.0 - 10.0 * prog
+        else:
+            prog = np.clip((t_frames - 645.0) / 390.0, 0.0, 1.0)
+            hi = 200.0 - 20.0 * prog
+            lo = 108.0 - 12.0 * prog
+        return np.clip(lo + y_norm * (hi - lo), 94.0, 225.0)
+
+    def add_noise_band(start_f, end_f, f_center, f_bw, peak_amp, hp_cut, lp_cut, ramp_in, ramp_out):
+        s = int(start_f)
+        e = int(end_f)
+        if s < 0:
+            s = 0
+        if e > T:
+            e = T
+        dur = e - s
+        if dur <= 0:
+            return
+        local_t = np.arange(dur, dtype=np.float64)
+        env_t = np.ones(dur, dtype=np.float64)
+        ri = float(ramp_in)
+        ro = float(ramp_out)
+        if ri > 0.0:
+            in_mask = local_t < ri
+            env_t = np.where(in_mask, 0.5 - 0.5 * np.cos(np.pi * (local_t + 0.5) / ri), env_t)
+        if ro > 0.0:
+            rem = (dur - 1.0) - local_t
+            out_mask = rem < ro
+            out_env = 0.5 - 0.5 * np.cos(np.pi * (rem + 0.5) / ro)
+            env_t = np.where(out_mask, np.minimum(env_t, out_env), env_t)
+
+        spec = np.exp(-0.5 * ((freqs - f_center) / f_bw) ** 2)
+        if hp_cut > 0.0:
+            spec = spec / np.sqrt(1.0 + np.power(hp_cut / (freqs + 1.0), 6.0))
+        if lp_cut > 0.0:
+            spec = spec / np.sqrt(1.0 + np.power(freqs / lp_cut, 6.0))
+        smax = np.max(spec)
+        if smax > 1e-8:
+            spec = spec / smax
+        band = (peak_amp * spec)[:, np.newaxis] * env_t[np.newaxis, :]
+        noise_mag[:, s:e] = np.hypot(noise_mag[:, s:e], band)
+
+    def set_syllable_track(start_f, dur_f, clause_idx, pts_t, pts_v, pts_amp, pts_f1, pts_f2, pts_f3, pts_f4, pts_nasal, fz_val, pts_tone_t, pts_tone_y):
+        s = int(start_f)
+        e = int(start_f + dur_f)
+        if e > T:
+            e = T
+        n = e - s
+        if n <= 0:
+            return
+        u = np.arange(n, dtype=np.float64) / float(dur_f)
+        pt = np.array(pts_t, dtype=np.float64)
+        voicing[s:e] = np.interp(u, pt, np.array(pts_v, dtype=np.float64))
+        v_amp[s:e] = np.interp(u, pt, np.array(pts_amp, dtype=np.float64))
+        f1_arr[s:e] = np.interp(u, pt, np.array(pts_f1, dtype=np.float64))
+        f2_arr[s:e] = np.interp(u, pt, np.array(pts_f2, dtype=np.float64))
+        f3_arr[s:e] = np.interp(u, pt, np.array(pts_f3, dtype=np.float64))
+        f4_arr[s:e] = np.interp(u, pt, np.array(pts_f4, dtype=np.float64))
+        nasal_arr[s:e] = np.interp(u, pt, np.array(pts_nasal, dtype=np.float64))
+        fz_arr[s:e] = fz_val
+        yn = np.interp(u, np.array(pts_tone_t, dtype=np.float64), np.array(pts_tone_y, dtype=np.float64))
+        f0[s:e] = pitch_from_norm(np.arange(s, e, dtype=np.float64), yn, clause_idx)
+
+    # Timeline for: kan4 si4 mei2 you3 fang1 xiang4 de0 jing4 zheng1 | fang3 fu2 bo1 yun2 jian4 ri4
+    cur = 60
+
+    # 1. kan4 (68 frames = 272 ms)
+    add_noise_band(cur, cur + 5, 1850.0, 620.0, 0.025, 900.0, 4200.0, 1.5, 2.5)
+    add_noise_band(cur + 2, cur + 20, 1950.0, 950.0, 0.017, 700.0, 5600.0, 2.5, 4.0)
+    add_noise_band(cur + 3, cur + 19, 3600.0, 1200.0, 0.011, 1800.0, 6500.0, 2.5, 4.0)
+    set_syllable_track(
+        cur, 68, 0,
+        [0.0, 0.24, 0.30, 0.42, 0.68, 0.78, 0.94, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  1.0,  0.96, 0.85, 0.0],
+        [0.0, 0.0,  0.95, 1.02, 0.96, 0.72, 0.55, 0.0],
+        [440.0, 440.0, 620.0, 740.0, 730.0, 420.0, 300.0, 300.0],
+        [1620.0, 1620.0, 1460.0, 1380.0, 1480.0, 1660.0, 1720.0, 1720.0],
+        [2260.0, 2260.0, 2450.0, 2550.0, 2550.0, 2540.0, 2520.0, 2520.0],
+        [3500.0, 3500.0, 3520.0, 3550.0, 3550.0, 3520.0, 3500.0, 3500.0],
+        [0.0, 0.0, 0.0, 0.0, 0.12, 0.75, 0.88, 0.88],
+        1650.0,
+        [0.0, 0.26, 0.36, 0.68, 1.0],
+        [0.95, 0.98, 1.04, 0.58, 0.24]
+    )
+    cur = cur + 68
+
+    # 2. si4 (62 frames = 248 ms)
+    add_noise_band(cur, cur + 29, 6250.0, 1350.0, 0.030, 4100.0, 7900.0, 4.0, 4.0)
+    add_noise_band(cur + 27, cur + 36, 6000.0, 1200.0, 0.0055, 4200.0, 7800.0, 2.0, 4.0)
+    set_syllable_track(
+        cur, 62, 0,
+        [0.0, 0.41, 0.48, 0.72, 0.93, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  0.88, 0.45],
+        [0.0, 0.0,  0.76, 0.80, 0.62, 0.35],
+        [350.0, 350.0, 355.0, 370.0, 360.0, 320.0],
+        [1630.0, 1630.0, 1600.0, 1520.0, 1480.0, 1300.0],
+        [2700.0, 2700.0, 2680.0, 2600.0, 2560.0, 2450.0],
+        [3600.0, 3600.0, 3600.0, 3580.0, 3550.0, 3500.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.25],
+        1000.0,
+        [0.0, 0.44, 0.54, 0.80, 1.0],
+        [0.92, 0.94, 0.98, 0.46, 0.14]
+    )
+    cur = cur + 62
+
+    # 3. mei2 (61 frames = 244 ms)
+    set_syllable_track(
+        cur, 61, 0,
+        [0.0, 0.08, 0.24, 0.32, 0.60, 0.86, 1.0],
+        [0.75, 0.95, 0.95, 1.0,  1.0,  1.0,  0.96],
+        [0.52, 0.58, 0.58, 0.94, 0.96, 0.92, 0.78],
+        [280.0, 280.0, 290.0, 470.0, 455.0, 320.0, 295.0],
+        [1100.0, 1120.0, 1180.0, 1860.0, 1960.0, 2200.0, 2230.0],
+        [2320.0, 2320.0, 2360.0, 2650.0, 2700.0, 2930.0, 2960.0],
+        [3450.0, 3450.0, 3480.0, 3550.0, 3580.0, 3620.0, 3630.0],
+        [0.95, 0.95, 0.92, 0.0, 0.0, 0.0, 0.0],
+        1000.0,
+        [0.0, 0.26, 0.44, 0.72, 1.0],
+        [0.34, 0.34, 0.28, 0.56, 0.86]
+    )
+    cur = cur + 61
+
+    # 4. you3 (half tone 3, 57 frames = 228 ms)
+    set_syllable_track(
+        cur, 57, 0,
+        [0.0, 0.10, 0.24, 0.58, 0.86, 0.96, 1.0],
+        [0.92, 0.98, 1.0,  1.0,  0.94, 0.55, 0.0],
+        [0.68, 0.82, 0.90, 0.92, 0.74, 0.45, 0.0],
+        [295.0, 295.0, 330.0, 500.0, 360.0, 335.0, 335.0],
+        [2220.0, 2200.0, 2040.0, 940.0, 790.0, 770.0, 770.0],
+        [2950.0, 2940.0, 2820.0, 2440.0, 2360.0, 2340.0, 2340.0],
+        [3620.0, 3600.0, 3560.0, 3420.0, 3380.0, 3360.0, 3360.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        1650.0,
+        [0.0, 0.20, 0.52, 0.82, 1.0],
+        [0.44, 0.28, 0.08, 0.03, 0.02]
+    )
+    cur = cur + 57
+
+    # 5. fang1 (66 frames = 264 ms)
+    add_noise_band(cur, cur + 22, 4200.0, 2200.0, 0.013, 1500.0, 7600.0, 4.0, 4.0)
+    set_syllable_track(
+        cur, 66, 0,
+        [0.0, 0.29, 0.35, 0.44, 0.68, 0.78, 0.94, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  1.0,  0.96, 0.84, 0.0],
+        [0.0, 0.0,  0.94, 1.05, 1.02, 0.74, 0.56, 0.0],
+        [430.0, 430.0, 620.0, 730.0, 725.0, 420.0, 310.0, 310.0],
+        [910.0, 910.0, 1020.0, 1070.0, 1055.0, 1000.0, 975.0, 975.0],
+        [2440.0, 2440.0, 2520.0, 2550.0, 2540.0, 2510.0, 2500.0, 2500.0],
+        [3450.0, 3450.0, 3490.0, 3500.0, 3500.0, 3480.0, 3470.0, 3470.0],
+        [0.0, 0.0, 0.0, 0.0, 0.14, 0.78, 0.90, 0.90],
+        2150.0,
+        [0.0, 0.32, 0.65, 1.0],
+        [0.86, 0.88, 0.90, 0.86]
+    )
+    cur = cur + 66
+
+    # 6. xiang4 (68 frames = 272 ms)
+    add_noise_band(cur, cur + 25, 4150.0, 1100.0, 0.028, 2500.0, 6800.0, 4.0, 4.0)
+    set_syllable_track(
+        cur, 68, 0,
+        [0.0, 0.32, 0.38, 0.50, 0.72, 0.82, 0.95, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  1.0,  0.95, 0.78, 0.0],
+        [0.0, 0.0,  0.88, 0.96, 1.02, 0.72, 0.50, 0.0],
+        [295.0, 295.0, 305.0, 450.0, 720.0, 430.0, 310.0, 310.0],
+        [2220.0, 2220.0, 2200.0, 1820.0, 1120.0, 1030.0, 1000.0, 1000.0],
+        [2950.0, 2950.0, 2930.0, 2740.0, 2550.0, 2520.0, 2500.0, 2500.0],
+        [3620.0, 3620.0, 3600.0, 3540.0, 3500.0, 3480.0, 3470.0, 3470.0],
+        [0.0, 0.0, 0.0, 0.0, 0.14, 0.76, 0.88, 0.88],
+        2150.0,
+        [0.0, 0.36, 0.46, 0.76, 1.0],
+        [0.94, 0.98, 1.02, 0.48, 0.14]
+    )
+    cur = cur + 68
+
+    # 7. de0 (neutral tone, 31 frames = 124 ms)
+    add_noise_band(cur + 10, cur + 14, 3600.0, 1050.0, 0.020, 2000.0, 6200.0, 1.2, 2.0)
+    set_syllable_track(
+        cur, 31, 0,
+        [0.0, 0.36, 0.45, 0.74, 0.92, 1.0],
+        [0.0, 0.0,  0.95, 0.95, 0.60, 0.0],
+        [0.0, 0.0,  0.54, 0.52, 0.34, 0.0],
+        [360.0, 360.0, 440.0, 505.0, 495.0, 495.0],
+        [1720.0, 1720.0, 1600.0, 1480.0, 1460.0, 1460.0],
+        [2600.0, 2600.0, 2550.0, 2500.0, 2500.0, 2500.0],
+        [3520.0, 3520.0, 3500.0, 3500.0, 3500.0, 3500.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        1650.0,
+        [0.0, 0.40, 0.75, 1.0],
+        [0.18, 0.17, 0.14, 0.11]
+    )
+    cur = cur + 31
+
+    # 8. jing4 (63 frames = 252 ms)
+    add_noise_band(cur + 11, cur + 15, 4250.0, 1100.0, 0.028, 2500.0, 6800.0, 1.2, 2.0)
+    add_noise_band(cur + 12, cur + 25, 4100.0, 1050.0, 0.024, 2400.0, 6700.0, 2.0, 3.5)
+    set_syllable_track(
+        cur, 63, 0,
+        [0.0, 0.34, 0.40, 0.65, 0.76, 0.93, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  0.96, 0.80, 0.0],
+        [0.0, 0.0,  0.92, 0.94, 0.72, 0.50, 0.0],
+        [285.0, 285.0, 290.0, 305.0, 350.0, 300.0, 300.0],
+        [2240.0, 2240.0, 2240.0, 2180.0, 1780.0, 1550.0, 1550.0],
+        [2980.0, 2980.0, 2980.0, 2900.0, 2650.0, 2550.0, 2550.0],
+        [3650.0, 3650.0, 3650.0, 3620.0, 3550.0, 3520.0, 3520.0],
+        [0.0, 0.0, 0.0, 0.12, 0.72, 0.90, 0.90],
+        1900.0,
+        [0.0, 0.38, 0.48, 0.78, 1.0],
+        [0.92, 0.96, 1.00, 0.50, 0.16]
+    )
+    cur = cur + 63
+
+    # 9. zheng1 (71 frames = 284 ms)
+    add_noise_band(cur + 12, cur + 16, 2600.0, 850.0, 0.026, 1500.0, 4800.0, 1.2, 2.0)
+    add_noise_band(cur + 13, cur + 27, 2650.0, 950.0, 0.024, 1500.0, 5000.0, 2.0, 3.5)
+    set_syllable_track(
+        cur, 71, 0,
+        [0.0, 0.33, 0.39, 0.49, 0.70, 0.80, 0.93, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  1.0,  0.95, 0.72, 0.0],
+        [0.0, 0.0,  0.88, 0.96, 0.92, 0.68, 0.42, 0.0],
+        [380.0, 380.0, 430.0, 510.0, 505.0, 360.0, 300.0, 300.0],
+        [1460.0, 1460.0, 1380.0, 1220.0, 1180.0, 1050.0, 1010.0, 1010.0],
+        [1820.0, 1820.0, 2020.0, 2460.0, 2480.0, 2490.0, 2480.0, 2480.0],
+        [3250.0, 3250.0, 3360.0, 3480.0, 3480.0, 3480.0, 3470.0, 3470.0],
+        [0.0, 0.0, 0.0, 0.0, 0.14, 0.78, 0.90, 0.90],
+        2150.0,
+        [0.0, 0.38, 0.68, 1.0],
+        [0.84, 0.87, 0.88, 0.82]
+    )
+    cur = cur + 71
+
+    # Clause pause: 38 frames = 152 ms
+    cur = cur + 38
+
+    # 10. fang3 (half tone 3, 62 frames = 248 ms)
+    add_noise_band(cur, cur + 22, 4100.0, 2200.0, 0.013, 1500.0, 7600.0, 4.0, 4.0)
+    set_syllable_track(
+        cur, 62, 1,
+        [0.0, 0.30, 0.36, 0.45, 0.70, 0.80, 0.94, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  1.0,  0.95, 0.82, 0.0],
+        [0.0, 0.0,  0.86, 0.94, 0.88, 0.66, 0.48, 0.0],
+        [430.0, 430.0, 610.0, 720.0, 710.0, 410.0, 305.0, 305.0],
+        [910.0, 910.0, 1010.0, 1060.0, 1045.0, 995.0, 975.0, 975.0],
+        [2440.0, 2440.0, 2520.0, 2550.0, 2540.0, 2510.0, 2500.0, 2500.0],
+        [3450.0, 3450.0, 3490.0, 3500.0, 3500.0, 3480.0, 3470.0, 3470.0],
+        [0.0, 0.0, 0.0, 0.0, 0.14, 0.76, 0.88, 0.88],
+        2150.0,
+        [0.0, 0.34, 0.56, 0.84, 1.0],
+        [0.34, 0.28, 0.10, 0.03, 0.04]
+    )
+    cur = cur + 62
+
+    # 11. fu2 (59 frames = 236 ms)
+    add_noise_band(cur, cur + 21, 3200.0, 2000.0, 0.013, 1200.0, 6800.0, 4.0, 4.0)
+    set_syllable_track(
+        cur, 59, 1,
+        [0.0, 0.30, 0.37, 0.78, 0.93, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  0.82, 0.0],
+        [0.0, 0.0,  0.86, 0.90, 0.68, 0.0],
+        [320.0, 320.0, 310.0, 310.0, 315.0, 315.0],
+        [750.0, 750.0, 760.0, 765.0, 775.0, 775.0],
+        [2320.0, 2320.0, 2320.0, 2320.0, 2330.0, 2330.0],
+        [3350.0, 3350.0, 3350.0, 3350.0, 3360.0, 3360.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        1650.0,
+        [0.0, 0.34, 0.52, 0.78, 1.0],
+        [0.34, 0.32, 0.28, 0.58, 0.88]
+    )
+    cur = cur + 59
+
+    # 12. bo1 (61 frames = 244 ms)
+    add_noise_band(cur + 17, cur + 21, 1100.0, 650.0, 0.024, 300.0, 2800.0, 1.2, 2.0)
+    set_syllable_track(
+        cur, 61, 1,
+        [0.0, 0.29, 0.34, 0.48, 0.82, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  1.0,  0.94],
+        [0.0, 0.0,  0.90, 1.00, 0.98, 0.78],
+        [320.0, 320.0, 350.0, 490.0, 485.0, 430.0],
+        [680.0, 680.0, 720.0, 885.0, 920.0, 1080.0],
+        [2340.0, 2340.0, 2380.0, 2450.0, 2450.0, 2400.0],
+        [3360.0, 3360.0, 3380.0, 3400.0, 3400.0, 3400.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        1650.0,
+        [0.0, 0.34, 0.68, 1.0],
+        [0.86, 0.88, 0.90, 0.84]
+    )
+    cur = cur + 61
+
+    # 13. yun2 (63 frames = 252 ms)
+    set_syllable_track(
+        cur, 63, 1,
+        [0.0, 0.08, 0.18, 0.62, 0.74, 0.93, 1.0],
+        [0.88, 0.96, 1.0,  1.0,  0.96, 0.82, 0.0],
+        [0.66, 0.84, 0.92, 0.92, 0.70, 0.50, 0.0],
+        [380.0, 300.0, 280.0, 280.0, 285.0, 285.0, 285.0],
+        [1240.0, 1780.0, 1920.0, 1910.0, 1790.0, 1720.0, 1720.0],
+        [2380.0, 2350.0, 2350.0, 2360.0, 2450.0, 2500.0, 2500.0],
+        [3400.0, 3400.0, 3400.0, 3410.0, 3460.0, 3480.0, 3480.0],
+        [0.0, 0.0, 0.0, 0.10, 0.74, 0.88, 0.88],
+        1650.0,
+        [0.0, 0.24, 0.42, 0.74, 1.0],
+        [0.44, 0.32, 0.28, 0.58, 0.88]
+    )
+    cur = cur + 63
+
+    # 14. jian4 (64 frames = 256 ms)
+    add_noise_band(cur + 11, cur + 15, 4200.0, 1100.0, 0.027, 2500.0, 6800.0, 1.2, 2.0)
+    add_noise_band(cur + 12, cur + 24, 4100.0, 1050.0, 0.023, 2400.0, 6700.0, 2.0, 3.5)
+    set_syllable_track(
+        cur, 64, 1,
+        [0.0, 0.32, 0.38, 0.49, 0.72, 0.82, 0.95, 1.0],
+        [0.0, 0.0,  1.0,  1.0,  1.0,  0.95, 0.86, 0.70],
+        [0.0, 0.0,  0.88, 0.98, 0.96, 0.70, 0.52, 0.42],
+        [290.0, 290.0, 300.0, 520.0, 560.0, 380.0, 305.0, 315.0],
+        [2240.0, 2240.0, 2220.0, 1920.0, 1840.0, 1750.0, 1710.0, 1600.0],
+        [2960.0, 2960.0, 2930.0, 2680.0, 2620.0, 2560.0, 2520.0, 2250.0],
+        [3640.0, 3640.0, 3620.0, 3560.0, 3540.0, 3510.0, 3500.0, 3400.0],
+        [0.0, 0.0, 0.0, 0.0, 0.14, 0.74, 0.84, 0.55],
+        1650.0,
+        [0.0, 0.36, 0.46, 0.76, 1.0],
+        [0.94, 0.98, 1.02, 0.56, 0.28]
+    )
+    cur = cur + 64
+
+    # 15. ri4 (76 frames = 304 ms)
+    add_noise_band(cur + 1, cur + 21, 2600.0, 950.0, 0.0095, 1450.0, 4800.0, 3.0, 5.0)
+    set_syllable_track(
+        cur, 76, 1,
+        [0.0, 0.10, 0.28, 0.62, 0.82, 0.95, 1.0],
+        [0.68, 0.84, 1.0,  1.0,  0.82, 0.35, 0.0],
+        [0.46, 0.60, 0.88, 0.88, 0.60, 0.22, 0.0],
+        [340.0, 355.0, 410.0, 420.0, 420.0, 415.0, 415.0],
+        [1350.0, 1370.0, 1420.0, 1390.0, 1360.0, 1350.0, 1350.0],
+        [1710.0, 1730.0, 1820.0, 1860.0, 1885.0, 1900.0, 1900.0],
+        [3100.0, 3120.0, 3170.0, 3180.0, 3190.0, 3200.0, 3200.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        1650.0,
+        [0.0, 0.16, 0.32, 0.66, 0.92, 1.0],
+        [0.82, 0.92, 0.96, 0.40, 0.05, 0.01]
+    )
+    cur = cur + 76
+
+    # Gentle smoothing inside continuous voiced spans
+    def smooth_voiced(arr):
+        out = arr.copy()
+        for t in range(1, T - 1):
+            if voicing[t - 1] > 0.15 and voicing[t] > 0.15 and voicing[t + 1] > 0.15:
+                out[t] = 0.2 * arr[t - 1] + 0.6 * arr[t] + 0.2 * arr[t + 1]
+        return out
+
+    f0 = smooth_voiced(f0)
+    f1_arr = smooth_voiced(f1_arr)
+    f2_arr = smooth_voiced(f2_arr)
+    f3_arr = smooth_voiced(f3_arr)
+    f4_arr = smooth_voiced(f4_arr)
+    nasal_arr = smooth_voiced(nasal_arr)
+
+    # Pitch derivative for realistic chirp broadening
+    f0_slope = np.zeros_like(t_axis)
+    for t in range(1, T - 1):
+        if voicing[t - 1] > 0.2 and voicing[t] > 0.2 and voicing[t + 1] > 0.2:
+            f0_slope[t] = (f0[t + 1] - f0[t - 1]) / (2.0 * hop_sec)
+    f0_slope = np.clip(f0_slope, -550.0, 550.0)
+
+    # Vocal tract + glottal/radiation envelope
+    def vt_envelope(f, f1, f2, f3, f4, f5, nasal_w, fz):
+        b1 = 55.0 + 0.04 * f1
+        b2 = 75.0 + 0.025 * f2
+        b3 = 110.0 + 0.018 * f3
+        b4 = 190.0
+        b5 = 260.0
+        f_list = [f1, f2, f3, f4, f5, 5500.0, 6500.0]
+        b_list = [b1, b2, b3, b4, b5, 420.0, 550.0]
+        h = np.ones_like(f)
+        for idx in range(7):
+            fm = f_list[idx]
+            bm = b_list[idx]
+            if idx < 3 and nasal_w > 0.0:
+                bm = bm * (1.0 + 0.85 * nasal_w)
+            hb = 0.5 * bm
+            num = fm * fm + hb * hb
+            d1 = (f - fm) * (f - fm) + hb * hb
+            d2 = (f + fm) * (f + fm) + hb * hb
+            h = h * (num / np.sqrt(d1 * d2))
+        rad = (f / 150.0) / np.sqrt(1.0 + (f / 150.0) ** 2)
+        glot = 1.0 / (np.sqrt(1.0 + (f / 850.0) ** 2) * np.sqrt(1.0 + (f / 4000.0) ** 2))
+        env = h * rad * glot
+        if nasal_w > 0.001:
+            fn = 270.0
+            hbn = 45.0
+            n_pole = (fn * fn + hbn * hbn) / np.sqrt(
+                ((f - fn) ** 2 + hbn * hbn) * ((f + fn) ** 2 + hbn * hbn)
+            )
+            n_damp = 1.0 / np.power(1.0 + (f / 1050.0) ** 2, 0.55 * nasal_w)
+            notch = 1.0 - 0.78 * nasal_w * np.exp(-0.5 * ((f - fz) / 260.0) ** 2)
+            env_nasal = env * n_damp * notch + 0.38 * n_pole * rad
+            env = (1.0 - nasal_w) * env + nasal_w * env_nasal
+        return env
+
+    # High-pass weighting for subtle voiced aspiration breathiness
+    breath_hp = 1.0 / np.sqrt(1.0 + np.power(1750.0 / (freqs + 1.0), 4.0))
+
+    # Render voiced harmonic spectrogram frame by frame
+    for t in range(T):
+        vt = voicing[t]
+        at = v_amp[t]
+        if vt <= 0.005 or at <= 0.005:
+            continue
+        f0_t = f0[t]
+        f1_t = f1_arr[t]
+        f2_t = f2_arr[t]
+        f3_t = f3_arr[t]
+        f4_t = f4_arr[t]
+        f5_t = f5_arr[t]
+        nw_t = nasal_arr[t]
+        fz_t = fz_arr[t]
+
+        env_full = vt_envelope(freqs, f1_t, f2_t, f3_t, f4_t, f5_t, nw_t, fz_t)
+        env_rms = np.sqrt(np.mean(env_full * env_full) + 1e-8)
+        norm_scale = 0.036 / np.power(np.maximum(env_rms, 0.70), 0.36)
+        frame_gain = vt * at * norm_scale
+
+        nh = int(7600.0 / f0_t)
+        if nh < 1:
+            continue
+        h_idx = np.arange(1, nh + 1, dtype=np.float64)
+        fh = h_idx * f0_t
+        env_h = vt_envelope(fh, f1_t, f2_t, f3_t, f4_t, f5_t, nw_t, fz_t)
+        coh = 1.0 / np.sqrt(1.0 + np.power(fh / 4100.0, 4.0))
+        amp_h = frame_gain * env_h * coh
+
+        chirp_w = 0.32 * h_idx * np.abs(f0_slope[t]) * 0.025
+        sig_h = np.sqrt(28.0 * 28.0 + chirp_w * chirp_w + (0.0035 * fh) ** 2)
+
+        df = freqs[:, np.newaxis] - fh[np.newaxis, :]
+        lobe = np.exp(-0.5 * (df / sig_h[np.newaxis, :]) ** 2)
+        contrib = lobe * amp_h[np.newaxis, :]
+        voiced_mag[:, t] = np.sqrt(np.sum(contrib * contrib, axis=1))
+
+        # Subtle upper-formant glottal aspiration for natural human timbre
+        breath = 0.032 * frame_gain * env_full * breath_hp
+        noise_mag[:, t] = np.hypot(noise_mag[:, t], breath)
+
+    # Deterministic incommensurate 2D speckle texture for realistic noise
+    k_col = np.arange(n_bins, dtype=np.float64)[:, np.newaxis]
+    t_row = np.arange(T, dtype=np.float64)[np.newaxis, :]
+    tex = (
+        0.32 * np.sin(0.731 * k_col + 1.193 * t_row + 0.50 * np.sin(0.217 * k_col - 0.371 * t_row))
+        + 0.28 * np.cos(1.419 * k_col - 0.877 * t_row + 0.60 * np.cos(0.413 * k_col + 0.191 * t_row))
+        + 0.24 * np.sin(2.173 * k_col + 1.637 * t_row + 0.40 * np.sin(0.589 * t_row - 0.137 * k_col))
+        + 0.16 * np.cos(0.389 * k_col + 2.411 * t_row - 0.50 * np.cos(0.823 * k_col + 0.619 * t_row))
+    )
+    noise_textured = noise_mag * np.exp(0.34 * tex)
+
+    mag_total = np.hypot(voiced_mag, noise_textured)
+    grid[:, :] = np.clip(20.0 * np.log10(np.maximum(mag_total, 1e-4)), -80.0, 0.0)
+    grid = np.nan_to_num(grid, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return grid

@@ -1,0 +1,237 @@
+def draw():
+    grid = np.full((513, 1021), -80.0)
+    k = np.arange(513, dtype=np.float64)
+    f = k * 15.625
+    power = np.zeros_like(f)
+
+    def phone(f1, f2, f3, f4, b1, b2, nasal=0.0, notch=1100.0):
+        return np.array([f1, f2, f3, f4, b1, b2, nasal, notch])
+
+    u0 = phone(328, 970, 2290, 3370, 100, 139)
+    u = phone(292, 803, 2250, 3310, 94, 126)
+    w = phone(285, 750, 2210, 3260, 99, 141)
+    o = phone(485, 923, 2400, 3370, 113, 128)
+    oh = phone(561, 1000, 2430, 3390, 126, 141)
+    unk = phone(420, 928, 2420, 3380, 113, 152, .15, 1640)
+    eng = phone(312, 1140, 2370, 3340, 103, 145, .96, 1650)
+    er = phone(488, 1410, 2510, 3470, 117, 149)
+    eh = phone(513, 1550, 2530, 3500, 118, 151)
+    eback = phone(480, 1325, 2520, 3450, 116, 153)
+    n = phone(304, 1620, 2540, 3440, 100, 142, .98, 1370)
+    m = phone(276, 1100, 2280, 3270, 92, 137, .99, 960)
+    y = phone(281, 2220, 2900, 3620, 95, 143)
+    ye = phone(575, 1950, 2720, 3500, 120, 152)
+    yen = phone(507, 1860, 2670, 3460, 113, 147, .36, 1370)
+    a = phone(760, 1260, 2530, 3470, 133, 161)
+    ai = phone(697, 1470, 2550, 3510, 129, 153)
+    ae = phone(478, 1825, 2640, 3520, 115, 147)
+    ii = phone(330, 2120, 2780, 3560, 99, 150)
+    ao = phone(533, 1040, 2450, 3400, 117, 145)
+    r = phone(315, 1360, 1810, 3040, 99, 133)
+    ro = phone(443, 1020, 2120, 3200, 110, 139)
+
+    # Each control point specifies elapsed time, tract shape, and voicing level.
+    tracks = [
+        [(0., u0, 0.), (.026, u0, 0.), (.051, u, .98),
+         (.164, u, 1.02), (.197, u, .78), (.220, u, 0.)],
+        [(0., o, 0.), (.021, o, 0.), (.049, unk, 1.03),
+         (.131, unk, 1.02), (.169, unk, .90), (.203, eng, .70),
+         (.223, eng, .63), (.240, eng, 0.)],
+        [(0., eh, 0.), (.054, eh, 0.), (.081, eh, .99),
+         (.204, er, 1.04), (.242, er, .87), (.273, n, .69),
+         (.320, n, .56)],
+        [(0., m, .56), (.035, m, .63), (.067, er, .95),
+         (.144, eback, .88), (.175, eback, .68), (.200, eback, 0.)],
+        [(0., y, 0.), (.023, y, 0.), (.044, y, .73),
+         (.077, ye, .86), (.108, a, 1.10), (.159, a, 1.04),
+         (.201, ao, .94), (.227, u0, .72), (.250, u0, 0.)],
+        [(0., y, 0.), (.061, y, 0.), (.079, y, .67),
+         (.117, ye, 1.04), (.177, ye, 1.07), (.213, yen, .85),
+         (.245, n, .60), (.260, n, .55)],
+        [(0., w, .54), (.025, w, .71), (.072, er, .98),
+         (.177, eh, 1.02), (.206, eh, .87), (.236, n, .67),
+         (.270, n, .56)],
+        [(0., r, .57), (.039, r, .73), (.079, ro, 1.01),
+         (.128, o, 1.06), (.173, o, .97), (.222, u, .83),
+         (.242, u, .68), (.260, u, 0.)],
+        [(0., eback, 0.), (.021, eback, 0.), (.050, eback, .96),
+         (.145, er, .90), (.207, eback, .75), (.239, eback, .48)],
+        [(0., w, .48), (.046, w, .67), (.105, oh, 1.03),
+         (.192, oh, 1.05), (.314, oh, .94), (.362, oh, .76),
+         (.391, oh, .62)],
+        [(0., m, .61), (.052, m, .67), (.101, er, .96),
+         (.246, er, 1.02), (.324, er, .91), (.353, eh, .86),
+         (.400, eh, 1.02), (.530, er, 1.05), (.656, er, .95),
+         (.713, er, .83), (.762, n, .65), (.801, n, .49),
+         (.830, n, 0.)],
+        [(0., ai, 0.), (.055, ai, 0.), (.084, a, .98),
+         (.149, a, 1.08), (.195, ai, .95), (.236, ae, .86),
+         (.277, ii, .70), (.297, ii, 0.), (.310, ii, 0.)]
+    ]
+    starts = [0., .220, .460, .780, .980, 1.230, 1.490, 1.760,
+              2.020, 2.259, 2.650, 3.770]
+    ends = [.220, .460, .780, .980, 1.230, 1.490, 1.760, 2.020,
+            2.259, 2.650, 3.480, 4.080]
+    notes = [58, 60, 62, 63, 62, 63, 64, 63, 63, 58, 58, 63]
+    voice_starts = [.026, .021, .054, 0., .023, .061, 0., 0.,
+                    .021, 0., 0., .055]
+    offsets = [-29., -24., -18., -15., -33., -27., -18., -17.,
+               -22., -20., -12., -33.]
+    drift = [-16., 7., 9., -8., 7., -11., 3., 10., -9., 5., -4., 9.]
+
+    def smooth(x):
+        x = np.clip(x, 0., 1.)
+        return x * x * (3. - 2. * x)
+
+    def gauss(x, center, width):
+        q = (x - center) / width
+        return np.exp(-.5 * q * q)
+
+    def res(x, center, width):
+        q = (x - center) / width
+        return (1. + q * q) ** -1.29
+
+    def controls(i, s):
+        rows = tracks[i]
+        a0 = rows[0]
+        for a1 in rows[1:]:
+            if s <= a1[0]:
+                v = smooth((s - a0[0]) / (a1[0] - a0[0]))
+                return a0[1] + v * (a1[1] - a0[1]), a0[2] + v * (a1[2] - a0[2])
+            a0 = a1
+        return a0[1], a0[2]
+
+    def pulse(s, start, rise, fall, stop):
+        return smooth((s - start) / rise) * smooth((stop - s) / fall)
+
+    noise_shapes = dict()
+    noise_shapes["b"] = (.67 * gauss(f, 840., 510.) +
+                         .36 * gauss(f, 1840., 870.) +
+                         .18 * gauss(f, 4040., 1930.))
+    noise_shapes["d"] = (.23 * gauss(f, 1470., 700.) +
+                         .71 * gauss(f, 3740., 1310.) +
+                         .51 * gauss(f, 5700., 1400.))
+    noise_shapes["z"] = (.12 * gauss(f, 2180., 740.) +
+                         .74 * gauss(f, 4820., 1310.) +
+                         .47 * gauss(f, 6620., 1320.))
+    noise_shapes["x"] = (.20 * gauss(f, 2230., 740.) +
+                         .91 * gauss(f, 3880., 1060.) +
+                         .52 * gauss(f, 5700., 1520.))
+    noise_shapes["r"] = (.57 * gauss(f, 2140., 590.) +
+                         .40 * gauss(f, 3240., 1050.) +
+                         .18 * gauss(f, 5010., 1320.))
+    noise_shapes["h"] = (.65 * gauss(f, 1190., 450.) +
+                         .49 * gauss(f, 2410., 780.) +
+                         .30 * gauss(f, 3890., 1360.) +
+                         .12 * gauss(f, 5900., 1260.))
+    highpass = 1. - np.exp(-(f / 380.) ** 2)
+    noise_shapes["air"] = highpass * (.28 * gauss(f, 2700., 1760.) +
+                                      .19 * gauss(f, 5200., 2230.))
+    noise_events = [
+        [("b", .020, .0045, 2.6), ("air", .029, .010, 1.05)],
+        [("d", .016, .0048, 2.9), ("air", .025, .009, .88)],
+        [("z", .015, .0047, 2.8), ("air", .055, .010, .94)],
+        [],
+        [("b", .016, .0044, 2.9), ("air", .026, .010, 1.02)],
+        [("x", .021, .012, .84), ("air", .063, .012, .98)],
+        [],
+        [],
+        [("d", .015, .0047, 2.45), ("air", .026, .008, .78)],
+        [],
+        [],
+        [("h", .027, .012, .65), ("air", .063, .016, 1.08)]
+    ]
+    offsets_bin = np.arange(-12, 13)
+    hann_shift = 400. / 399.
+
+    def dirichlet(q):
+        return np.sinc(q) / np.sinc(q / 400.)
+
+    def line(x):
+        return (dirichlet(x) + .5 * (dirichlet(x - hann_shift) +
+                                     dirichlet(x + hann_shift))) * hann_shift
+
+    i = 0
+    for j in range(1021):
+        t = j * .004
+        while i < 11 and t >= ends[i]:
+            i += 1
+        s = t - starts[i]
+        if s < 0. or t >= ends[i]:
+            continue
+        tract, level = controls(i, s)
+        f1, f2, f3, f4, b1, b2, nasal, notch = tract
+        f1 += 8. * np.sin(2. * np.pi * (1.93 * t + .19 * i))
+        f2 += 13. * np.sin(2. * np.pi * (1.38 * t + .11 * i))
+        d = np.maximum(0., s - voice_starts[i])
+        power.fill(0.)
+
+        if level > 0.:
+            pitch = notes[i]
+            if i == 3 or i == 6 or i == 7 or i == 9:
+                pitch += .43 * (notes[i - 1] - notes[i]) * (1. - smooth(s / .025))
+            if i == 2 or i == 5 or i == 6 or i == 8:
+                pitch += .57 * (notes[i + 1] - notes[i]) * smooth((t - ends[i] + .013) / .013)
+            if i == 10:
+                pitch += 2. * smooth((s - .338) / .036)
+            phase = 2. * np.pi * (5.22 * t + .043 * np.sin(2. * np.pi * .77 * t))
+            vib = (4.5 + 19. * smooth((d - .073) / .20)) * (1. - .35 * nasal)
+            if i == 10:
+                vib *= 1. - .67 * gauss(s, .355, .034)
+            cents = (offsets[i] * np.exp(-d / .036) +
+                     drift[i] * smooth((d - .06) / .16) +
+                     vib * np.sin(phase) + 2.6 * np.sin(2. * np.pi * 2.17 * t + .7))
+            f0 = 440. * np.exp2((pitch - 69. + cents / 100.) / 12.)
+            h = np.arange(1, int(7880. / f0) + 1, dtype=np.float64)
+            hf = h * f0
+            base = .167 / h ** 1.16 + .025 * np.exp(-hf / 2600.)
+            oral = (base +
+                    .89 * res(hf, f1, b1) * (480. / (hf + 120.)) ** .34 +
+                    .36 * res(hf, f2, b2) * (1500. / (hf + 250.)) ** .59 +
+                    .168 * res(hf, f3, 167.) * (2450. / (hf + 240.)) ** .56 +
+                    .104 * res(hf, f4, 218.) +
+                    .036 * res(hf, 4460., 290.) +
+                    .013 * res(hf, 5490., 390.) +
+                    .005 * res(hf, 6740., 490.))
+            murmur = (.65 * res(hf, 289., 90.) + .115 / h ** 1.21 +
+                      .12 * res(hf, f2, 135.) + .093 * res(hf, f3, 170.) +
+                      .045 * res(hf, f4, 225.) + .013 * res(hf, 4500., 390.))
+            spec = ((1. - nasal) * oral + nasal * murmur)
+            spec *= 1. - .78 * nasal * res(hf, notch, 194.)
+            flutter = (1. + .048 * np.sin(h * .721 + t * 31.) +
+                       .026 * np.sin(h * 1.97 - t * 53. + .4 * i))
+            swell = 1. + .047 * np.sin(phase + 1.51) + .028 * np.sin(2. * np.pi * 2.49 * t)
+            amp = 32. * level * spec * flutter * swell
+            center = hf / 15.625
+            ix = np.rint(center).astype(np.int32)[:, np.newaxis] + offsets_bin[np.newaxis, :]
+            detune = ix * 15.625 - hf[:, np.newaxis]
+            spread = np.sqrt(40. ** 2 + (.00145 * hf) ** 2 +
+                             (.0045 * hf * (vib / 1731.2) * 32.8 * np.cos(phase)) ** 2)
+            response = line(detune / spread[:, np.newaxis])
+            values = amp[:, np.newaxis] * response
+            valid = (ix >= 0) & (ix < 513)
+            np.add.at(power, ix[valid], values[valid] ** 2)
+
+        texture = (.82 + .20 * np.sin(1.673 * k + .00191 * k * k + (23. + .187 * k) * t) +
+                   .16 * np.cos(.521 * k - .00071 * k * k + (49. - .229 * k) * t) +
+                   .115 * np.sin(.067 * k + (83. + .066 * k) * t))
+        breath = level * (.27 + .18 * np.exp(-d / .049)) * (1. - .63 * nasal)
+        noise = breath * (noise_shapes["air"] +
+                          .22 * gauss(f, f2, 195.) +
+                          .31 * gauss(f, f3, 275.) +
+                          .20 * gauss(f, f4, 320.))
+        for key, center_t, width_t, strength in noise_events[i]:
+            noise += strength * gauss(s, center_t, width_t) * noise_shapes[key]
+        if i == 2:
+            noise += 3.65 * pulse(s, .012, .014, .018, .066) * noise_shapes["z"]
+        if i == 5:
+            noise += 3.34 * pulse(s, .003, .019, .024, .076) * noise_shapes["x"]
+        if i == 7:
+            noise += 1.76 * pulse(s, -.006, .018, .037, .066) * noise_shapes["r"]
+        if i == 11:
+            noise += 2.40 * pulse(s, .007, .016, .023, .067) * noise_shapes["h"]
+
+        power += (noise * texture * highpass) ** 2
+        grid[:, j] = np.clip(10. * np.log10(np.maximum(power, .0001) / 10000.), -80., 0.)
+
+    return grid

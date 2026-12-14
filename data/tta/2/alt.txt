@@ -1,0 +1,149 @@
+def draw():
+    duration = 5.8
+    events = []
+    seed = 728391
+
+    def rand():
+        nonlocal seed
+        seed = (1664525 * seed + 1013904223) % 4294967296
+        return seed / 4294967296.0
+
+    def uniform(a, b):
+        return a + (b - a) * rand()
+
+    def intensity(t):
+        return (0.94 + 0.075 * math.sin(2.31 * t + 0.3)
+                + 0.055 * math.sin(4.17 * t + 1.8)
+                + 0.035 * math.sin(7.63 * t + 0.7))
+
+    def noise(t, d, amp, f1, f2, bw, attack, release, rate, depth, pink):
+        d = min(d, duration - t)
+        if d < 0.003:
+            return
+        attack = min(attack, d * 0.38)
+        release = min(release, d - attack - 0.0001)
+        events.append([35, t, d, amp, f1, f2, bw, attack, release,
+                       rate, depth, pink])
+
+    def bubble(t, d, amp, f1, f2):
+        d = min(d, duration - t)
+        if d < 0.004:
+            return
+        events.append([36, t, d, amp, f1, f2, 0.0007,
+                       d * 0.88, 0, 0, 0, 0])
+
+    beds = [
+        [185, 220, 230, 0.0085, 0.82, 0.43, 0.085],
+        [395, 350, 420, 0.0145, 0.73, 0.69, 0.075],
+        [760, 845, 750, 0.0170, 0.57, 0.37, 0.095],
+        [1420, 1290, 1150, 0.0165, 0.43, 0.84, 0.080],
+        [2380, 2660, 1750, 0.0150, 0.27, 0.56, 0.095],
+        [4000, 3740, 2650, 0.0135, 0.16, 1.13, 0.070],
+        [6250, 6820, 3500, 0.0105, 0.10, 0.77, 0.085],
+        [9850, 9250, 4500, 0.0065, 0.06, 1.37, 0.065]
+    ]
+    for f1, f2, bw, amp, pink, rate, depth in beds:
+        t = uniform(0.0, 0.012)
+        noise(t, duration - t, amp, f1, f2, bw,
+              uniform(0.025, 0.065), uniform(0.075, 0.125),
+              rate, depth, pink)
+
+    for band in range(4):
+        t = uniform(0.0, 0.09)
+        while t < duration - 0.06:
+            if band == 0:
+                f = uniform(380, 850)
+                d = uniform(0.38, 0.95)
+                amp = uniform(0.006, 0.011)
+            elif band == 1:
+                f = uniform(1050, 2200)
+                d = uniform(0.21, 0.65)
+                amp = uniform(0.006, 0.012)
+            elif band == 2:
+                f = uniform(2500, 4800)
+                d = uniform(0.13, 0.43)
+                amp = uniform(0.005, 0.011)
+            else:
+                f = uniform(4900, 8500)
+                d = uniform(0.10, 0.32)
+                amp = uniform(0.003, 0.008)
+            noise(t, d, amp * intensity(t), f, f * uniform(0.83, 1.18),
+                  f * uniform(0.55, 1.05), d * uniform(0.16, 0.39),
+                  d * uniform(0.38, 0.58), uniform(3.0, 13.0),
+                  uniform(0.06, 0.22), uniform(0.12, 0.52))
+            t += d * uniform(0.43, 0.86)
+
+    t = 0.0
+    while t < duration - 0.024:
+        t += -math.log(max(0.000001, 1.0 - rand())) / (87.0 * intensity(t))
+        if t >= duration - 0.024:
+            break
+        size = rand()
+        f = uniform(3100, 9600) * (1.0 - 0.29 * size)
+        d = uniform(0.007, 0.020) + 0.013 * size
+        amp = (0.0045 + 0.018 * rand() ** 1.8) * intensity(t)
+        noise(t, d, amp, f, f * uniform(0.64, 1.13),
+              f * uniform(0.34, 0.91), uniform(0.00035, 0.0025),
+              d * uniform(0.68, 0.92), 0, 0, uniform(0.02, 0.27))
+
+    t = 0.001
+    while t < duration - 0.045:
+        t += -math.log(max(0.000001, 1.0 - rand())) / (28.5 * intensity(t))
+        if t >= duration - 0.045:
+            break
+        size = rand()
+        f = uniform(1600, 4100) * (1.0 - 0.42 * size)
+        d = uniform(0.016, 0.039) + size * 0.016
+        amp = uniform(0.011, 0.032) * (0.82 + 0.42 * size) * intensity(t)
+        noise(t, d, amp, f * uniform(1.04, 1.42),
+              f * uniform(0.69, 1.02), f * uniform(0.42, 0.88),
+              uniform(0.00045, 0.0021), d * uniform(0.78, 0.94),
+              0, 0, uniform(0.10, 0.42))
+        if rand() < 0.79:
+            splash = uniform(3600, 8200)
+            sd = uniform(0.008, 0.024)
+            noise(t + uniform(0.0002, 0.0035), sd, amp * uniform(0.33, 0.76),
+                  splash, splash * uniform(0.67, 1.08),
+                  splash * uniform(0.48, 0.95), uniform(0.0003, 0.0014),
+                  sd * 0.86, 0, 0, 0.08)
+
+    t = 0.018
+    while t < duration - 0.085:
+        t += 0.026 - math.log(max(0.000001, 1.0 - rand())) / 9.5
+        if t >= duration - 0.085:
+            break
+        size = rand()
+        amp = uniform(0.027, 0.052) * intensity(t)
+        f = uniform(950, 2250) * (1.0 - 0.42 * size)
+        d = uniform(0.032, 0.061) + 0.020 * size
+        noise(t, d, amp, f * uniform(1.19, 1.65), f * uniform(0.71, 0.96),
+              f * uniform(0.42, 0.83), uniform(0.0006, 0.0022),
+              d * 0.91, 0, 0, uniform(0.18, 0.47))
+
+        sf = uniform(3200, 6200)
+        sd = uniform(0.012, 0.030)
+        noise(t + uniform(0.0001, 0.0018), sd, amp * uniform(0.47, 0.83),
+              sf * 1.20, sf * 0.73, sf * uniform(0.55, 1.05),
+              uniform(0.0003, 0.0011), sd * 0.89, 0, 0, 0.09)
+
+        if rand() < 0.72:
+            wf = uniform(1550, 3450) * (1.0 - 0.24 * size)
+            wd = uniform(0.012, 0.027)
+            wt = t + uniform(0.002, 0.007)
+            noise(wt, wd, amp * uniform(0.27, 0.53), wf,
+                  wf * uniform(1.12, 1.50), wf * uniform(0.12, 0.28),
+                  0.0009, wd * 0.86, 0, 0, 0.06)
+            if rand() < 0.53:
+                bubble(wt, wd * 0.78, amp * uniform(0.12, 0.26),
+                       wf, wf * uniform(1.13, 1.36))
+
+        for j in range(1 + int(rand() * 3)):
+            st = t + uniform(0.005, 0.039)
+            sd = uniform(0.006, 0.018)
+            sf = uniform(3100, 8600)
+            noise(st, sd, amp * uniform(0.10, 0.32), sf,
+                  sf * uniform(0.69, 1.16), sf * uniform(0.36, 0.81),
+                  0.0005, sd * 0.87, 0, 0, 0.12)
+
+    events.sort(key=lambda event: event[1])
+    return (-2.5, 0.15, 0.53, duration, events)

@@ -1,0 +1,214 @@
+def draw():
+    grid = np.full((513, 1433), -80.0)
+    work = np.zeros_like(grid)
+    hop = 64.0 / 16000.0
+    bin_hz = 16000.0 / 1024.0
+    times = np.arange(1433, dtype=np.float64) * hop
+    freqs = np.arange(513, dtype=np.float64) * bin_hz
+
+    score = [
+        (69, 0.060, 0.762),
+        (67, 0.762, 1.250),
+        (67, 1.250, 1.510),
+        (64, 1.510, 1.760),
+        (65, 1.760, 2.249),
+        (64, 2.249, 2.970),
+        (62, 3.330, 3.844),
+        (65, 3.844, 4.254),
+        (67, 4.254, 4.644),
+        (69, 4.644, 4.905),
+        (62, 4.905, 5.630)
+    ]
+    phrase_gain = [0.94, 0.91, 0.78, 0.88, 0.94, 0.98, 0.96, 0.97, 0.99, 1.00, 0.98]
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def add_noise(start, end, kind, level):
+        a = max(0, int(np.ceil(start / hop)))
+        b = min(1433, int(np.ceil(end / hop)))
+        if b <= a:
+            return
+        tt = times[a:b]
+        u = np.clip((tt - start) / (end - start), 0.0, 1.0)
+        env = smooth(u / 0.16) * smooth((1.0 - u) / 0.20)
+        ff = freqs[:, None]
+        if kind == "s":
+            shape = 0.012 + np.exp(-0.5 * ((ff - 5700.0) / 1550.0) ** 2)
+            shape = shape + 0.28 * np.exp(-0.5 * ((ff - 3900.0) / 850.0) ** 2)
+            shape = shape * (0.18 + 0.82 * smooth((ff - 2200.0) / 1500.0))
+        elif kind == "z":
+            shape = 0.025 + np.exp(-0.5 * ((ff - 3300.0) / 1500.0) ** 2)
+            shape = shape + 0.25 * np.exp(-0.5 * ((ff - 900.0) / 500.0) ** 2)
+        elif kind == "v":
+            shape = 0.018 + np.exp(-0.5 * ((ff - 1500.0) / 1050.0) ** 2)
+            shape = shape + 0.18 * np.exp(-0.5 * ((ff - 3500.0) / 1200.0) ** 2)
+        elif kind == "g":
+            shape = 0.015 + np.exp(-0.5 * ((ff - 1250.0) / 700.0) ** 2)
+            shape = shape + 0.38 * np.exp(-0.5 * ((ff - 2600.0) / 900.0) ** 2)
+        elif kind == "k":
+            shape = 0.012 + np.exp(-0.5 * ((ff - 2100.0) / 850.0) ** 2)
+            shape = shape + 0.42 * np.exp(-0.5 * ((ff - 4100.0) / 1300.0) ** 2)
+        else:
+            shape = 0.015 + np.exp(-0.5 * ((ff - 4100.0) / 1900.0) ** 2)
+        texture = 2.0 * np.sin(ff * 0.031 + tt[None, :] * 19.0)
+        texture = texture * np.sin(ff * 0.009 - tt[None, :] * 11.0)
+        texture = texture + 0.8 * np.sin(ff * 0.073 + tt[None, :] * 31.0)
+        db = level + 20.0 * np.log10(np.maximum(shape, 0.0001))
+        db = db + 20.0 * np.log10(np.maximum(env, 0.00001))[None, :] + texture
+        addition = 100.0 * np.power(10.0, db / 20.0)
+        work[:, a:b] = np.sqrt(work[:, a:b] ** 2 + addition ** 2)
+
+    for idx in range(len(score)):
+        pitch, onset, offset = score[idx]
+        dur = offset - onset
+        a = max(0, int(np.ceil(onset / hop)))
+        b = min(1433, int(np.ceil(offset / hop)))
+        if b <= a:
+            continue
+        tt = times[a:b]
+        age = tt - onset
+        remaining = offset - tt
+
+        attack = 0.018 if idx == 0 or idx == 6 else 0.011
+        release = 0.030 if idx == 5 or idx == 10 else 0.016
+        env = smooth(age / attack) * smooth(remaining / release)
+        env = env * phrase_gain[idx]
+        env = env * (0.97 + 0.025 * np.sin(2.0 * np.pi * 4.7 * tt + 0.3))
+        env = env * (1.0 + 0.045 * np.sin(np.pi * np.clip(age / dur, 0.0, 1.0)))
+
+        f0 = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+        base_f = np.full_like(tt, f0)
+        if idx > 0 and idx != 6:
+            previous_pitch = score[idx - 1][0]
+            interval = previous_pitch - pitch
+            glide = 1.0 - smooth(age / 0.048)
+            base_f = base_f * np.exp2(interval * glide / 12.0)
+
+        depth = (0.15 + 0.055 * smooth(age / np.maximum(dur, 0.2)))
+        depth = depth * smooth((age - 0.065) / 0.16)
+        vib_phase = 2.0 * np.pi * 5.15 * tt + 0.35
+        vibrato = depth * (np.sin(vib_phase) + 0.16 * np.sin(2.0 * vib_phase + 0.5))
+        scoop = np.zeros_like(tt)
+        if idx == 0 or idx == 6:
+            scoop = -0.16 * np.exp(-age / 0.050)
+        f_contour = base_f * np.exp2((vibrato + scoop) / 12.0)
+
+        c_gain = np.ones_like(tt)
+
+        if idx == 0:
+            w = smooth((age - 0.34) / 0.13)
+            f1 = 340.0 + (500.0 - 340.0) * w
+            f2 = 2750.0 + (1500.0 - 2750.0) * w
+            f3 = 3350.0 + (2550.0 - 3350.0) * w
+            c_gain = c_gain * (1.0 - 0.24 * np.exp(-0.5 * ((age - 0.445) / 0.050) ** 2))
+            nasal = smooth((age - (dur - 0.105)) / 0.065)
+            f1 = f1 + (280.0 - f1) * nasal
+            f2 = f2 + (1200.0 - f2) * nasal
+            f3 = f3 + (2350.0 - f3) * nasal
+            c_gain = c_gain * (1.0 - 0.35 * nasal)
+        elif idx == 1:
+            w = smooth((age - 0.050) / 0.075)
+            f1 = 310.0 + (560.0 - 310.0) * w
+            f2 = 850.0 + (1850.0 - 850.0) * w
+            f3 = 2400.0 + (2700.0 - 2400.0) * w
+            c_gain = c_gain * (0.72 + 0.28 * w)
+            nasal = smooth((age - (dur - 0.105)) / 0.060)
+            f1 = f1 + (290.0 - f1) * nasal
+            f2 = f2 + (1250.0 - f2) * nasal
+            f3 = f3 + (2400.0 - f3) * nasal
+            c_gain = c_gain * (1.0 - 0.42 * nasal)
+        elif idx == 2:
+            f1 = np.full_like(tt, 500.0)
+            f2 = np.full_like(tt, 1550.0)
+            f3 = np.full_like(tt, 2550.0)
+            c_gain = c_gain * (0.55 + 0.45 * smooth(age / 0.065))
+        elif idx == 3:
+            w = smooth((age - 0.045) / 0.055)
+            f1 = 250.0 + (360.0 - 250.0) * w
+            f2 = 850.0 + (900.0 - 850.0) * w
+            f3 = 2200.0 + (2350.0 - 2200.0) * w
+            c_gain = c_gain * (0.25 + 0.75 * w)
+        elif idx == 4:
+            w = smooth((age - 0.13) / 0.16)
+            f1 = 360.0 + (410.0 - 360.0) * w
+            f2 = 900.0 + (2050.0 - 900.0) * w
+            f3 = 2350.0 + (2850.0 - 2350.0) * w
+            c_gain = c_gain * (1.0 - 0.20 * np.exp(-0.5 * ((age - 0.105) / 0.045) ** 2))
+        elif idx == 5:
+            w = smooth((age - 0.28) / 0.20)
+            f1 = 410.0 + (470.0 - 410.0) * w
+            f2 = 2050.0 + (1750.0 - 2050.0) * w
+            f3 = 2850.0 + (2600.0 - 2850.0) * w
+            final_s = smooth((age - (dur - 0.145)) / 0.075)
+            c_gain = c_gain * (1.0 - 0.90 * final_s)
+        else:
+            f1 = np.full_like(tt, 650.0)
+            f2 = np.full_like(tt, 1080.0)
+            f3 = np.full_like(tt, 2550.0)
+            if idx == 6:
+                opening = smooth(age / 0.060)
+                f1 = 300.0 + (650.0 - 300.0) * opening
+                f2 = 900.0 + (1080.0 - 900.0) * opening
+                c_gain = c_gain * (0.16 + 0.84 * opening)
+            if idx == 10:
+                nasal = smooth((age - (dur - 0.125)) / 0.075)
+                f1 = f1 + (285.0 - f1) * nasal
+                f2 = f2 + (1200.0 - f2) * nasal
+                f3 = f3 + (2350.0 - f3) * nasal
+                c_gain = c_gain * (1.0 - 0.52 * nasal)
+
+        voice_env = np.maximum(env * c_gain, 0.000001)
+        ff = freqs[:, None]
+        breath_shape = 0.16 + 0.84 * np.exp(-0.5 * ((ff - 2600.0) / 2150.0) ** 2)
+        breath_shape = breath_shape + 0.18 * np.exp(-0.5 * ((ff - 5200.0) / 1500.0) ** 2)
+        ripple = 1.3 * np.sin(ff * 0.037 + tt[None, :] * 13.0)
+        ripple = ripple * np.sin(ff * 0.011 - tt[None, :] * 7.0)
+        breath_db = -70.0 + 20.0 * np.log10(breath_shape)
+        breath_db = breath_db + 20.0 * np.log10(voice_env)[None, :] + ripple
+        breath = 100.0 * np.power(10.0, breath_db / 20.0)
+        work[:, a:b] = np.sqrt(work[:, a:b] ** 2 + breath ** 2)
+
+        max_h = int(7950.0 / (f0 * 0.97)) + 1
+        for harmonic in range(1, max_h + 1):
+            hf = harmonic * f_contour
+            bw1 = 55.0 + 0.16 * f1
+            bw2 = 80.0 + 0.12 * f2
+            bw3 = 115.0 + 0.12 * f3
+            formant = np.full_like(tt, 0.10)
+            formant = formant + 1.15 * np.exp(-0.5 * ((hf - f1) / bw1) ** 2)
+            formant = formant + 0.48 * np.exp(-0.5 * ((hf - f2) / bw2) ** 2)
+            formant = formant + 0.32 * np.exp(-0.5 * ((hf - f3) / bw3) ** 2)
+            formant = formant + 0.16 * np.exp(-0.5 * ((hf - 3250.0) / 430.0) ** 2)
+
+            harmonic_db = -5.8 - 16.0 * np.log10(float(harmonic))
+            harmonic_db = harmonic_db + 20.0 * np.log10(np.maximum(formant, 0.001))
+            harmonic_db = harmonic_db + 20.0 * np.log10(voice_env)
+            harmonic_db = harmonic_db + 0.45 * np.sin(2.0 * np.pi * 3.1 * tt + harmonic * 0.71)
+            cutoff = np.clip((8010.0 - hf) / 120.0, 0.0, 1.0)
+            harmonic_db = harmonic_db + 20.0 * np.log10(np.maximum(cutoff, 0.00001))
+
+            center = hf / bin_hz
+            lo = max(0, int(np.floor(np.min(center))) - 6)
+            hi = min(513, int(np.ceil(np.max(center))) + 7)
+            if hi <= lo or hi <= 0 or lo >= 513:
+                continue
+            bins = np.arange(lo, hi, dtype=np.float64)[:, None]
+            delta = bins - center[None, :]
+            response = np.exp(-0.5 * (delta / 1.08) ** 2)
+            response = response + 0.0025 * np.exp(-0.5 * (delta / 3.2) ** 2)
+            partial = 100.0 * np.power(10.0, harmonic_db / 20.0)[None, :] * response
+            work[lo:hi, a:b] = np.sqrt(work[lo:hi, a:b] ** 2 + partial ** 2)
+
+    add_noise(0.425, 0.525, "v", -48.0)
+    add_noise(1.250, 1.320, "th", -55.0)
+    add_noise(1.805, 1.925, "z", -44.0)
+    add_noise(2.748, 2.805, "k", -40.0)
+    add_noise(2.815, 2.970, "s", -31.0)
+    add_noise(3.330, 3.390, "g", -42.0)
+
+    grid = 20.0 * np.log10(np.maximum(work, 0.01) / 100.0)
+    grid = np.nan_to_num(grid, nan=-80.0, posinf=0.0, neginf=-80.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid.astype(np.float64)

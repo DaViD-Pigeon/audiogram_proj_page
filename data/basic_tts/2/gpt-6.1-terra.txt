@@ -1,0 +1,111 @@
+def draw():
+    sr = 16000.0
+    hop = 64.0
+    n = 800
+    t = np.arange(n) * hop / sr
+    f = np.arange(513) * sr / 1024.0
+    mag = np.zeros((513, n), dtype=float)
+
+    def ramp(x, a, b):
+        return np.clip((x - a) / (b - a), 0.0, 1.0)
+
+    def envelope(x, start, end, attack=0.035, release=0.045):
+        return ramp(x, start, start + attack) * (1.0 - ramp(x, end - release, end))
+
+    def syllable(start, end, f0_points, vowel_points, strength=1.0):
+        idx = np.where((t >= start) & (t <= end))[0]
+        if len(idx) == 0:
+            return
+        u = (t[idx] - start) / (end - start)
+        xp = np.array([p[0] for p in f0_points])
+        yp = np.array([p[1] for p in f0_points])
+        pitch = np.interp(u, xp, yp)
+        pitch *= 1.0 + 0.007 * np.sin(2.0 * np.pi * 5.1 * t[idx])
+
+        vp = np.array([p[0] for p in vowel_points])
+        formants = np.array([p[1] for p in vowel_points], dtype=float)
+        F = np.stack([np.interp(u, vp, formants[:, j]) for j in range(3)])
+        env = envelope(t[idx], start, end, 0.035, 0.055) * strength
+        freq = f[:, None]
+        p = pitch[None, :]
+        harmonic = np.zeros((513, len(idx)))
+        for h in range(1, 65):
+            center = h * p
+            if h * np.min(pitch) > 7900:
+                break
+            width = 9.0 + 0.004 * center
+            harmonic += np.exp(-0.5 * ((freq - center) / width) ** 2) / (h ** 0.72)
+
+        spectral = (0.08
+                    + 1.00 * np.exp(-0.5 * ((freq - F[0]) / 95.0) ** 2)
+                    + 0.80 * np.exp(-0.5 * ((freq - F[1]) / 145.0) ** 2)
+                    + 0.48 * np.exp(-0.5 * ((freq - F[2]) / 220.0) ** 2))
+        spectral *= 1.0 / (1.0 + (freq / 4700.0) ** 2)
+        mag[:, idx] += 25.0 * harmonic * spectral * env[None, :]
+
+    def noise(start, end, center, width, level, low=0.0):
+        idx = np.where((t >= start) & (t <= end))[0]
+        if len(idx) == 0:
+            return
+        env = envelope(t[idx], start, end, min(0.018, (end-start)/3),
+                       min(0.025, (end-start)/3))
+        freq = f[:, None]
+        shape = np.exp(-0.5 * ((freq - center) / width) ** 2)
+        if low:
+            shape += low * np.exp(-0.5 * ((freq - 1800.0) / 900.0) ** 2)
+        texture = (0.65 + 0.35 * np.sin(freq * 0.037 + t[idx][None, :] * 137.0) ** 2)
+        mag[:, idx] += level * shape * texture * env[None, :]
+
+    a = (750, 1250, 2650)
+    e = (470, 1600, 2500)
+    schwa = (500, 1500, 2500)
+    i = (300, 2250, 3000)
+    ng = (380, 1900, 2600)
+    o = (480, 900, 2450)
+    u = (340, 850, 2300)
+    ae = (650, 1750, 2600)
+
+    # ta
+    noise(0.20, 0.255, 3800, 1800, 0.75)
+    syllable(0.24, 0.48, [(0, 195), (1, 200)], [(0, a), (1, a)], 0.95)
+    # de
+    noise(0.475, 0.505, 2800, 1500, 0.32)
+    syllable(0.49, 0.64, [(0, 166), (1, 150)], [(0, schwa), (1, e)], 0.58)
+    # xing
+    noise(0.65, 0.79, 5600, 1600, 3.0)
+    syllable(0.755, 0.99, [(0, 205), (1, 125)],
+             [(0, i), (0.55, i), (1, ng)], 0.95)
+    # ge
+    noise(0.995, 1.035, 2500, 1500, 0.65)
+    syllable(1.02, 1.22, [(0, 145), (0.35, 155), (1, 195)],
+             [(0, (420, 1300, 2450)), (1, e)], 0.75)
+    # he
+    noise(1.22, 1.32, 2200, 1000, 1.0)
+    syllable(1.285, 1.50, [(0, 145), (0.3, 150), (1, 190)],
+             [(0, (480, 1350, 2450)), (1, e)], 0.75)
+    # wo
+    syllable(1.50, 1.75, [(0, 154), (0.5, 120), (1, 155)],
+             [(0, u), (0.45, o), (1, o)], 0.90)
+    # de
+    noise(1.75, 1.78, 2700, 1400, 0.30)
+    syllable(1.77, 1.91, [(0, 153), (1, 142)],
+             [(0, schwa), (1, e)], 0.57)
+    # wan
+    syllable(1.92, 2.18, [(0, 140), (0.35, 150), (1, 195)],
+             [(0, u), (0.35, a), (0.75, ae), (1, (500, 1500, 2500))], 0.95)
+    # quan
+    noise(2.18, 2.30, 5100, 1900, 2.8)
+    syllable(2.27, 2.55, [(0, 150), (0.35, 160), (1, 205)],
+             [(0, (330, 1900, 2750)), (0.3, ae), (0.75, ae),
+              (1, (450, 1650, 2500))], 1.0)
+    # xiang
+    noise(2.56, 2.69, 5700, 1700, 2.8)
+    syllable(2.66, 2.94, [(0, 205), (1, 205)],
+             [(0, i), (0.4, a), (0.75, a), (1, ng)], 1.0)
+    # fan
+    noise(2.95, 3.08, 4600, 2300, 1.5)
+    syllable(3.04, 3.52, [(0, 160), (0.48, 112), (0.78, 125), (1, 145)],
+             [(0, a), (0.55, ae), (0.85, (490, 1500, 2500)),
+              (1, (390, 1400, 2400))], 0.93)
+
+    return np.clip(20.0 * np.log10(np.maximum(mag, 0.01) / 100.0), -80.0, 0.0)

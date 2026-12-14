@@ -1,0 +1,50 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+    magnitude = np.zeros_like(grid)
+    times = np.arange(1451) * 0.004
+    freqs = np.arange(513) * 15.625
+
+    def chirp(start, duration, low, high, peak_db, width, curve):
+        u = (times - start) / duration
+        active = np.logical_and(u >= 0.0, u <= 1.0)
+        if not np.any(active):
+            return
+        ua = u[active]
+        bend = np.sin(np.pi * ua) * curve
+        center = low + (high - low) * ua + bend * 120.0
+        envelope = np.power(np.sin(np.pi * ua), 0.75)
+        strength = 100.0 * np.power(10.0, peak_db / 20.0) * envelope
+        band = np.exp(-0.5 * np.power((freqs[:, np.newaxis] - center[np.newaxis, :]) / width, 2.0))
+        magnitude[:, active] += band * strength[np.newaxis, :]
+        harmonic_center = center * 1.65
+        harmonic = np.exp(-0.5 * np.power((freqs[:, np.newaxis] - harmonic_center[np.newaxis, :]) / (width * 1.2), 2.0))
+        magnitude[:, active] += harmonic * (strength * 0.16)[np.newaxis, :]
+
+    events = [
+        (0.38, 0.12, 2700, 3500, -5, 48, 0.3),
+        (0.55, 0.10, 3500, 3000, -7, 42, -0.2),
+        (0.77, 0.15, 2800, 3900, -3, 52, 0.4),
+        (1.00, 0.09, 4100, 3400, -6, 45, -0.2),
+        (1.16, 0.13, 3200, 4300, -4, 50, 0.3),
+        (1.88, 0.11, 2500, 3300, -6, 48, 0.2),
+        (2.05, 0.09, 3600, 3100, -5, 42, -0.2),
+        (2.24, 0.14, 3000, 4200, -2, 50, 0.4),
+        (2.47, 0.11, 4300, 3600, -5, 44, -0.2),
+        (2.66, 0.15, 3300, 4500, -3, 48, 0.3),
+        (3.35, 0.12, 2900, 3700, -5, 50, 0.2),
+        (3.54, 0.10, 3900, 3200, -4, 42, -0.2),
+        (3.73, 0.13, 3100, 4100, -2, 52, 0.4),
+        (3.96, 0.10, 4400, 3700, -5, 44, -0.2),
+        (4.14, 0.14, 3400, 4600, -3, 50, 0.3),
+        (4.80, 0.12, 2600, 3400, -5, 48, 0.2),
+        (4.99, 0.10, 3500, 3000, -4, 42, -0.2),
+        (5.18, 0.14, 3000, 4000, -2, 52, 0.4),
+        (5.42, 0.10, 4200, 3500, -5, 44, -0.2),
+    ]
+    for event in events:
+        chirp(*event)
+
+    positive = magnitude > 0.0
+    grid[positive] = 20.0 * np.log10(magnitude[positive] / 100.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

@@ -1,0 +1,353 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    p = np.zeros_like(grid)
+    pi = np.pi
+    beat = 0.394
+    origin = 0.132
+    hz = 15.625
+    freq = np.arange(513) * hz
+
+    x = np.arange(1025) / 256.0
+    lobes = (np.sinc(x) + 0.5 * np.sinc(x - 1.0) + 0.5 * np.sinc(x + 1.0)) ** 2
+    lobes[1024] = 0.0
+
+    k = np.arange(513)[:, None]
+    m = np.arange(2501)[None, :]
+    a = np.sin(12.731 * k + 37.173 * m + 0.0371 * k * m)
+    b = np.sin(71.117 * k - 13.317 * m + 0.0197 * k * m)
+    z = np.mod(4375.781 * a + 1937.473 * b, 1.0)
+    z = 0.09 + 3.15 * z ** 2
+    texture = (0.42 * z + 0.19 * np.roll(z, 1, axis=1)
+               + 0.19 * np.roll(z, -1, axis=1)
+               + 0.10 * np.roll(z, 1, axis=0)
+               + 0.10 * np.roll(z, -1, axis=0))
+
+    def span(start, duration):
+        i = max(0, int(np.floor(250 * start)))
+        j = min(2501, int(np.ceil(250 * (start + duration))) + 1)
+        return i, np.arange(i, j) * 0.004 - start
+
+    def pitch(note):
+        return 440.0 * np.exp2((note - 69.0) / 12.0)
+
+    def band(i, f, amp, width=1.0):
+        n = amp.size
+        fc = f / hz
+        r = 10.25 * width
+        lo = max(0, int(np.floor(np.min(fc) - r)))
+        hi = min(513, int(np.ceil(np.max(fc) + r)) + 1)
+        if hi <= lo:
+            return
+        bins = np.arange(lo, hi)[:, None]
+        d = np.abs(bins - fc) * (100.0 / width)
+        idx = np.minimum(1024, (d + 0.5).astype(np.int32))
+        v = lobes[idx] * (amp * amp / width)
+        if lo == 0:
+            d2 = np.abs(bins + fc) * (100.0 / width)
+            idx2 = np.minimum(1024, (d2 + 0.5).astype(np.int32))
+            v += lobes[idx2] * (amp * amp / width)
+        p[lo:hi, i:i+n] += v
+
+    def noise(i, profile, env):
+        n = env.size
+        p[:, i:i+n] += (profile[:, None] ** 2) * (env[None, :] ** 2) * texture[:, i:i+n]
+
+    def brass(pos, length, note, level, kind, seed):
+        speed = [0.016, 0.024, 0.019, 0.027][kind]
+        start = origin + beat * pos + 0.004 * np.sin(seed * 7.1) + 0.0025 * kind
+        dur = length * beat
+        i, t = span(start - 0.008, dur + 0.235)
+        u = np.maximum(t - 0.008, 0.0)
+        fade = np.maximum(u - dur, 0.0)
+        phase = 1.713 * seed
+        f0 = pitch(note)
+        long = min(1.0, dur / 0.65)
+        attack = (1.0 - np.exp(-u / speed)) ** 1.22
+        tongue = 1.0 + 0.235 * np.exp(-((u - 0.052) / 0.043) ** 2)
+        body = 0.82 + 0.18 * np.exp(-u / 0.22)
+        body += 0.125 * long * np.exp(-((u - dur * 0.77) / (0.26 * dur + 0.05)) ** 2)
+        body *= 1.0 + 0.023 * np.sin(2 * pi * 4.8 * u + phase) + 0.018 * np.sin(2 * pi * 2.7 * u + 2 * phase)
+        release = np.exp(-fade / (0.040 + 0.009 * kind))
+        env = level * attack * tongue * body * release
+        scoop = -(0.014 + 0.006 * np.sin(phase)) * np.exp(-u / 0.024)
+        scoop += 0.0035 * np.exp(-((u - 0.057) / 0.031) ** 2)
+        vibrato = (0.0008 + 0.0028 * long * (1.0 - np.exp(-u / 0.32)))
+        vibrato *= np.sin(2 * pi * (4.65 + 0.37 * np.sin(phase)) * u + phase)
+        drift = 0.0015 * np.sin(2 * pi * 1.87 * u + phase) + 0.0009 * np.sin(phase * 3.0)
+        center = f0 * (1.0 + scoop + vibrato + drift - 0.003 * (1.0 - np.exp(-fade / 0.05)))
+        bright = (0.77 + 0.40 * np.exp(-((u - 0.064) / 0.077) ** 2)
+                  + 0.17 * long * np.exp(-((u - dur * 0.75) / (dur * 0.28 + 0.04)) ** 2))
+        bright *= 1.0 + 0.046 * np.sin(17.7 * u + phase)
+        if kind == 0:
+            slope, peak, spread, edge, cut = 0.76, 970.0, 525.0, 1900.0, 4850.0
+        elif kind == 1:
+            slope, peak, spread, edge, cut = 0.87, 535.0, 307.0, 1170.0, 3150.0
+        elif kind == 2:
+            slope, peak, spread, edge, cut = 0.78, 630.0, 367.0, 1430.0, 3930.0
+        else:
+            slope, peak, spread, edge, cut = 0.88, 275.0, 210.0, 710.0, 2420.0
+        nh = min(54, int(7100.0 / f0))
+        for h in range(1, nh + 1):
+            f = h * f0
+            form = (0.53 + 0.76 * np.exp(-0.5 * ((f - peak) / spread) ** 2)
+                    + 0.35 * np.exp(-0.5 * ((f - edge) / (0.46 * edge)) ** 2))
+            form *= 1.0 + 0.082 * np.sin(2.39 * h + phase) + 0.045 * np.cos(h * 0.77 + note)
+            if h == 1:
+                form *= [0.91, 1.00, 0.96, 1.08][kind]
+            if h == 2:
+                form *= 1.10
+            ratio = form * h ** (-slope) / (1.0 + (f / cut) ** 3.25)
+            upper = min(1.7, f / 1760.0)
+            articulation = (1.0 - np.exp(-u / (0.006 + upper * 0.009)))
+            articulation *= bright ** upper * np.exp(-fade * upper * 7.0)
+            shimmer = 1.0 + (0.026 + 0.034 * upper) * np.sin((15.0 + 1.83 * h) * u + 2.4 * h + phase)
+            amplitude = env * ratio * articulation * shimmer
+            width = np.sqrt(1.0 + (f * (0.00033 if kind != 3 else 0.00022)) ** 2)
+            band(i, center * h, amplitude, width)
+        air = (0.0018 * np.exp(-((freq - 980) / 910) ** 2)
+               + 0.0010 * np.exp(-((freq - 2600) / 1550) ** 2))
+        breath = (level / 0.095) * attack * (0.12 * release + 1.45 * np.exp(-u / 0.041))
+        noise(i, air, breath)
+
+    chords = [
+        (0.0, 1.29, (62, 57, 53, 50), 1.04),
+        (1.5, 0.34, (62, 57, 53, 50), 0.80),
+        (2.0, 0.78, (65, 62, 57, 53), 0.98),
+        (3.0, 0.80, (67, 64, 60, 55), 1.00),
+        (4.0, 2.55, (69, 65, 62, 57), 1.08),
+        (7.0, 0.33, (69, 65, 62, 57), 0.79),
+        (7.5, 0.34, (69, 65, 62, 57), 0.91),
+        (8.0, 1.30, (70, 65, 62, 58), 1.06),
+        (9.5, 0.35, (69, 65, 62, 57), 0.89),
+        (10.0, 1.30, (67, 62, 58, 55), 1.00),
+        (11.5, 0.35, (65, 62, 58, 53), 0.86),
+        (12.0, 1.77, (67, 64, 60, 55), 1.03),
+        (14.0, 0.76, (64, 60, 55, 52), 0.92),
+        (15.0, 0.79, (65, 60, 57, 53), 0.97),
+        (16.0, 1.28, (67, 62, 58, 55), 1.05),
+        (17.5, 0.36, (70, 67, 62, 58), 1.00),
+        (18.0, 0.78, (69, 64, 61, 57), 1.06),
+        (19.0, 0.72, (73, 69, 64, 57), 1.11),
+        (20.0, 2.38, (74, 69, 65, 62), 1.13),
+        (23.0, 0.43, (74, 69, 65, 62), 1.08)
+    ]
+    for q, (pos, dur, notes, vel) in enumerate(chords):
+        for j in range(4):
+            kind = (0, 1, 1, 2)[j]
+            gain = (0.091, 0.073, 0.061, 0.060)[j]
+            brass(pos, dur * (1.0 - 0.009 * j), notes[j], vel * gain, kind, 8 * q + j + 1)
+        if pos in (0.0, 4.0, 8.0, 12.0, 16.0, 18.0, 19.0, 20.0, 23.0):
+            brass(pos + 0.014, dur * 0.96, notes[0] - 12, vel * 0.043, 1, 160 + q)
+
+    bass = [
+        (0, 1.24, 38, 1.04), (1.5, 0.33, 38, 0.80),
+        (2, 0.78, 38, 0.95), (3, 0.76, 36, 0.94),
+        (4, 1.30, 38, 1.03), (5.5, 0.36, 38, 0.78),
+        (6, 0.73, 38, 0.92), (7, 0.31, 45, 0.76),
+        (7.5, 0.31, 45, 0.82),
+        (8, 1.27, 34, 1.04), (9.5, 0.33, 34, 0.79),
+        (10, 1.28, 43, 1.00), (11.5, 0.33, 41, 0.83),
+        (12, 1.26, 36, 1.02), (13.5, 0.33, 36, 0.76),
+        (14, 0.76, 36, 0.92), (15, 0.76, 41, 0.95),
+        (16, 1.26, 43, 1.00), (17.5, 0.34, 43, 0.84),
+        (18, 0.75, 33, 1.06), (19, 0.70, 33, 1.07),
+        (20, 2.35, 38, 1.12), (23, 0.44, 38, 1.09)
+    ]
+    for q, (pos, dur, note, vel) in enumerate(bass):
+        brass(pos - 0.006, dur, note, 0.104 * vel, 3, 224 + q)
+        if pos not in (1.5, 5.5, 7, 7.5, 9.5, 11.5, 13.5, 17.5):
+            brass(pos, dur * 0.93, note + 12, 0.059 * vel, 2, 288 + q)
+
+    def strings(pos, length, note, level, seed, sustained):
+        st = origin + pos * beat + 0.003 * np.sin(seed * 2.1)
+        dur = length * beat
+        i, t = span(st, dur + (0.26 if sustained else 0.135))
+        u = np.maximum(t, 0.0)
+        tail = np.maximum(0.0, u - dur)
+        f0 = pitch(note)
+        ph = seed * 1.421
+        if sustained:
+            env = (1.0 - np.exp(-u / 0.102)) * (0.74 + 0.26 * np.minimum(1.0, u / dur))
+            env *= np.exp(-tail / 0.079)
+        else:
+            env = (1.0 - np.exp(-u / 0.011)) * (0.57 + 0.56 * np.exp(-u / 0.071))
+            env *= np.exp(-tail / 0.029)
+        env *= level * (1.0 + 0.031 * np.sin(26.0 * u + ph))
+        f = f0 * (1.0 + 0.0028 * np.sin(32.7 * u + ph) + 0.0013 * np.sin(7.1 * u + ph))
+        for h in range(1, min(31, int(6200 / f0)) + 1):
+            ff = h * f0
+            shape = 0.77 + 0.42 * np.exp(-((ff - 510) / 360) ** 2)
+            shape += 0.48 * np.exp(-((ff - 2480) / 890) ** 2)
+            shape *= (1.0 + 0.12 * np.sin(3.31 * h + ph)) / (1.0 + (ff / 4900.0) ** 3)
+            amp = env * h ** (-0.92) * shape
+            width = np.sqrt(1.07 + (ff * 0.00048) ** 2)
+            band(i, f * h, amp, width)
+        bow = 0.00105 * np.exp(-((freq - 1900) / 1830) ** 2)
+        noise(i, bow, env / 0.048 * (0.35 + 0.75 * np.exp(-u / 0.034)))
+
+    ost = [
+        (50, 50, 57, 50, 50, 57, 48, 55),
+        (50, 50, 57, 50, 53, 50, 45, 45),
+        (46, 46, 53, 46, 43, 43, 50, 53),
+        (48, 48, 55, 48, 52, 48, 53, 57),
+        (43, 43, 50, 55, 45, 52, 57, 52)
+    ]
+    for bar in range(5):
+        for n in range(8):
+            pos = bar * 4.0 + n * 0.5
+            vel = (1.00, 0.65, 0.78, 0.91, 0.99, 0.67, 0.83, 0.76)[n]
+            nn = ost[bar][n]
+            strings(pos, 0.31 if n % 2 else 0.37, nn, 0.044 * vel, 8 * bar + n, False)
+            if n in (0, 3, 4, 6):
+                strings(pos, 0.34, nn - 12, 0.041 * vel, 55 + 8 * bar + n, False)
+    for q, (pos, length, notes) in enumerate([
+        (0, 2.80, (69, 74)), (3, 0.82, (67, 76)),
+        (4, 3.55, (69, 77)), (8, 1.90, (70, 77)),
+        (10, 1.87, (70, 74)), (12, 2.85, (72, 76)),
+        (15, 0.86, (69, 77)), (16, 1.86, (70, 79)),
+        (18, 1.68, (73, 76)), (20, 2.41, (74, 81)),
+        (23, 0.39, (74, 81))
+    ]):
+        for j in range(2):
+            strings(pos, length, notes[j], (0.019 if j == 0 else 0.014), 108 + 2 * q + j, True)
+    strings(20, 2.38, 50, 0.046, 140, True)
+    strings(23, 0.43, 50, 0.049, 141, False)
+
+    def bigdrum(pos, vel, variant):
+        st = origin + beat * pos - 0.009
+        i, t = span(st, 1.15)
+        u = np.maximum(t, 0.0)
+        attack = (1.0 - np.exp(-u / 0.0055)) ** 1.55
+        f0 = 48.5 + 2.2 * np.sin(variant * 1.83)
+        center = f0 + 12.0 * np.exp(-u / 0.087) + 38.0 * np.exp(-u / 0.020)
+        modes = [
+            (1.0, 0.462, 0.264, 1.02),
+            (1.56, 0.218, 0.218, 1.10),
+            (2.07, 0.138, 0.151, 1.15),
+            (2.43, 0.095, 0.172, 1.22),
+            (2.98, 0.072, 0.105, 1.22),
+            (3.67, 0.053, 0.112, 1.35),
+            (4.39, 0.046, 0.082, 1.42),
+            (5.12, 0.031, 0.062, 1.56),
+            (6.81, 0.023, 0.040, 1.75)
+        ]
+        for ratio, strength, decay, width in modes:
+            ff = center * ratio * (1.0 + 0.006 * np.sin(variant + 3.1 * ratio))
+            env = vel * strength * attack * np.exp(-u / decay)
+            env *= 1.0 + 0.06 * np.sin(39.0 * u + ratio)
+            band(i, ff, env, width)
+        shell = (0.063 * np.exp(-((freq - 139) / 118) ** 2)
+                 + 0.022 * np.exp(-((freq - 361) / 260) ** 2))
+        noise(i, shell, vel * attack * np.exp(-u / 0.102))
+        hit = (0.030 * np.exp(-((freq - 550) / 510) ** 2)
+               + 0.013 * np.exp(-((freq - 1700) / 1080) ** 2)
+               + 0.005 * np.exp(-((freq - 3700) / 1760) ** 2))
+        noise(i, hit, vel * (1.0 - np.exp(-u / 0.0025)) * np.exp(-u / 0.029))
+        rumble = 0.033 * np.exp(-((freq - 84) / 62) ** 2)
+        noise(i, rumble, vel * attack * np.exp(-u / 0.264))
+
+    drums = [
+        (0, 1.00), (1.5, 0.68), (2, 0.88), (3, 0.71),
+        (4, 1.04), (5.5, 0.69), (6, 0.90), (7.5, 0.54),
+        (8, 1.05), (9.5, 0.68), (10, 0.93), (11.5, 0.56),
+        (12, 1.02), (13.5, 0.71), (14, 0.89), (15, 0.75),
+        (16, 1.06), (17.5, 0.75), (18, 0.97), (19, 0.96),
+        (20, 1.10), (21.5, 0.64), (22, 0.74), (23, 1.07)
+    ]
+    for q, (pos, vel) in enumerate(drums):
+        bigdrum(pos, vel, q + 1)
+
+    def tom(pos, base, vel, seed):
+        i, t = span(origin + pos * beat - 0.005, 0.59)
+        u = np.maximum(t, 0.0)
+        attack = 1.0 - np.exp(-u / 0.004)
+        f = base * (1.0 + 0.19 * np.exp(-u / 0.037) + 0.044 * np.exp(-u / 0.126))
+        for ratio, gain, decay in [(1.0, 0.194, 0.153), (1.51, 0.107, 0.122),
+                                   (2.19, 0.067, 0.094), (2.94, 0.040, 0.078),
+                                   (3.73, 0.027, 0.058), (5.09, 0.018, 0.040)]:
+            amp = vel * gain * attack * np.exp(-u / decay)
+            band(i, f * ratio * (1.0 + 0.006 * np.sin(seed * ratio)), amp, 1.10 + ratio * 0.052)
+        profile = 0.029 * np.exp(-((freq - 370) / 305) ** 2) + 0.009 * np.exp(-((freq - 1650) / 1310) ** 2)
+        noise(i, profile, vel * attack * np.exp(-u / 0.043))
+
+    for q, (pos, base, vel) in enumerate([
+        (0.75, 111, 0.41), (1.0, 97, 0.61), (3.5, 86, 0.59),
+        (4.75, 111, 0.42), (5, 97, 0.63), (6.75, 132, 0.50),
+        (7, 111, 0.70), (7.5, 91, 0.73),
+        (8.75, 116, 0.42), (9, 96, 0.63), (10.75, 110, 0.45),
+        (11, 92, 0.65), (12.75, 110, 0.42), (13, 97, 0.62),
+        (14.75, 131, 0.49), (15.25, 111, 0.52), (15.5, 94, 0.74),
+        (16.75, 116, 0.47), (17, 98, 0.65), (18.5, 110, 0.64),
+        (19.5, 92, 0.76), (21, 98, 0.57), (22.5, 83, 0.64)
+    ]):
+        tom(pos, base, vel, q + 1)
+
+    def snare(pos, vel, seed):
+        i, t = span(origin + beat * pos - 0.004 + 0.0017 * np.sin(seed * 3.7), 0.39)
+        u = np.maximum(t, 0.0)
+        at = 1.0 - np.exp(-u / 0.0023)
+        drift = 1.0 + 0.114 * np.exp(-u / 0.019) + 0.009 * np.sin(seed)
+        for f, amp, decay in [(182, 0.110, 0.074), (317, 0.071, 0.060),
+                              (443, 0.048, 0.051), (576, 0.035, 0.041),
+                              (821, 0.021, 0.030)]:
+            band(i, f * drift, amp * vel * at * np.exp(-u / decay), 1.15 + f / 1050.0)
+        wires = (0.008 * np.exp(-((freq - 710) / 610) ** 2)
+                 + 0.0145 * np.exp(-((freq - 2520) / 2010) ** 2)
+                 + 0.0102 * np.exp(-((freq - 5010) / 2170) ** 2))
+        noise(i, wires, vel * at * (0.78 * np.exp(-u / 0.077) + 0.48 * np.exp(-u / 0.025)))
+        snap = 0.015 * np.exp(-((freq - 1710) / 1700) ** 2)
+        noise(i, snap, vel * at * np.exp(-u / 0.016))
+
+    snares = [
+        (1, 0.30), (1.75, 0.23), (2, 0.77), (2.75, 0.25),
+        (3.25, 0.30), (3.5, 0.47), (3.75, 0.55),
+        (5, 0.29), (5.75, 0.24), (6, 0.78),
+        (6.75, 0.28), (7, 0.48), (7.25, 0.40), (7.5, 0.55), (7.75, 0.62),
+        (9, 0.31), (9.75, 0.24), (10, 0.80), (10.75, 0.29),
+        (11.25, 0.34), (11.5, 0.47), (11.75, 0.54),
+        (13, 0.32), (13.75, 0.25), (14, 0.81), (14.75, 0.33),
+        (15, 0.54), (15.25, 0.41), (15.5, 0.57), (15.75, 0.65),
+        (17, 0.36), (17.75, 0.29), (18, 0.83), (18.5, 0.40),
+        (18.75, 0.45), (19, 0.70), (19.25, 0.48), (19.5, 0.61),
+        (19.75, 0.73), (20, 0.85), (21.75, 0.29), (22, 0.63), (23, 0.83)
+    ]
+    for q, (pos, vel) in enumerate(snares):
+        snare(pos, vel, q)
+        if vel > 0.69:
+            snare(pos - 0.073, vel * 0.31, 81 + q)
+
+    def crash(pos, vel, length):
+        i, t = span(origin + pos * beat - 0.008, length)
+        u = np.maximum(t, 0.0)
+        env = (1.0 - np.exp(-u / 0.006)) * (0.54 * np.exp(-u / 0.135) + 0.58 * np.exp(-u / 0.55))
+        env *= np.minimum(1.0, np.maximum(0.0, (length - u) / 0.18))
+        profile = (0.0019 * np.exp(-((freq - 1450) / 930) ** 2)
+                   + 0.0047 * np.exp(-((freq - 4390) / 2160) ** 2)
+                   + 0.0036 * np.exp(-((freq - 6840) / 1530) ** 2))
+        profile *= 0.89 + 0.18 * np.sin(freq * 0.068) + 0.11 * np.sin(freq * 0.031)
+        noise(i, profile, env * vel)
+        for h in range(17):
+            f = 1390.0 + 349.0 * h + 103.0 * np.sin(h * 2.68)
+            amp = 0.0048 * vel * env * (0.76 + 0.24 * np.sin(20.3 * u + h))
+            band(i, f + 4.0 * np.sin(17.0 * u + h), amp, 1.8)
+
+    crash(0, 0.77, 1.48)
+    crash(4, 0.44, 1.04)
+    crash(8, 0.76, 1.45)
+    crash(12, 0.51, 1.22)
+    crash(16, 0.72, 1.36)
+    crash(20, 1.0, 1.62)
+    crash(23, 0.67, 0.68)
+
+    for pos in (8.0, 16.0, 20.0):
+        i, t = span(origin + pos * beat - 0.53, 0.53)
+        rise = np.clip(t / 0.53, 0.0, 1.0) ** 2.2
+        profile = 0.0023 * np.exp(-((freq - 4750.0) / 2530.0) ** 2)
+        noise(i, profile, rise)
+
+    time = np.arange(2501) * 0.004
+    gate = np.clip((time - 0.065) / 0.047, 0.0, 1.0)
+    gate *= np.clip((9.93 - time) / 0.22, 0.0, 1.0) ** 1.5
+    p *= gate[None, :] ** 2
+    grid[:] = np.clip(10.0 * np.log10(np.maximum(p, 1.0e-8)), -80.0, 0.0)
+    return grid

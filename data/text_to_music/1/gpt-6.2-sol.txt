@@ -1,0 +1,260 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    power = np.zeros_like(grid)
+    dt = 0.004
+    times = dt * np.arange(2501)
+    bins = np.arange(513) * 15.625
+    step = 60.0 / (128.0 * 4.0)
+    start = 0.156
+
+    def clock(bar, pos):
+        swing = 0.009 if int(pos) % 2 else 0.0
+        return start + (bar * 16 + pos) * step + swing
+
+    def window(s, pre, end):
+        i = max(0, int(np.floor((s - pre) / dt)))
+        j = min(2501, int(np.ceil((s + end) / dt)) + 1)
+        return i, j, times[i:j] - s
+
+    def hz(note):
+        return 440.0 * np.exp2((note - 69.0) / 12.0)
+
+    def ridge(i, j, f, a, width=40.0):
+        w = float(np.max(width))
+        lo = max(0, int(np.floor((np.min(f) - 3.5 * w) / 15.625)))
+        hi = min(513, int(np.ceil((np.max(f) + 3.5 * w) / 15.625)) + 1)
+        if hi <= lo:
+            return
+        x = (bins[lo:hi, None] - f) / width
+        d = 1.0 - x * x
+        near = np.abs(d) < 0.001
+        lobe = np.where(near, 0.5, np.sinc(x) / np.where(near, 1.0, d))
+        lobe *= np.clip(3.7 - np.abs(x), 0.0, 1.0)
+        power[lo:hi, i:j] += (lobe * a) ** 2
+
+    def bump(x, center, width):
+        return np.exp(-0.5 * ((x - center) / width) ** 2)
+
+    def mist(i, j, shape, env, color):
+        k = np.arange(513)[:, None]
+        n = np.arange(i, j)[None, :]
+        texture = (1.0
+                   + 0.21 * np.cos(0.91 * k + 1.31 * n + color)
+                   * np.sin(0.37 * k - 0.73 * n + color * 1.8)
+                   + 0.16 * np.sin(1.65 * k - 1.89 * n + color * 2.1)
+                   + 0.17 * np.cos(0.22 * k + 0.41 * n + color)
+                   * np.cos(0.52 * k - 0.61 * n))
+        power[:, i:j] += (shape * env[None, :] * texture) ** 2
+
+    def attack(t, pre, rise):
+        return np.clip((t + pre) / (pre + rise), 0.0, 1.0) ** 1.55
+
+    kicks = []
+    for b in range(5):
+        pattern = [(0, 1.0), (6, 0.86), (8, 0.96), (11, 0.81)]
+        if b in (1, 4):
+            pattern += [(3, 0.66), (14, 0.83)]
+        if b == 2:
+            pattern = [(0, 1.0), (6, 0.86), (11, 0.82), (14.5, 0.72)]
+        if b == 3:
+            pattern += [(15.25, 0.64)]
+        for p, v in pattern:
+            kicks.append((clock(b, p), v))
+
+    duck = np.ones(2501)
+    for s, v in kicks:
+        d = times - s
+        duck *= 1.0 - 0.75 * v * np.exp(
+            -np.maximum(d, 0.0) / 0.062 - np.maximum(-d, 0.0) / 0.008)
+
+        i, j, t = window(s, 0.016, 0.34)
+        u = np.maximum(t, 0.0)
+        f = 47 + 111 * np.exp(-u / 0.017) + 22 * np.exp(-u / 0.048)
+        e = 61 * v * attack(t, 0.013, 0.005) * np.exp(-u / 0.086)
+        ridge(i, j, f, e, 40 + 35 * np.exp(-u / 0.022))
+        ridge(i, j, 2 * f, e * (0.09 + 0.20 * np.exp(-u / 0.031)), 55.0)
+        ridge(i, j, 3 * f, e * 0.071 * np.exp(-u / 0.034), 62.0)
+        shape = 0.75 * bump(bins, 1020, 675) + 0.44 * bump(bins, 2850, 1400)
+        mist(i, j, shape[:, None], 2.25 * v * bump(t, 0.004, 0.008), 0.8)
+
+    def clap(s, v, bright):
+        i, j, t = window(s, 0.018, 0.27)
+        f = bins[:, None]
+        smack = (0.45 * bump(t, -0.002, 0.0058)
+                 + 0.62 * bump(t, 0.010, 0.0057)
+                 + 0.78 * bump(t, 0.022, 0.0061)
+                 + 0.65 * bump(t, 0.034, 0.0088))
+        dry = (0.69 * bump(f, 1130, 460) + 0.68 * bump(f, 1860, 780)
+               + (0.29 + 0.13 * bright) * bump(f, 3450, 1480)
+               + 0.09 * bump(f, 5570, 1500))
+        dry *= 1.0 + 0.15 * np.cos(f / 103.0) + 0.10 * np.sin(f / 62.0)
+        mist(i, j, dry, 6.0 * v * smack, 3.5 + bright)
+        u = np.maximum(0.0, t - 0.032)
+        tail = attack(t - 0.032, 0.006, 0.011) * np.exp(-u / 0.059)
+        room = (bump(f, 1340 - 360 * np.clip(u / 0.14, 0, 1), 620)
+                + 0.33 * bump(f, 2890, 1330))
+        mist(i, j, room, 2.45 * v * tail, 7.9)
+
+    def hat(s, v, opened):
+        length = 0.156 if opened else 0.065
+        i, j, t = window(s, 0.011, length)
+        u = np.maximum(t, 0.0)
+        f = bins[:, None]
+        env = attack(t, 0.010, 0.003) * np.exp(-u / (0.039 if opened else 0.013))
+        shape = (0.35 * bump(f, 3860, 1140) + 0.83 * bump(f, 6240, 1670))
+        shape *= 0.72 + 0.25 * np.cos(f / 181.0) ** 2 + 0.19 * np.sin(f / 67.0) ** 2
+        mist(i, j, shape, (2.1 if opened else 1.9) * v * env, 11.3)
+        for h, a in ((3213, 0.29), (4673, 0.32), (5381, 0.42), (6989, 0.30)):
+            ridge(i, j, h - 28.0 * np.exp(-u / 0.014), v * a * env, 62.0)
+
+    for b in range(5):
+        clap(clock(b, 4) + 0.006, 0.97, 0.4)
+        clap(clock(b, 12) + 0.004, 1.05, 0.9)
+        if b in (1, 3):
+            clap(clock(b, 11.5) - 0.008, 0.26, 0.0)
+        if b == 2:
+            clap(clock(b, 15.25), 0.34, 0.3)
+        for p, v in [(1, 0.50), (2, 0.92), (3, 0.49), (5, 0.62),
+                     (6.5, 0.65), (7, 0.44), (9, 0.59), (10, 1.0),
+                     (11.5, 0.51), (13, 0.62), (14, 0.83), (15, 0.51)]:
+            if (b == 0 and p < 2) or (b == 2 and p == 7) or (b == 4 and p == 15):
+                continue
+            hat(clock(b, p) - 0.003, v, p in (2, 10, 14))
+
+    def bass(s, note, dur, v, shift):
+        i, j, t = window(s, 0.012, dur + 0.144)
+        u = np.maximum(t, 0.0)
+        env = attack(t, 0.009, 0.012) * (0.66 + 0.34 * np.exp(-u / 0.095))
+        env *= np.exp(-np.maximum(t - dur, 0.0) / 0.028) * duck[i:j]
+        f = hz(note) * np.exp2((0.34 * np.exp(-u / 0.021)
+                                + 0.045 * np.sin(37 * u + shift)) / 12)
+        cutoff = 195 + (530 + shift * 60) * np.exp(-u / 0.054)
+        for h in range(1, 16):
+            a = 34.0 if h == 1 else 22.0 / h ** 0.75
+            if h == 2:
+                a *= 1.19
+            ff = f * h
+            filt = 1.0 / np.sqrt(1 + (ff / cutoff) ** 4)
+            filt *= 1 + 0.37 * bump(ff, cutoff * 0.88, 90 + cutoff * 0.16)
+            ridge(i, j, ff, v * a * env * filt)
+
+    def lead(s, note, dur, v, color, echo=False):
+        i, j, t = window(s, 0.013, dur + 0.160)
+        u = np.maximum(t, 0.0)
+        env = attack(t, 0.010, 0.014) * (0.54 + 0.46 * np.exp(-u / 0.080))
+        env *= np.exp(-np.maximum(t - dur, 0.0) / (0.028 if echo else 0.036))
+        bend = -0.52 * np.exp(-u / 0.019) + 0.105 * np.sin(2 * np.pi * 6.1 * u + color)
+        f = hz(note) * np.exp2(bend / 12)
+        cutoff = (820 + 240 * color) + (1600 + 220 * color) * np.exp(-u / 0.064)
+        for h in range(1, 17):
+            ff = h * f
+            a = 13.6 * v * env / (h ** 0.84)
+            a *= 1.0 if h % 2 else 0.57 + 0.11 * color
+            a *= (1.0 + 0.80 * bump(ff, cutoff, 235 + 0.11 * cutoff))
+            a /= np.sqrt(1.0 + (ff / (1.13 * cutoff)) ** 6)
+            ridge(i, j, ff, a)
+            if not echo and h <= 8:
+                ridge(i, j, ff * 1.0085, a * 0.31)
+
+    def glass(s, note, v, turn, tail=1.0):
+        i, j, t = window(s, 0.011, 0.29 * tail)
+        u = np.maximum(t, 0.0)
+        f = hz(note) * (1.0 + 0.006 * np.exp(-u / 0.031)
+                        * np.cos(45 * u + turn))
+        for ratio, level, decay in [(1.0, 7.3, 0.085), (2.0, 3.7, 0.050),
+                                    (2.705, 2.8, 0.035), (3.99, 2.0, 0.029),
+                                    (5.38, 1.2, 0.019)]:
+            env = attack(t, 0.009, 0.005) * np.exp(-u / (decay * tail))
+            ridge(i, j, f * ratio, v * level * env)
+
+    def chord(s, notes, dur, v):
+        i, j, t = window(s, 0.014, dur + 0.44)
+        u = np.maximum(t, 0.0)
+        env = attack(t, 0.009, 0.041) * np.exp(-u / 0.48)
+        env *= np.exp(-np.maximum(t - dur, 0.0) / 0.092)
+        env *= 0.36 + 0.64 * duck[i:j]
+        for idx, note in enumerate(notes):
+            f = hz(note)
+            throb = 0.84 + 0.16 * np.cos(31 * u + idx * 1.1)
+            for h in range(1, 9):
+                a = v * 5.6 * env * throb / h ** 1.08
+                a *= np.exp(-((h * f) / (1050 + 950 * np.exp(-u / 0.11))) ** 1.38)
+                ridge(i, j, f * h * (1.0 + 0.0035 * np.sin(17 * u + idx)), a)
+                ridge(i, j, f * h * 0.991, 0.55 * a)
+
+    for b in range(5):
+        base = [(0, 30, 1.43, 1.0), (2, 30, 0.71, 0.82),
+                (3.5, 42, 0.45, 0.61), (5, 30, 0.77, 0.91),
+                (6.75, 37, 0.83, 0.79), (8, 30, 1.35, 1.0),
+                (10, 30, 0.69, 0.82), (11.75, 33, 0.65, 0.71),
+                (13, 30, 0.78, 0.95), (14.75, 28, 0.77, 0.79)]
+        for p, n, d, v in base:
+            if b == 2 and p in (8, 10):
+                if p == 8:
+                    continue
+                n, d = 42, 0.39
+            if b == 3:
+                n = {30: 26, 42: 38, 37: 33, 33: 35, 28: 28}.get(n, n)
+                if p >= 10 and n == 26:
+                    n = 28
+            if b == 4 and p == 14.75:
+                n, d, v = 30, 0.94, 0.86
+            bass(clock(b, p) + 0.004, n, d * step, v, 0.45 + (b % 3) * 0.49)
+
+        riff = [(1, 73, 0.91, 0.95), (2.5, 76, 0.43, 0.79),
+                (5, 69, 0.93, 1.0), (6.5, 73, 0.53, 0.77),
+                (9, 66, 1.25, 0.98), (11, 69, 0.54, 0.73),
+                (13.5, 73, 0.84, 0.91), (15, 71, 0.39, 0.74)]
+        for p, n, d, v in riff:
+            if b == 2 and p == 9:
+                lead(clock(b, 8.75), 67, 0.031, 0.69, 2.1)
+                lead(clock(b, 9.375), 66, 0.046, 0.82, 2.3)
+                continue
+            if b == 3 and p in (9, 15):
+                n = 68 if p == 9 else 76
+            if b == 4 and p == 15:
+                n, d, v = 66, 1.0, 0.94
+            s = clock(b, p)
+            c = 0.55 + 0.32 * b + 0.53 * np.sin(p * 0.78)
+            lead(s, n, d * step, v * (0.83 if b == 0 else 1.0), c)
+            if p in (2.5, 6.5, 13.5) and (b > 0 or p == 13.5):
+                lead(s + 3 * step, n, d * step * 0.72, v * 0.24, 0.16, True)
+
+        arps = [(0.5, 85, 0.52), (3.75, 81, 0.76), (7.5, 78, 0.88),
+                (10.5, 88, 0.56), (12.75, 85, 0.82), (15.5, 83, 0.62)]
+        for p, n, v in arps:
+            if (b == 0 and p < 7.5) or (b == 4 and p > 13):
+                continue
+            if b == 3 and p < 8 and n == 85:
+                n = 86
+            if b == 2 and p == 10.5:
+                n = 87
+            s = clock(b, p)
+            glass(s, n, v * (0.78 if b == 0 else 1.0), p)
+            if p in (3.75, 7.5, 12.75):
+                glass(s + 3 * step, n, v * 0.34, p + 1.4, 0.78)
+
+        if b == 0:
+            chord(clock(b, 8.5), [54, 57, 61, 64], 0.186, 0.73)
+        else:
+            chord(clock(b, 0.5), [50, 57, 61, 66] if b == 3 else [54, 57, 61, 64],
+                  0.217, 0.95 if b != 2 else 0.72)
+            chord(clock(b, 8.5), [52, 59, 62, 68] if b == 3 else [54, 61, 64, 69],
+                  0.177, 0.83)
+    chord(clock(4, 13.9), [54, 57, 61, 66], 0.146, 0.86)
+
+    for b, p, v in [(0, 15.6, 0.50), (1, 15.6, 0.75), (2, 8.1, 0.86),
+                    (2, 8.53, 0.67), (3, 15.6, 0.83)]:
+        i, j, t = window(clock(b, p), 0.013, 0.175)
+        u = np.maximum(t, 0.0)
+        f = 310 + (480 + 70 * b) * np.exp(-u / 0.037)
+        a = 5.3 * v * attack(t, 0.010, 0.004) * np.exp(-u / 0.043)
+        ridge(i, j, f, a, 55.0)
+        ridge(i, j, 2.41 * f, 0.52 * a, 73.0)
+        ridge(i, j, 3.78 * f, 0.24 * a, 89.0)
+
+    edge = np.clip((times - 0.13) / 0.018, 0.0, 1.0)
+    edge *= np.clip((9.84 - times) / 0.19, 0.0, 1.0)
+    grid[:, :] = np.clip(10.0 * np.log10(np.maximum(power * edge ** 2, 0.0001) / 10000.0),
+                         -80.0, 0.0)
+    return grid

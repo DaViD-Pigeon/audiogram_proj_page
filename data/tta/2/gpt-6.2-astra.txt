@@ -1,0 +1,53 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+    f = np.arange(513) * 15.625
+    t = np.arange(1451)
+    def h(a):
+        return np.mod(np.sin(a * 127.13 + 17.79) * 43758.5453, 1.0)
+    def grain(offset):
+        a = np.arange(513)[:, None] * 1471.0 + t[None, :] + offset
+        z = (h(a) - 0.5) * 3.4641
+        z = (0.27 * np.roll(z, 2, axis=0) + 0.77 * np.roll(z, 1, axis=0) +
+             z + 0.77 * np.roll(z, -1, axis=0) + 0.27 * np.roll(z, -2, axis=0)) / 1.53
+        z = (0.45 * np.roll(z, 2, axis=1) + 0.83 * np.roll(z, 1, axis=1) +
+             z + 0.83 * np.roll(z, -1, axis=1) + 0.45 * np.roll(z, -2, axis=1)) / 1.67
+        return z
+    color = ((0.55 + 0.49 * np.exp(-((f - 1850) / 2000) ** 2) +
+              0.21 * np.exp(-((f - 4900) / 2300) ** 2)) *
+             (0.14 + 0.86 * (1 - np.exp(-f / 240))) *
+             (1 - 0.21 * (f / 8000) ** 2))
+    swell = 0.81 + 0.32 * np.interp(t, np.arange(33) * 48, h(np.arange(33) + 180))
+    power = (color[:, None] * swell[None, :] * 0.74) ** 2
+    for i in range(700):
+        onset = 19 + int(h(i + 913) * 1410)
+        u = h(i + 2356)
+        v = h(i + 3912)
+        w = h(i + 4931)
+        peak = 470 + 5750 * u ** 1.23
+        width = 220 + peak * (0.09 + 0.29 * v)
+        decay = 1.45 + 4.0 * w
+        level = 0.37 + 2.7 * h(i + 6318) ** 3
+        lo = onset - 4
+        hi = min(1451, onset + int(6 * decay) + 5)
+        d = t[lo:hi] - onset
+        env = np.exp(np.minimum(d, 0) * (-np.minimum(d, 0)) / 5 -
+                     np.maximum(d, 0) / decay)
+        band = np.exp(-0.5 * ((f - peak) / width) ** 2)
+        splash = (0.15 + 0.43 * v) * color * np.exp(-f / (4900 + 3100 * w))
+        power[:, lo:hi] += (level * (band + splash)[:, None] * env[None, :]) ** 2
+    for i in range(87):
+        onset = 25 + int(h(i + 7500) * 1398)
+        lo = onset - 4
+        hi = min(onset + 39, 1451)
+        d = t[lo:hi] - onset
+        u = h(i + 8821)
+        fc = 340 + 2420 * u
+        center = fc * (1 + 0.13 * np.exp(-np.maximum(d, 0) / 3.6))
+        ring = np.exp(-0.5 * ((f[:, None] - center[None, :]) / (85 + 0.115 * fc)) ** 2)
+        env = np.exp(-(np.minimum(d, 0) ** 2) / 5.7 - np.maximum(d, 0) / (3 + 3.8 * h(i + 8111)))
+        power[:, lo:hi] += ((1.15 + 2.5 * h(i + 9904)) * ring * env[None, :]) ** 2
+    texture = 0.19 + 0.78 * np.hypot(grain(0), grain(882177)) / 1.2533
+    gate = np.clip((t - 17) / 22, 0, 1) * np.clip((1433 - t) / 28, 0, 1)
+    mag = np.sqrt(power) * texture * gate[None, :]
+    grid[:] = np.clip(20 * np.log10(np.maximum(mag, 0.01) / 100), -80, 0)
+    return grid

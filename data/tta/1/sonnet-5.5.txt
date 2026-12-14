@@ -1,0 +1,55 @@
+def draw():
+    T = 1451
+    F = 513
+    freqs = np.arange(F) * 15.625
+    S = np.zeros((F, T))
+
+    def chirp(t0, dur, fa, fb, amp, curve=1.0, vib=0.0, harm=0.35, sig=110.0):
+        for i in range(dur):
+            t = t0 + i
+            if t < 0 or t >= T:
+                continue
+            u = i / max(dur - 1, 1)
+            env = min(1.0, u / 0.12) * (1.0 - u) ** 0.8
+            f = fa + (fb - fa) * (u ** curve) + vib * np.sin(2 * np.pi * u * 6)
+            s = sig * (1.0 + 0.5 * u)
+            col = amp * env * np.exp(-0.5 * ((freqs - f) / s) ** 2)
+            col += amp * env * harm * np.exp(-0.5 * ((freqs - 2 * f) / (1.5 * s)) ** 2)
+            col += amp * env * 0.08 * np.exp(-0.5 * ((freqs - 3 * f) / (2 * s)) ** 2)
+            S[:, t] += col
+
+    # Bird A: trill of rising short chirps
+    for k in range(7):
+        chirp(60 + k * 18, 11, 3000 + 60 * k, 5000 + 80 * k, 0.30, 0.8)
+    # Bird B: two-note falling whistles
+    chirp(260, 45, 4600, 3200, 0.35, 1.2, vib=80)
+    chirp(325, 40, 4300, 2900, 0.30, 1.2, vib=80)
+    # Bird C: high tweets in groups of three
+    for g in range(3):
+        base = 430 + g * 200
+        for k in range(3):
+            chirp(base + k * 14, 9, 6200, 7400, 0.20, 0.7, harm=0.15)
+    # Bird A again: fast trill, falling-rising notes
+    for k in range(10):
+        chirp(560 + k * 13, 9, 5200, 3400, 0.28, 0.9)
+    # Bird B: long warble
+    chirp(720, 70, 3000, 4800, 0.33, 1.0, vib=250)
+    chirp(800, 50, 4800, 3300, 0.30, 1.3, vib=120)
+    # Bird D: lower chirps, repeated
+    for k in range(5):
+        chirp(900 + k * 28, 20, 2200, 3200 + 100 * k, 0.30, 0.6, harm=0.4)
+    # Bird C: tweet runs
+    for k in range(8):
+        chirp(1060 + k * 12, 8, 6500 - 100 * k, 7600, 0.18, 0.7, harm=0.15)
+    # Bird A: closing rising chirps
+    for k in range(4):
+        chirp(1190 + k * 30, 16, 3200, 5600, 0.30, 0.8)
+    # Bird B: final falling whistle
+    chirp(1320, 50, 4700, 3000, 0.30, 1.2, vib=60)
+
+    mag = S + 1e-4
+    D = 20 * np.log10(mag)
+    D = np.clip(D, -80.0, 0.0)
+    D[:, :40] = -80.0
+    D[:, -60:] = -80.0
+    return D.astype(np.float64)

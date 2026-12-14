@@ -1,0 +1,130 @@
+def draw():
+    sr = 16000.0
+    hop = 64
+    T = 1433
+    nb = 513
+    t = np.arange(T) * hop / sr
+    freqs = np.arange(nb) * sr / 1024.0
+
+    def smooth(x, n):
+        if n <= 1:
+            return x.copy()
+        pad = n // 2
+        k = np.ones(n) / n
+        xp = np.concatenate([np.repeat(x[:1], pad), x, np.repeat(x[-1:], pad)])
+        return np.convolve(xp, k, mode='valid')[:len(x)]
+
+    notes = [(69, 0.06, 0.762), (67, 0.762, 1.25), (67, 1.25, 1.51), (64, 1.51, 1.76),
+             (65, 1.76, 2.249), (64, 2.249, 2.97), (62, 3.33, 3.844), (65, 3.844, 4.254),
+             (67, 4.254, 4.644), (69, 4.644, 4.905), (62, 4.905, 5.63)]
+
+    midi = np.zeros(T)
+    age = np.zeros(T)
+    ndur = np.zeros(T)
+    for (p, on, off) in notes:
+        m = (t >= on) & (t < off)
+        midi[m] = p
+        age[m] = t[m] - on
+        ndur[m] = off - on
+    last = 0.0
+    for i in range(T):
+        if midi[i] == 0:
+            midi[i] = last
+        else:
+            last = midi[i]
+    first = notes[0][0]
+    for i in range(T):
+        if midi[i] == 0:
+            midi[i] = first
+        else:
+            break
+    midi_s = smooth(midi, 9)
+    depth = 0.28 * np.clip((age - 0.18) / 0.25, 0.0, 1.0) * (ndur > 0.3)
+    depth = smooth(depth, 9)
+    midi_f = midi_s + depth * np.sin(2 * np.pi * 5.6 * t)
+    f0 = 440.0 * 2.0 ** ((midi_f - 69.0) / 12.0)
+
+    P = {
+        'i':  (310, 2700, 3300, 4200, 1.0, 0.0, 0.0, 0, 8000),
+        '@':  (600, 1500, 2700, 3900, 1.0, 0.0, 0.0, 0, 8000),
+        'E':  (650, 2000, 2900, 4000, 1.0, 0.0, 0.0, 0, 8000),
+        'I':  (450, 2200, 2950, 4000, 1.0, 0.0, 0.0, 0, 8000),
+        'u':  (380, 950, 2600, 3900, 1.0, 0.0, 0.0, 0, 8000),
+        'A':  (750, 1150, 2800, 3900, 1.0, 0.0, 0.0, 0, 8000),
+        'w':  (320, 700, 2600, 3800, 0.6, 0.0, 0.0, 0, 8000),
+        'j':  (300, 2500, 3200, 4000, 0.75, 0.0, 0.0, 0, 8000),
+        'n':  (280, 1600, 2700, 3900, 0.45, 1.0, 0.0, 0, 8000),
+        'm':  (280, 1100, 2700, 3900, 0.45, 1.0, 0.0, 0, 8000),
+        'v':  (400, 1500, 2600, 3800, 0.4, 0.6, 0.02, 1200, 8000),
+        'dh': (400, 1600, 2700, 3900, 0.4, 0.6, 0.02, 1500, 8000),
+        'z':  (400, 1800, 2700, 3900, 0.35, 0.6, 0.06, 3500, 8000),
+        'cl': (450, 2000, 2900, 4000, 0.0, 0.0, 0.0, 0, 8000),
+        'kb': (450, 2000, 2900, 4000, 0.0, 0.0, 0.12, 1500, 4500),
+        's':  (450, 2000, 2900, 4000, 0.0, 0.0, 0.14, 4000, 8000),
+        'gc': (300, 1000, 2700, 3900, 0.15, 1.0, 0.0, 0, 8000),
+        'gb': (300, 1000, 2700, 3900, 0.2, 0.5, 0.05, 1200, 4000),
+    }
+    timeline = [(0.06, 0.40, 'i'), (0.40, 0.47, 'v'), (0.47, 0.66, '@'), (0.66, 0.762, 'n'),
+                (0.762, 0.83, 'w'), (0.83, 1.16, 'E'), (1.16, 1.25, 'n'), (1.25, 1.30, 'dh'),
+                (1.30, 1.51, '@'), (1.51, 1.57, 'm'), (1.57, 1.63, 'j'), (1.63, 2.249, 'u'),
+                (2.249, 2.33, 'z'), (2.33, 2.80, 'I'), (2.80, 2.85, 'cl'), (2.85, 2.87, 'kb'),
+                (2.87, 2.97, 's'), (3.33, 3.37, 'gc'), (3.37, 3.39, 'gb'), (3.39, 5.50, 'A'),
+                (5.50, 5.63, 'n')]
+
+    F = np.zeros((T, 4))
+    F[:] = np.array([600.0, 1500.0, 2700.0, 3900.0])
+    vg = np.zeros(T)
+    lp = np.zeros(T)
+    ng = np.zeros(T)
+    nlo = np.zeros(T)
+    nhi = np.full(T, 8000.0)
+    for (a, b, ph) in timeline:
+        m = (t >= a) & (t < b)
+        q = P[ph]
+        F[m, 0] = q[0]; F[m, 1] = q[1]; F[m, 2] = q[2]; F[m, 3] = q[3]
+        vg[m] = q[4]; lp[m] = q[5]; ng[m] = q[6]; nlo[m] = q[7]; nhi[m] = q[8]
+    # fill silence formants with nearest to avoid odd smoothing
+    for j in range(4):
+        F[:, j] = smooth(F[:, j], 7)
+    vg = smooth(vg, 7)
+    lp = smooth(lp, 5)
+    ng = smooth(ng, 3)
+
+    B = np.array([90.0, 110.0, 150.0, 220.0])
+    G = 3.5
+    Gn = 50.0
+    sig = 25.0
+    spec = np.zeros((nb, T))
+    kk = np.arange(nb)
+
+    def band(lo, hi):
+        return 1.0 / (1.0 + np.exp(-(freqs - lo) / 200.0)) * 1.0 / (1.0 + np.exp((freqs - hi) / 400.0))
+
+    for i in range(T):
+        col = np.zeros(nb)
+        tex = np.sin(i * 12.9898 + kk * 78.233) * 43758.5453
+        tex = tex - np.floor(tex)
+        tex = 0.55 + 0.9 * tex
+        if vg[i] > 1e-3:
+            fz = f0[i]
+            H = int(7800.0 / fz)
+            h = np.arange(1, H + 1).astype(float)
+            fh = h * fz
+            g = 1.0 / h
+            Fi = F[i].copy()
+            Fi[0] = max(Fi[0], 1.08 * fz)
+            for k in range(4):
+                Fk = Fi[k]; Bk = B[k]
+                g = g * Fk ** 2 / np.sqrt((Fk ** 2 - fh ** 2) ** 2 + (Bk * fh) ** 2)
+            g = g * ((1.0 - lp[i]) + lp[i] / (1.0 + (fh / 450.0) ** 2))
+            amp = G * vg[i] * g
+            col += np.sum(amp[:, None] * np.exp(-0.5 * ((freqs[None, :] - fh[:, None]) / sig) ** 2), axis=0)
+            col += Gn * 0.012 * vg[i] * band(2000.0, 8000.0) * tex
+        if ng[i] > 1e-4:
+            col += Gn * ng[i] * band(nlo[i], nhi[i]) * tex
+        spec[:, i] = col
+
+    S = 20.0 * np.log10(np.maximum(spec, 1e-8) / 100.0)
+    S = np.clip(S, -80.0, 0.0)
+    S = np.nan_to_num(S, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return S.astype(float)

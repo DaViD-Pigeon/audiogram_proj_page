@@ -1,0 +1,205 @@
+```python
+def draw():
+    fs = 16000.0
+    nfft = 1024
+    hop = 64
+    nb = 513
+    T = 2501
+    df = fs / nfft
+    dt = hop / fs
+    times = np.arange(T) * dt
+    freqs = np.arange(nb) * df
+    mag = np.zeros((nb, T), dtype=np.float64)
+
+    def frac(x):
+        return x - np.floor(x)
+
+    def env_of(t0, dur, att, dec, rel):
+        i0 = max(0, int(round(t0 / dt)))
+        i1 = min(T, int(round((t0 + dur) / dt)))
+        if i1 <= i0:
+            return None, None, None
+        tt = times[i0:i1] - t0
+        e = (1.0 - np.exp(-tt / max(att, 1e-4))) * np.exp(-tt / max(dec, 1e-4))
+        rem = (t0 + dur) - times[i0:i1]
+        e = e * np.clip(rem / max(rel, 1e-4), 0.0, 1.0)
+        return i0, i1, np.maximum(e, 0.0)
+
+    def add_static(f, t0, dur, amp, att, dec, rel, sigma):
+        if amp <= 0.0 or f <= 5.0 or f > 7600.0:
+            return
+        i0, i1, e = env_of(t0, dur, att, dec, rel)
+        if i0 is None:
+            return
+        k0 = int(round(f / df))
+        ks = k0 + np.arange(-8, 9)
+        keep = (ks >= 1) & (ks < nb)
+        ks = ks[keep]
+        if ks.size == 0:
+            return
+        w = np.exp(-0.5 * ((ks * df - f) / sigma) ** 2)
+        mag[np.ix_(ks, np.arange(i0, i1))] += (w[:, None] * (amp * e)[None, :])
+
+    def add_dyn(farr, t0, dur, amp, att, dec, rel, sigma):
+        if amp <= 0.0:
+            return
+        i0, i1, e = env_of(t0, dur, att, dec, rel)
+        if i0 is None:
+            return
+        for j in range(i1 - i0):
+            f = float(farr[j])
+            if f <= 5.0 or f > 7600.0:
+                continue
+            k0 = int(round(f / df))
+            lo = max(1, k0 - 8)
+            hi = min(nb, k0 + 9)
+            if hi <= lo:
+                continue
+            ks = np.arange(lo, hi)
+            mag[ks, i0 + j] += amp * e[j] * np.exp(-0.5 * ((ks * df - f) / sigma) ** 2)
+
+    def noise(t0, dur, amp, kind, seed, att=0.002, dec=0.03, rel=0.02):
+        i0, i1, e = env_of(t0, dur, att, dec, rel)
+        if i0 is None or amp <= 0.0:
+            return
+        n = i1 - i0
+        k = np.arange(nb)[:, None]
+        j = np.arange(n)[None, :]
+        h = frac(np.sin(k * 12.9898 + j * 78.233 + seed * 37.71) * 43758.5453)
+        f = freqs[:, None]
+        if kind == 'drum':
+            shape = np.exp(-0.5 * ((f - 95.0) / 130.0) ** 2) + \
+                    0.30 * np.exp(-0.5 * ((f - 2300.0) / 1500.0) ** 2) + 0.05
+        elif kind == 'snare':
+            shape = 0.55 * np.exp(-0.5 * ((f - 220.0) / 200.0) ** 2) + \
+                    0.90 * np.exp(-0.5 * ((f - 1900.0) / 1200.0) ** 2) + \
+                    0.12 * (f / (f + 1500.0))
+        else:
+            shape = (f / (f + 1200.0)) ** 1.4 * np.exp(-f / 9000.0) + 0.02
+        mag[:, i0:i1] += amp * shape * (0.30 + 0.70 * h) * e[None, :]
+
+    def brass(f0, t0, dur, vel, dec=0.22, rel=0.05, amp=8.0, nh=10, att0=0.005):
+        for d in (-0.0018, 0.0018):
+            base = f0 * (1.0 + d)
+            for hh in range(1, nh + 1):
+                fh = base * hh
+                if fh > 7400.0:
+                    break
+                prof = 1.0 / (hh ** 0.95)
+                form = 1.0 + 0.9 * np.exp(-0.5 * ((fh - 1150.0) / 520.0) ** 2)
+                a = amp * vel * prof * form * 0.55
+                att = min(0.022, att0 + 0.0022 * (hh - 1))
+                dc = dec / (1.0 + 0.10 * (hh - 1))
+                add_static(fh, t0, dur, a, att, dc, rel, 24.0 + 0.004 * fh)
+
+    def bow(f0, t0, dur, vel):
+        for hh in range(1, 7):
+            a = 5.0 * vel / (hh ** 1.05)
+            add_static(f0 * hh, t0, dur, a, 0.012, 0.18, 0.05, 24.0)
+
+    def horn(f0, t0, dur, vel):
+        i0, i1, e = env_of(t0, dur, 0.020, 0.9, 0.12)
+        if i0 is None:
+            return
+        tt = times[i0:i1] - t0
+        vib = 0.004 * np.sin(2.0 * np.pi * 5.1 * tt) * np.clip((tt - 0.20) / 0.25, 0.0, 1.0)
+        for hh in range(1, 7):
+            a = 6.0 * vel / (hh ** 1.15)
+            farr = f0 * hh * (1.0 + vib)
+            add_dyn(farr, t0, dur, a, 0.020 + 0.004 * (hh - 1),
+                    0.9 / (1.0 + 0.08 * (hh - 1)), 0.12, 24.0 + 0.005 * f0 * hh)
+
+    def bass_drum(t0, vel):
+        i0, i1, e = env_of(t0, 0.60, 0.0035, 0.20, 0.10)
+        if i0 is not None:
+            tt = times[i0:i1] - t0
+            farr = 45.0 + 70.0 * np.exp(-tt / 0.030)
+            add_dyn(farr, t0, 0.60, 58.0 * vel, 0.0035, 0.20, 0.10, 23.0)
+        add_static(83.0, t0, 0.20, 15.0 * vel, 0.003, 0.055, 0.03, 30.0)
+        add_static(124.0, t0, 0.12, 7.0 * vel, 0.0025, 0.035, 0.02, 34.0)
+        noise(t0, 0.06, 9.0 * vel, 'drum', t0 * 13.0 + 1.0, 0.0015, 0.018, 0.02)
+
+    beat = 0.46
+    start = 0.32
+    chords = [
+        [146.83, 174.61, 220.00, 293.66],
+        [116.54, 146.83, 174.61, 233.08],
+        [130.81, 164.81, 196.00, 261.63],
+        [146.83, 220.00, 293.66, 349.23],
+    ]
+    roots = [73.42, 58.27, 65.41, 73.42]
+    dyn = [0.78, 0.86, 0.93, 1.00]
+    drum_pat = [(0.0, 1.00), (1.5, 0.62), (2.0, 0.86), (3.0, 0.55), (3.5, 0.72)]
+    brass_pat = [(0.0, 0.85, 1.00), (1.5, 0.45, 0.72), (2.0, 0.90, 0.92),
+                 (3.0, 0.60, 0.78), (3.5, 0.45, 0.85)]
+
+    for b in range(4):
+        t_bar = start + b * 4.0 * beat
+        g = dyn[b]
+        ch = chords[b]
+        for (bt, v) in drum_pat:
+            bass_drum(t_bar + bt * beat, v * g)
+        if b == 3:
+            bass_drum(t_bar + 2.5 * beat, 0.50 * g)
+            bass_drum(t_bar + 3.75 * beat, 0.62 * g)
+            for i in range(16):
+                ts = t_bar + (2.0 + 0.125 * i) * beat
+                vv = (0.25 + 0.60 * i / 15.0) * g
+                noise(ts, 0.055, 4.6 * vv, 'snare', 5.0 + i * 3.3, 0.0015, 0.018, 0.015)
+                add_static(190.0, ts, 0.05, 2.2 * vv, 0.002, 0.02, 0.015, 26.0)
+        for (bt, dl, v) in brass_pat:
+            ts = t_bar + bt * beat
+            dur = dl * beat * 0.92
+            for f in ch:
+                brass(f, ts, dur, v * g, dec=0.22, rel=0.05, amp=8.0)
+            if v > 0.85:
+                brass(ch[0] * 0.5, ts, dur * 0.95, 0.8 * v * g,
+                      dec=0.28, rel=0.06, amp=6.0, nh=6)
+            noise(ts, 0.05, 0.9 * v * g, 'drum', 21.0 + bt * 7.0, 0.004, 0.02, 0.02)
+        for i in range(8):
+            ts = t_bar + i * 0.5 * beat
+            acc = 1.0 if i % 2 == 0 else 0.66
+            f = roots[b]
+            if i == 7:
+                f = roots[b] * 2.0
+            bow(f, ts, 0.21, acc * g)
+
+    melody = [
+        (0, 0.0, 587.33, 0.80, 0.75),
+        (0, 2.0, 440.00, 0.80, 0.70),
+        (1, 0.0, 466.16, 0.80, 0.75),
+        (1, 2.0, 587.33, 0.80, 0.80),
+        (2, 0.0, 523.25, 1.20, 0.85),
+        (2, 3.0, 659.25, 0.40, 0.75),
+        (3, 0.0, 587.33, 0.80, 0.90),
+        (3, 2.0, 698.46, 0.80, 0.95),
+    ]
+    for (b, bt, f, dl, v) in melody:
+        horn(f, start + b * 4.0 * beat + bt * beat, dl, v * dyn[b])
+
+    t4 = start + 4.0 * 4.0 * beat
+    g4 = 1.06
+    final_chord = [146.83, 220.00, 293.66, 349.23]
+    bass_drum(t4, 1.00 * g4)
+    for f in final_chord:
+        brass(f, t4, 0.92, 0.95 * g4, dec=1.10, rel=0.12, amp=8.0)
+    brass(73.42, t4, 0.95, 0.85 * g4, dec=1.00, rel=0.14, amp=6.5, nh=6)
+    bow(73.42, t4, 0.90, 1.0 * g4)
+    horn(587.33, t4, 0.88, 0.90 * g4)
+
+    tf = t4 + 2.0 * beat
+    bass_drum(tf, 1.10)
+    bass_drum(tf + 0.012, 0.45)
+    noise(tf, 0.85, 3.2, 'cymbal', 91.0, 0.004, 0.45, 0.30)
+    for f in final_chord + [587.33]:
+        brass(f, tf, 0.82, 1.05, dec=0.55, rel=0.20, amp=8.5)
+    brass(73.42, tf, 0.80, 0.95, dec=0.60, rel=0.20, amp=7.0, nh=6)
+    bow(73.42, tf, 0.75, 1.05)
+    horn(587.33, tf, 0.78, 1.0)
+
+    mag[0, :] = 0.0
+    mag = np.maximum(mag, 0.0)
+    db = 20.0 * np.log10(np.maximum(mag, 1e-4) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)
+```

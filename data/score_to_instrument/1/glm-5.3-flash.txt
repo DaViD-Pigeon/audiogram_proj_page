@@ -1,0 +1,82 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    hop = 64
+    nframes = 1225
+    nbins = 513
+    bin_hz = sr / nfft
+
+    notes = [
+        (66, 0.025, 0.313),
+        (67, 0.313, 0.443),
+        (69, 0.448, 0.611),
+        (71, 0.617, 0.867),
+        (67, 0.936, 1.168),
+        (66, 1.256, 1.493),
+        (62, 1.569, 1.888),
+        (62, 1.887, 2.457),
+        (66, 2.532, 2.758),
+        (69, 2.805, 3.066),
+        (62, 3.113, 3.434),
+        (62, 3.434, 3.554),
+        (67, 3.583, 3.727),
+        (66, 3.727, 4.054),
+        (66, 4.054, 4.188),
+        (67, 4.188, 4.321),
+        (69, 4.326, 4.610),
+        (66, 4.640, 4.872),
+    ]
+
+    M = np.zeros((nbins, nframes))
+
+    def midi_hz(p):
+        return 440.0 * np.exp2((p - 69) / 12.0)
+
+    def add_note(pitch, onset, offset):
+        f0 = midi_hz(pitch)
+        amps = [1.00, 0.32, 0.55, 0.16, 0.28, 0.09, 0.15, 0.05, 0.07, 0.03]
+        dur = max(offset - onset, 0.05)
+        for i in range(nframes):
+            t = (i * hop + nfft / 2.0) / sr
+            if t < onset - 0.1 or t > offset + 0.15:
+                continue
+            att = np.clip((t - onset) / 0.04, 0.0, 1.0)
+            rel = np.clip((offset - t) / 0.08, 0.0, 1.0)
+            if att <= 0.0 or rel <= 0.0:
+                continue
+            prog = np.clip((t - onset) / dur, 0.0, 1.0)
+            sus = 1.0 - 0.12 * prog
+            env = att * rel * sus
+            vib_amt = 0.005 * np.clip((t - onset) / 0.15, 0.0, 1.0)
+            vib = vib_amt * np.sin(2.0 * np.pi * 5.0 * (t - onset))
+            base = 70.0 * env
+            for h in range(1, 11):
+                a = amps[h - 1] * base
+                if a < 0.05:
+                    continue
+                fc = f0 * h * (1.0 + vib) * (1.0 + 0.0008 * h * h)
+                c = fc / bin_hz
+                if c >= nbins - 3:
+                    continue
+                s = 1.1 + 0.12 * h
+                k0 = int(np.floor(c - 4.0 * s))
+                k1 = int(np.ceil(c + 4.0 * s)) + 1
+                if k0 < 0:
+                    k0 = 0
+                if k1 > nbins:
+                    k1 = nbins
+                for k in range(k0, k1):
+                    d = (k - c) / s
+                    M[k, i] += a * np.exp(-0.5 * d * d)
+            namp = 0.16 * env
+            for k in range(4, 320):
+                w = 0.5 + 0.5 * np.sin(k * 1.7 + i * 0.37)
+                M[k, i] += namp * w * 0.5
+
+    for n in notes:
+        add_note(n[0], n[1], n[2])
+
+    grid = np.full((nbins, nframes), -80.0)
+    db = 20.0 * np.log10(np.maximum(M, 1e-6) / 100.0)
+    grid[:] = np.clip(db, -80.0, 0.0)
+    return grid

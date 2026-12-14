@@ -1,0 +1,85 @@
+def draw():
+    fs = 16000.0
+    hop = 64
+    K = 513
+    T = 2501
+    f = np.arange(K) * fs / 1024.0
+    t = np.arange(T) * hop / fs
+
+    M = np.zeros((K, T))
+
+    def env_gate(t0, t1, att, rel):
+        a = np.clip((t - t0) / att, 0.0, 1.0)
+        r = np.clip((t1 - t) / rel, 0.0, 1.0)
+        return np.where((t >= t0) & (t < t1), np.minimum(a, r), 0.0)
+
+    def brass_note(f0, t0, t1, amp, att=0.02, rel=0.05, tilt=0.7):
+        env = env_gate(t0, t1, att, rel)
+        spec = np.zeros(K)
+        for h in range(1, 16):
+            fh = h * f0
+            if fh > 6500.0:
+                break
+            spec += (1.0 / h ** tilt) * np.exp(-0.5 * ((f - fh) / (10.0 + 0.8 * h)) ** 2)
+        return amp * spec[:, None] * env[None, :]
+
+    def kick(t0, amp, tau=0.11):
+        dt = np.maximum(t - t0, 0.0)
+        env = np.exp(-dt / tau) * (t >= t0)
+        spec = amp * (
+            np.exp(-0.5 * ((f - 62.0) / 28.0) ** 2)
+            + 0.3 * np.exp(-0.5 * ((f - 120.0) / 45.0) ** 2)
+            + 0.05 * np.exp(-f / 1200.0)
+        )
+        return spec[:, None] * env[None, :]
+
+    def snare(t0, amp, tau=0.035):
+        dt = np.maximum(t - t0, 0.0)
+        env = np.exp(-dt / tau) * (t >= t0)
+        spec = amp * (
+            0.6 * np.exp(-0.5 * ((f - 2500.0) / 900.0) ** 2)
+            + 0.3 * np.exp(-0.5 * ((f - 180.0) / 60.0) ** 2)
+        )
+        return spec[:, None] * env[None, :]
+
+    # Progression: Am, F, C, G as dry brass stabs, two per bar of 2.0 s
+    chords = [
+        [110.0, 146.8, 164.8, 220.0],
+        [87.3, 130.8, 174.6, 220.0],
+        [130.8, 164.8, 196.0, 261.6],
+        [98.0, 146.8, 196.0, 246.9],
+    ]
+    bar_len = 2.0
+    start = 0.4
+    for b in range(4):
+        bar_t = start + b * bar_len
+        for stab_off in (0.0, 1.0):
+            t0 = bar_t + stab_off
+            t1 = t0 + 0.9
+            for v, f0 in enumerate(chords[b]):
+                amp = 0.22 if v == 0 else 0.16
+                M += brass_note(f0, t0, t1, amp)
+
+    # Sustained final Am chord
+    for v, f0 in enumerate(chords[0]):
+        M += brass_note(f0, 8.4, 9.4, 0.2, att=0.03, rel=0.2)
+
+    # Bass drum pattern and snare crack, in bars of 2.0 s
+    for bar in range(5):
+        bar_t = start + bar * bar_len
+        for off, a in ((0.0, 1.0), (0.5, 0.6), (1.0, 0.9), (1.5, 0.6)):
+            t0 = bar_t + off
+            if t0 < 9.3:
+                M += kick(t0, a)
+        for off in (1.0, 1.5):
+            t0 = bar_t + off
+            if t0 < 9.3:
+                M += snare(t0, 0.35)
+
+    # Crescendo with a gentle swell over the passage
+    G = 0.35 + 0.65 * np.clip((t - 0.4) / 8.5, 0.0, 1.0)
+    M *= G[None, :]
+
+    db = 20.0 * np.log10(np.maximum(0.5 * M, 1e-4))
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(float)

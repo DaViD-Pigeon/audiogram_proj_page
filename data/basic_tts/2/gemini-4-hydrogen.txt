@@ -1,0 +1,331 @@
+def draw():
+    T = 690
+    grid = np.full((513, T), -80.0)
+    v_mag = np.zeros_like(grid)
+    n_pow = np.zeros_like(grid)
+
+    fb = np.arange(513, dtype=np.float64) * 15.625
+    f0 = np.full(T, 130.0)
+    voice_amp = np.full(T, 0.0)
+    F1 = np.full(T, 500.0)
+    F2 = np.full(T, 1500.0)
+    F3 = np.full(T, 2500.0)
+    F4 = np.full(T, 3550.0)
+    nasal = np.full(T, 0.0)
+
+    kk = np.arange(513, dtype=np.float64)[:, np.newaxis]
+    tt = np.arange(T, dtype=np.float64)[np.newaxis, :]
+    sp = (
+        np.sin(0.61 * kk + 1.13 * tt + 0.4)
+        + np.sin(0.97 * kk - 0.79 * tt + 1.7)
+        + np.sin(1.43 * kk + 1.57 * tt + 2.9)
+        + np.sin(0.37 * kk - 1.31 * tt + 0.8)
+    ) * 0.25
+    speckle = np.clip(1.0 + 0.32 * sp, 0.55, 1.45)
+
+    def interp_curve(length, vals):
+        x_dst = np.linspace(0.0, 1.0, length)
+        x_src = np.linspace(0.0, 1.0, len(vals))
+        return np.interp(x_dst, x_src, np.array(vals, dtype=np.float64))
+
+    def ramp_env(length, r_in, r_out, lvl_in, lvl_out):
+        env = np.full(length, 1.0)
+        if r_in > 0 and r_in <= length:
+            idx = np.arange(r_in, dtype=np.float64)
+            env[:r_in] = lvl_in + (1.0 - lvl_in) * 0.5 * (1.0 - np.cos(np.pi * idx / float(r_in)))
+        if r_out > 0 and r_out <= length:
+            idx = np.arange(r_out, dtype=np.float64) + 1.0
+            env[length - r_out:] = lvl_out + (1.0 - lvl_out) * 0.5 * (1.0 + np.cos(np.pi * idx / float(r_out)))
+        return env
+
+    def set_voiced(t0, t1, f0_v, f1_v, f2_v, f3_v, amp_v, nas_v, r_in, r_out, lvl_in, lvl_out):
+        length = t1 - t0
+        f0[t0:t1] = interp_curve(length, f0_v)
+        F1[t0:t1] = interp_curve(length, f1_v)
+        F2[t0:t1] = interp_curve(length, f2_v)
+        F3[t0:t1] = interp_curve(length, f3_v)
+        nasal[t0:t1] = interp_curve(length, nas_v)
+        base_amp = interp_curve(length, amp_v)
+        voice_amp[t0:t1] = base_amp * ramp_env(length, r_in, r_out, lvl_in, lvl_out)
+
+    def add_noise(t0, t1, spec, env, level):
+        length = t1 - t0
+        e = np.array(env, dtype=np.float64) * level
+        n_pow[:, t0:t1] += (spec[:, np.newaxis] * e[np.newaxis, :] * speckle[:, t0:t1]) ** 2
+
+    def band_gauss(center, width):
+        return np.exp(-0.5 * ((fb - center) / width) ** 2)
+
+    def high_pass(cutoff, order):
+        r = (fb / cutoff) ** order
+        return r / (1.0 + r)
+
+    # Syllable 1: ta (Tone 1)
+    spec_t_burst = band_gauss(3600.0, 1050.0) * high_pass(1400.0, 2.5)
+    add_noise(40, 43, spec_t_burst, [0.45, 1.0, 0.5], 0.042)
+
+    spec_t_asp = (
+        0.55 * band_gauss(1500.0, 420.0)
+        + 0.70 * band_gauss(2650.0, 550.0)
+        + 0.85 * band_gauss(3800.0, 1100.0)
+    ) * high_pass(850.0, 3.0)
+    add_noise(42, 56, spec_t_asp, ramp_env(14, 2, 4, 0.2, 0.0) * interp_curve(14, [1.0, 0.85, 0.5]), 0.017)
+
+    set_voiced(
+        54, 88,
+        [164.0, 168.0, 166.0, 164.0],
+        [610.0, 750.0, 740.0, 620.0],
+        [1360.0, 1220.0, 1240.0, 1520.0],
+        [2600.0, 2550.0, 2550.0],
+        [0.95, 1.0, 0.92],
+        [0.0, 0.0],
+        4, 4, 0.0, 0.0
+    )
+
+    # Syllable 2: de (neutral)
+    spec_d_burst = band_gauss(3350.0, 900.0) * high_pass(1400.0, 2.5)
+    add_noise(94, 97, spec_d_burst, [0.5, 1.0, 0.4], 0.025)
+
+    set_voiced(
+        96, 115,
+        [142.0, 132.0, 125.0],
+        [380.0, 460.0, 430.0],
+        [1680.0, 1500.0, 1450.0],
+        [2550.0, 2500.0],
+        [0.58, 0.55, 0.45],
+        [0.0, 0.0],
+        3, 4, 0.0, 0.0
+    )
+
+    # Syllable 3: xing (Tone 4)
+    spec_x = (band_gauss(4200.0, 820.0) + 0.32 * band_gauss(2350.0, 450.0)) * high_pass(1600.0, 3.5)
+    add_noise(115, 142, spec_x, ramp_env(27, 6, 5, 0.0, 0.0), 0.024)
+
+    set_voiced(
+        140, 180,
+        [184.0, 172.0, 134.0, 104.0],
+        [290.0, 305.0, 330.0, 345.0],
+        [2220.0, 2190.0, 2000.0, 1840.0],
+        [3050.0, 2980.0, 2750.0, 2600.0],
+        [1.02, 1.05, 0.80, 0.55],
+        [0.0, 0.0, 0.45, 0.85],
+        4, 4, 0.0, 0.0
+    )
+
+    # Syllable 4: ge (Tone 2)
+    spec_g_burst = (band_gauss(1720.0, 400.0) + 0.30 * band_gauss(3200.0, 650.0)) * high_pass(800.0, 3.0)
+    add_noise(188, 191, spec_g_burst, [0.45, 1.0, 0.45], 0.031)
+
+    set_voiced(
+        190, 227,
+        [126.0, 119.0, 140.0, 164.0],
+        [370.0, 480.0, 485.0, 450.0],
+        [1520.0, 1140.0, 1080.0, 1100.0],
+        [2460.0, 2400.0, 2400.0],
+        [0.92, 0.96, 0.88],
+        [0.0, 0.0],
+        3, 5, 0.0, 0.0
+    )
+
+    # Phrase pause 1: frames 227..243
+
+    # Syllable 5: he (Tone 2)
+    spec_h = (
+        0.75 * band_gauss(1280.0, 350.0)
+        + 0.55 * band_gauss(2420.0, 500.0)
+        + 0.30 * band_gauss(3400.0, 1000.0)
+    ) * high_pass(700.0, 3.0)
+    add_noise(243, 263, spec_h, ramp_env(20, 6, 4, 0.0, 0.0), 0.015)
+
+    set_voiced(
+        261, 293,
+        [122.0, 117.0, 138.0, 154.0, 134.0],
+        [420.0, 485.0, 470.0, 370.0],
+        [1220.0, 1110.0, 1050.0, 800.0],
+        [2420.0, 2380.0, 2320.0],
+        [0.85, 0.88, 0.82, 0.62],
+        [0.0, 0.0],
+        4, 3, 0.0, 0.58
+    )
+
+    # Syllable 6: wo (Tone 3 half-third)
+    set_voiced(
+        293, 331,
+        [122.0, 102.0, 93.0, 102.0],
+        [310.0, 350.0, 520.0, 490.0],
+        [660.0, 740.0, 940.0, 1180.0],
+        [2250.0, 2320.0, 2360.0],
+        [0.72, 0.92, 0.88],
+        [0.0, 0.0],
+        3, 4, 0.58, 0.0
+    )
+
+    # Syllable 7: de (neutral)
+    add_noise(337, 340, spec_d_burst, [0.5, 1.0, 0.4], 0.024)
+
+    set_voiced(
+        339, 357,
+        [130.0, 126.0, 122.0],
+        [380.0, 450.0, 420.0],
+        [1650.0, 1460.0, 1400.0],
+        [2520.0, 2480.0],
+        [0.54, 0.52, 0.42],
+        [0.0, 0.0],
+        3, 4, 0.0, 0.0
+    )
+
+    # Phrase pause 2: frames 357..369
+
+    # Syllable 8: wan (Tone 2)
+    set_voiced(
+        369, 413,
+        [122.0, 116.0, 138.0, 164.0],
+        [310.0, 460.0, 720.0, 650.0, 340.0],
+        [660.0, 860.0, 1320.0, 1520.0, 1650.0],
+        [2250.0, 2400.0, 2520.0, 2580.0],
+        [0.78, 0.96, 0.90, 0.55],
+        [0.0, 0.0, 0.15, 0.85],
+        5, 4, 0.0, 0.0
+    )
+
+    # Syllable 9: quan (Tone 2)
+    spec_q_burst = band_gauss(3850.0, 1100.0) * high_pass(1500.0, 3.0)
+    add_noise(421, 424, spec_q_burst, [0.5, 1.0, 0.5], 0.040)
+
+    spec_q_fric = (
+        band_gauss(3950.0, 950.0)
+        + 0.45 * band_gauss(2150.0, 500.0)
+    ) * high_pass(1400.0, 3.0)
+    add_noise(422, 443, spec_q_fric, ramp_env(21, 2, 4, 0.4, 0.0), 0.023)
+
+    set_voiced(
+        441, 486,
+        [128.0, 121.0, 144.0, 170.0],
+        [300.0, 420.0, 590.0, 520.0, 330.0],
+        [1950.0, 1800.0, 1620.0, 1640.0, 1660.0],
+        [2320.0, 2420.0, 2480.0, 2560.0],
+        [0.92, 1.0, 0.90, 0.58],
+        [0.0, 0.0, 0.15, 0.85],
+        4, 4, 0.0, 0.0
+    )
+
+    # Syllable 10: xiang (Tone 1)
+    add_noise(486, 512, spec_x, ramp_env(26, 6, 5, 0.0, 0.0), 0.024)
+
+    set_voiced(
+        509, 556,
+        [168.0, 171.0, 169.0, 165.0],
+        [290.0, 460.0, 740.0, 650.0, 350.0],
+        [2220.0, 1850.0, 1150.0, 1100.0, 1080.0],
+        [3020.0, 2750.0, 2480.0, 2450.0],
+        [0.96, 1.02, 0.90, 0.55],
+        [0.0, 0.0, 0.15, 0.85],
+        4, 4, 0.0, 0.0
+    )
+
+    # Syllable 11: fan (Tone 3 final 214)
+    spec_f = (
+        0.65
+        + 0.35 * band_gauss(2100.0, 750.0)
+        + 0.35 * band_gauss(5200.0, 1500.0)
+    ) * high_pass(1200.0, 2.5)
+    add_noise(556, 581, spec_f, ramp_env(25, 6, 5, 0.0, 0.0), 0.0075)
+
+    set_voiced(
+        579, 640,
+        [122.0, 96.0, 92.0, 108.0, 132.0],
+        [540.0, 740.0, 720.0, 620.0, 330.0],
+        [1140.0, 1320.0, 1380.0, 1540.0, 1660.0],
+        [2450.0, 2500.0, 2540.0, 2580.0],
+        [0.92, 0.95, 0.85, 0.72, 0.40],
+        [0.0, 0.0, 0.05, 0.55, 0.90],
+        4, 10, 0.0, 0.0
+    )
+
+    # Smooth F1, F2, F3, f0 gently across continuous voiced frames
+    f0_s = f0.copy()
+    F1_s = F1.copy()
+    F2_s = F2.copy()
+    F3_s = F3.copy()
+    for t in range(1, T - 1):
+        if voice_amp[t - 1] > 1e-4 and voice_amp[t] > 1e-4 and voice_amp[t + 1] > 1e-4:
+            f0_s[t] = 0.25 * f0[t - 1] + 0.5 * f0[t] + 0.25 * f0[t + 1]
+            F1_s[t] = 0.25 * F1[t - 1] + 0.5 * F1[t] + 0.25 * F1[t + 1]
+            F2_s[t] = 0.25 * F2[t - 1] + 0.5 * F2[t] + 0.25 * F2[t + 1]
+            F3_s[t] = 0.25 * F3[t - 1] + 0.5 * F3[t] + 0.25 * F3[t + 1]
+    f0 = f0_s
+    F1 = F1_s
+    F2 = F2_s
+    F3 = F3_s
+
+    # Subtle voiced breathiness above 1800 Hz to keep high harmonics natural
+    breath_spec = high_pass(2200.0, 2.5) * (1.0 / (1.0 + (fb / 5200.0) ** 3.0))
+    n_pow += (breath_spec[:, np.newaxis] * (0.0022 * voice_amp)[np.newaxis, :] * speckle) ** 2
+
+    # Synthesize voiced harmonics with Hann mainlobe kernel
+    for t in range(T):
+        va = voice_amp[t]
+        if va <= 1e-5:
+            continue
+        f0_t = f0[t]
+        f1_t = F1[t]
+        f2_t = F2[t]
+        f3_t = F3[t]
+        f4_t = F4[t]
+        nas_t = nasal[t]
+
+        b1 = 75.0 + 35.0 * nas_t
+        b2 = 105.0 + 130.0 * nas_t
+        b3 = 150.0 + 170.0 * nas_t
+        b4 = 230.0 + 100.0 * nas_t
+
+        n_harm = int(7200.0 / f0_t)
+        if n_harm < 1:
+            continue
+        hf = np.arange(1, n_harm + 1, dtype=np.float64) * f0_t
+
+        h1 = (f1_t * f1_t) / np.hypot(hf * hf - f1_t * f1_t, b1 * hf)
+        h2 = (f2_t * f2_t) / np.hypot(hf * hf - f2_t * f2_t, b2 * hf)
+        h3 = (f3_t * f3_t) / np.hypot(hf * hf - f3_t * f3_t, b3 * hf)
+        h4 = (f4_t * f4_t) / np.hypot(hf * hf - f4_t * f4_t, b4 * hf)
+        oral = h1 * h2 * h3 * h4
+
+        if nas_t > 1e-4:
+            hn = (260.0 * 260.0) / np.hypot(hf * hf - 260.0 * 260.0, 75.0 * hf)
+            nas_atten = 1.0 / (1.0 + (hf / 900.0) ** 2.0)
+            vt = (1.0 - 0.65 * nas_t) * oral + (0.65 * nas_t) * (hn * 2.2 * (1.0 + 0.35 * oral * nas_atten))
+        else:
+            vt = oral
+
+        glottal = (
+            (1.0 + 1.6 / (1.0 + (hf / 300.0) ** 2.0))
+            * (1.0 + 0.4 * (hf / 2500.0) ** 2.0)
+            / (1.0 + (hf / 4200.0) ** 4.0)
+        )
+        harm_amps = vt * glottal
+        raw_rms = np.sqrt(np.sum(harm_amps ** 2))
+        harm_amps = harm_amps * (0.34 * va / np.maximum(raw_rms, 1e-6))
+
+        v_pow = np.zeros_like(fb)
+        for i in range(n_harm):
+            f_h = hf[i]
+            a_h = harm_amps[i]
+            if a_h < 1e-5:
+                continue
+            k_c = int(f_h / 15.625 + 0.5)
+            k0 = max(0, k_c - 7)
+            k1 = min(513, k_c + 8)
+            if k1 > k0:
+                dx = (fb[k0:k1] - f_h) / 40.0
+                adx = np.abs(dx)
+                kern = np.abs(np.sinc(dx) + 0.5 * np.sinc(dx - 1.0) + 0.5 * np.sinc(dx + 1.0))
+                taper = np.where(adx < 2.0, 1.0, np.maximum(0.0, 1.0 - (adx - 2.0) / 0.8))
+                v_pow[k0:k1] += (a_h * kern * taper) ** 2
+        v_mag[:, t] = np.sqrt(v_pow)
+
+    n_mag = np.sqrt(n_pow)
+    mag = np.hypot(v_mag, n_mag)
+    raw_mag = 100.0 * mag
+    db = np.where(raw_mag > 0.01, 20.0 * np.log10(np.maximum(raw_mag, 0.01) / 100.0), -80.0)
+    grid = np.clip(db, -80.0, 0.0)
+    return grid

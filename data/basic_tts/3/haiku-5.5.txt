@@ -1,0 +1,176 @@
+def draw():
+    fs = 16000.0
+    hop = 64
+    nb = 513
+    freqs = np.arange(nb) * 15.625
+    base = 135.0
+
+    tone_map = dict()
+    tone_map["1"] = (1.10, 1.12, 1.10)
+    tone_map["2"] = (0.96, 1.06, 1.24)
+    tone_map["3"] = (1.02, 0.82, 1.20)
+    tone_map["4"] = (1.32, 1.02, 0.80)
+    tone_map["5"] = (0.92, 0.90, 0.88)
+
+    rows = []
+    cur = 0.0
+
+    def mk(f1, f2, f3, f0, v, a, n=0.0, nc=2500.0, bw=1000.0):
+        return (f1, f2, f3, f0, v, a, n, nc, bw)
+
+    def push(dt, vals):
+        nonlocal cur
+        cur = cur + dt
+        row = [cur]
+        for x in vals:
+            row.append(float(x))
+        rows.append(row)
+
+    silent = mk(500.0, 1400.0, 2500.0, base, 0.0, 0.0)
+    rows.append([0.0] + list(silent))
+
+    def pause(dur):
+        push(0.004, silent)
+        push(dur, silent)
+
+    def frication(dur, fa, n, nc, bw):
+        vals = mk(fa[0], fa[1], fa[2], base, 0.0, 0.0, n, nc, bw)
+        push(0.004, vals)
+        push(dur, vals)
+
+    def voiced_onset(dur, fa, amp):
+        vals = mk(fa[0], fa[1], fa[2], base, 1.0, amp)
+        push(dur, vals)
+
+    def vowel(fa, fb, dur, tk, amp):
+        ts, tm, te = tone_map[tk]
+        push(0.03, mk(fa[0], fa[1], fa[2], base * ts, 1.0, amp))
+        fm0 = 0.5 * (fa[0] + fb[0])
+        fm1 = 0.5 * (fa[1] + fb[1])
+        fm2 = 0.5 * (fa[2] + fb[2])
+        push(dur * 0.5, mk(fm0, fm1, fm2, base * tm, 1.0, amp))
+        push(dur * 0.5, mk(fb[0], fb[1], fb[2], base * te, 1.0, amp))
+
+    def coda(code, amp):
+        if code == "n":
+            cf = (300.0, 1500.0, 2500.0)
+            cd = 0.05
+        else:
+            cf = (280.0, 900.0, 2300.0)
+            cd = 0.07
+        push(cd, mk(cf[0], cf[1], cf[2], base * 0.9, 1.0, 0.5 * amp))
+        push(0.03, mk(cf[0], cf[1], cf[2], base * 0.9, 1.0, 0.0))
+
+    def onset(code, fa):
+        if code == "k":
+            pause(0.06)
+            frication(0.010, fa, 40.0, 2000.0, 1200.0)
+            frication(0.03, fa, 10.0, 2500.0, 1500.0)
+        elif code == "d":
+            pause(0.05)
+            frication(0.008, fa, 35.0, 3000.0, 1400.0)
+        elif code == "b":
+            pause(0.05)
+            frication(0.008, fa, 40.0, 900.0, 800.0)
+            frication(0.01, fa, 6.0, 1200.0, 900.0)
+        elif code == "j":
+            pause(0.05)
+            frication(0.008, fa, 30.0, 3200.0, 1500.0)
+            frication(0.07, fa, 16.0, 4500.0, 1200.0)
+        elif code == "zh":
+            pause(0.05)
+            frication(0.008, fa, 30.0, 2200.0, 1200.0)
+            frication(0.06, fa, 15.0, 3000.0, 1500.0)
+        elif code == "s":
+            frication(0.11, fa, 26.0, 6500.0, 1500.0)
+        elif code == "x":
+            frication(0.10, fa, 18.0, 5200.0, 1000.0)
+        elif code == "f":
+            frication(0.10, fa, 12.0, 3500.0, 2200.0)
+        elif code == "m":
+            voiced_onset(0.06, (250.0, 1000.0, 2200.0), 0.45)
+        elif code == "y":
+            voiced_onset(0.05, (300.0, 2300.0, 3000.0), 0.6)
+        elif code == "r":
+            voiced_onset(0.05, (330.0, 1200.0, 1900.0), 0.7)
+
+    syl = [
+        ("k", (700.0, 1250.0, 2500.0), (700.0, 1250.0, 2500.0), "n", "4", 0.14, 1.0),
+        ("s", (330.0, 1400.0, 2200.0), (330.0, 1400.0, 2200.0), "", "4", 0.14, 1.0),
+        ("m", (500.0, 1800.0, 2500.0), (300.0, 2300.0, 3000.0), "", "2", 0.18, 1.0),
+        ("y", (500.0, 900.0, 2500.0), (330.0, 800.0, 2300.0), "", "3", 0.18, 1.0),
+        ("f", (750.0, 1250.0, 2600.0), (750.0, 1250.0, 2600.0), "ng", "1", 0.15, 1.0),
+        ("x", (300.0, 2300.0, 3000.0), (750.0, 1250.0, 2600.0), "ng", "4", 0.16, 1.0),
+        ("d", (480.0, 1450.0, 2400.0), (480.0, 1450.0, 2400.0), "", "5", 0.08, 0.8),
+        ("j", (300.0, 2300.0, 3000.0), (300.0, 2300.0, 3000.0), "ng", "4", 0.16, 1.0),
+        ("zh", (480.0, 1500.0, 2300.0), (480.0, 1500.0, 2300.0), "ng", "1", 0.16, 1.0),
+        ("f", (750.0, 1250.0, 2600.0), (750.0, 1250.0, 2600.0), "ng", "3", 0.18, 1.0),
+        ("f", (500.0, 900.0, 2500.0), (500.0, 900.0, 2500.0), "", "2", 0.18, 1.0),
+        ("b", (500.0, 900.0, 2500.0), (500.0, 900.0, 2500.0), "", "1", 0.16, 1.0),
+        ("y", (330.0, 800.0, 2300.0), (330.0, 800.0, 2300.0), "n", "2", 0.16, 1.0),
+        ("j", (300.0, 2300.0, 3000.0), (750.0, 1250.0, 2600.0), "n", "4", 0.16, 1.0),
+        ("r", (330.0, 1200.0, 2200.0), (330.0, 1200.0, 2200.0), "", "4", 0.22, 1.0),
+    ]
+
+    pause(0.25)
+    for idx in range(len(syl)):
+        item = syl[idx]
+        code = item[0]
+        fa = item[1]
+        fb = item[2]
+        cd = item[3]
+        tk = item[4]
+        vd = item[5]
+        am = item[6]
+        onset(code, fa)
+        vowel(fa, fb, vd, tk, am)
+        if cd != "":
+            coda(cd, am)
+        if idx == 8:
+            pause(0.12)
+    pause(0.25)
+
+    total = cur
+    T = int(total * fs / hop) + 1
+    T = min(max(T, 200), 1500)
+
+    grid = np.full((nb, T), -80.0)
+
+    tt = np.array([r[0] for r in rows])
+    tf = np.arange(T) * (hop / fs) + 0.0125
+    params = []
+    for p in range(1, 10):
+        arr = np.array([r[p] for r in rows])
+        params.append(np.interp(tf, tt, arr))
+
+    F1a = params[0]
+    F2a = params[1]
+    F3a = params[2]
+    F0a = params[3]
+    Va = params[4]
+    Aa = params[5]
+    Na = params[6]
+    NCa = params[7]
+    BWa = params[8]
+
+    hk = np.arange(1, 41) * 1.0
+
+    for j in range(T):
+        f0 = F0a[j]
+        hf = hk * f0
+        e1 = 1.0 / (1.0 + ((hf - F1a[j]) / 80.0) ** 2)
+        e2 = 0.55 / (1.0 + ((hf - F2a[j]) / 110.0) ** 2)
+        e3 = 0.30 / (1.0 + ((hf - F3a[j]) / 160.0) ** 2)
+        env = (e1 + e2 + e3 + 0.01) * np.where(hf < 5200.0, 1.0, 0.0)
+        amps = env / np.sqrt(hk)
+        u = (freqs[:, None] - hf[None, :]) / 40.0
+        kern = np.sinc(u) / (1.0 - u * u + 1e-9)
+        voiced = Va[j] * Aa[j] * 90.0 * np.dot(kern, amps)
+        shape = np.exp(-0.5 * ((freqs - NCa[j]) / BWa[j]) ** 2)
+        ripple = 0.75 + 0.25 * np.abs(np.sin(freqs * 0.0137 + j * 0.73))
+        noise = Na[j] * shape * ripple
+        S = voiced + noise
+        dB = 20.0 * np.log10(S / 100.0 + 1e-12)
+        grid[:, j] = np.clip(dB, -80.0, 0.0)
+
+    return grid

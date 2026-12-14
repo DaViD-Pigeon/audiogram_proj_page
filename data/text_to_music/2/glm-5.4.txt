@@ -1,0 +1,101 @@
+def draw():
+    S = np.full((513, 2501), -80.0)
+    M = np.zeros((513, 2501))
+    binhz = 15.625
+    fr = 0.004
+
+    def add_note(t0, f0, amp, dur, bright=1.0, tau=None):
+        if tau is None:
+            tau = 0.35 * (220.0 / max(f0, 60.0)) ** 0.5
+        t0 = int(t0)
+        if t0 < 0 or t0 >= 2501:
+            return
+        n = int(dur / fr)
+        if n < 2:
+            return
+        n = min(n, 2501 - t0)
+        t = np.arange(n) * fr
+        h = 1
+        while h * f0 < 7600 and h <= 16:
+            fh = h * f0 * (1.0 + 0.0004 * h * h)
+            k = fh / binhz
+            kb = int(np.floor(k))
+            amp_h = amp * (h ** -1.15) * np.exp(-(h - 1) * 0.12 / bright)
+            tau_h = tau / (1.0 + 0.25 * (h - 1))
+            eh = (1.0 - np.exp(-t / 0.003)) * np.exp(-t / tau_h) * amp_h
+            lo = max(kb - 4, 0)
+            hi = min(kb + 5, 513)
+            kk = np.arange(lo, hi)
+            g = np.exp(-0.5 * ((kk - k) / 1.8) ** 2)
+            M[lo:hi, t0:t0 + n] += np.outer(g, eh)
+            h += 1
+
+    def add_strum(t0, freqs, amp, dur, spread=2, bright=1.0):
+        for i in range(len(freqs)):
+            add_note(t0 + i * spread, freqs[i], amp, dur, bright)
+
+    def add_tap(t0, amp):
+        n = 12
+        t0 = int(t0)
+        if t0 < 0 or t0 + n > 2501:
+            return
+        t = np.arange(n) * fr
+        env = np.exp(-t / 0.012) * amp
+        kk = np.arange(513)
+        g = 0.3 + 0.7 * np.exp(-0.5 * ((kk - 40) / 60.0) ** 2)
+        M[:, t0:t0 + n] += np.outer(g, env)
+
+    def add_swish(t0, amp, up=True):
+        n = 20
+        t0 = int(t0)
+        if t0 < 0 or t0 + n > 2501:
+            return
+        t = np.arange(n) * fr
+        env = np.exp(-t / 0.02) * amp
+        kk = np.arange(513)
+        c = 200 if up else 120
+        g = 0.2 + 0.8 * np.exp(-0.5 * ((kk - c) / 150.0) ** 2)
+        M[:, t0:t0 + n] += np.outer(g, env)
+
+    chords = [
+        [110.0, 164.81, 220.0, 261.63, 329.63],
+        [98.0, 146.83, 196.0, 246.94, 293.66],
+        [87.31, 130.81, 174.61, 220.0, 261.63],
+        [82.41, 123.47, 164.81, 207.65, 246.94],
+    ]
+    bass = [110.0, 98.0, 87.31, 82.41]
+    melody = [
+        [440.0, 523.25, 659.25, 880.0, 783.99, 659.25, 523.25, 659.25],
+        [493.88, 587.33, 783.99, 587.33, 659.25, 587.33, 493.88, 392.0],
+        [440.0, 523.25, 698.46, 880.0, 783.99, 698.46, 659.25, 523.25],
+        [493.88, 659.25, 415.30, 493.88, 659.25, 830.61, 659.25, 493.88],
+        [880.0, 783.99, 659.25, 523.25, 440.0, 523.25, 659.25, 880.0],
+    ]
+
+    beat = 120
+    start = 60
+    bar = 4 * beat
+
+    for b in range(5):
+        ch = chords[b % 4]
+        bs = bass[b % 4]
+        t = start + b * bar
+        add_note(t, bs, 1.6, 1.0, 0.8)
+        add_note(t + 2 * beat, bs, 1.2, 0.8, 0.8)
+        pattern = [
+            (0, 1.0, True),
+            (beat + beat // 2, 0.8, True),
+            (2 * beat, 0.7, False),
+            (3 * beat, 0.9, True),
+            (3 * beat + beat // 2, 0.7, False),
+        ]
+        for off, a, down in pattern:
+            add_strum(t + off, ch if down else ch[::-1], a * 0.5, 0.5, 2, 1.0)
+            add_swish(t + off, 0.15 * a, down)
+        add_tap(t + 2 * beat, 0.5)
+        for i in range(8):
+            add_note(t + i * 60, melody[b][i], 0.45, 0.3, 1.4)
+
+    M = M * 20.0
+    S = np.clip(20.0 * np.log10(np.maximum(M, 1e-6) / 100.0), -80.0, 0.0)
+    return S

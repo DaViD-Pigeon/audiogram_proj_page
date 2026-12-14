@@ -1,0 +1,111 @@
+def draw():
+    grid = np.full((513, 1021), -80.0)
+    mag = np.zeros_like(grid)
+    freqs = np.arange(513) * 15.625
+    times = np.arange(1021) * 0.004
+
+    notes = [
+        (58, 0.000, 0.220, "u", "b"),
+        (60, 0.220, 0.460, "ong", "d"),
+        (62, 0.460, 0.780, "en", "z"),
+        (63, 0.780, 0.980, "e", "m"),
+        (62, 0.980, 1.230, "iao", "b"),
+        (63, 1.230, 1.490, "ian", "x"),
+        (64, 1.490, 1.760, "uen", "w"),
+        (63, 1.760, 2.020, "ou", "r"),
+        (63, 2.020, 2.259, "e", "d"),
+        (58, 2.259, 2.650, "uo", "w"),
+        (58, 2.650, 3.004, "en", "m"),
+        (60, 3.004, 3.480, "en", "m"),
+        (63, 3.770, 4.080, "ai", "h")
+    ]
+
+    vowels = dict()
+    vowels["u"] = (330.0, 850.0, 2250.0)
+    vowels["ong"] = (430.0, 950.0, 2400.0)
+    vowels["en"] = (500.0, 1550.0, 2450.0)
+    vowels["e"] = (480.0, 1500.0, 2500.0)
+    vowels["iao"] = (750.0, 1450.0, 2600.0)
+    vowels["ian"] = (650.0, 1750.0, 2650.0)
+    vowels["uen"] = (430.0, 1200.0, 2400.0)
+    vowels["ou"] = (500.0, 1050.0, 2400.0)
+    vowels["uo"] = (600.0, 1050.0, 2450.0)
+    vowels["ai"] = (750.0, 1550.0, 2550.0)
+
+    for pitch, start, end, vowel, consonant in notes:
+        duration = end - start
+        fbase = 440.0 * np.power(2.0, (pitch - 69.0) / 12.0)
+        formants = vowels[vowel]
+        first = int(np.maximum(0, np.floor(start / 0.004)))
+        last = int(np.minimum(1021, np.ceil(end / 0.004)))
+        for j in range(first, last):
+            t = times[j]
+            local = t - start
+            remain = end - t
+            attack = np.clip((local - 0.008) / 0.045, 0.0, 1.0)
+            release = np.clip(remain / 0.045, 0.0, 1.0)
+            if start == 0.0:
+                attack = np.clip((local - 0.025) / 0.045, 0.0, 1.0)
+            if end > 4.0:
+                release = np.clip((4.075 - t) / 0.055, 0.0, 1.0)
+            env = attack * release
+            vibrato = 0.0
+            if local > 0.10:
+                vibrato = 0.18 * np.sin(2.0 * np.pi * 5.2 * (local - 0.10))
+            f0 = fbase * np.power(2.0, vibrato / 12.0)
+            f1, f2, f3 = formants
+            if vowel == "iao":
+                blend = np.clip(local / 0.12, 0.0, 1.0)
+                f1 = 340.0 * (1.0 - blend) + 750.0 * blend
+                f2 = 2200.0 * (1.0 - blend) + 1450.0 * blend
+            if vowel == "ian":
+                blend = np.clip(local / 0.10, 0.0, 1.0)
+                f1 = 330.0 * (1.0 - blend) + 650.0 * blend
+                f2 = 2200.0 * (1.0 - blend) + 1750.0 * blend
+            if vowel == "uo":
+                blend = np.clip(local / 0.10, 0.0, 1.0)
+                f1 = 350.0 * (1.0 - blend) + 600.0 * blend
+            if vowel == "ai":
+                blend = np.clip(local / 0.20, 0.0, 1.0)
+                f1 = 750.0 * (1.0 - blend) + 480.0 * blend
+                f2 = 1550.0 * (1.0 - blend) + 2050.0 * blend
+            nasal = 1.0
+            if vowel in ("ong", "en", "uen", "ian") and remain < 0.065:
+                nasal = 0.65 + 0.35 * remain / 0.065
+            for h in range(1, 40):
+                center = h * f0
+                if center > 6000.0:
+                    break
+                spectral = 0.12 + 1.25 * np.exp(-0.5 * ((center - f1) / 120.0) ** 2)
+                spectral += 0.80 * np.exp(-0.5 * ((center - f2) / 180.0) ** 2)
+                spectral += 0.48 * np.exp(-0.5 * ((center - f3) / 260.0) ** 2)
+                spectral *= np.exp(-center / 4200.0) / np.power(h, 0.75)
+                width = 24.0 + 0.0015 * center
+                profile = np.exp(-0.5 * ((freqs - center) / width) ** 2)
+                mag[:, j] += 17.0 * env * nasal * spectral * profile
+
+            if local < 0.075 and consonant in ("z", "x", "h", "r"):
+                strength = np.sin(np.pi * np.clip(local / 0.075, 0.0, 1.0))
+                center = 4200.0
+                spread = 1500.0
+                level = 0.32
+                if consonant == "x":
+                    center = 3800.0
+                    level = 0.45
+                if consonant == "h":
+                    center = 2200.0
+                    level = 0.20
+                if consonant == "r":
+                    center = 2500.0
+                    level = 0.16
+                texture = 0.75 + 0.25 * np.sin(freqs * 0.013 + j * 1.7)
+                mag[:, j] += level * strength * texture * np.exp(-0.5 * ((freqs - center) / spread) ** 2)
+            if local < 0.035 and consonant in ("b", "d"):
+                burst = np.exp(-0.5 * ((local - 0.018) / 0.008) ** 2)
+                mag[:, j] += 0.35 * burst * np.exp(-0.5 * ((freqs - 2200.0) / 1300.0) ** 2)
+            if local < 0.065 and consonant == "m":
+                hum = np.sin(np.pi * np.clip(local / 0.065, 0.0, 1.0))
+                mag[:, j] += 0.7 * hum * np.exp(-0.5 * ((freqs - 280.0) / 90.0) ** 2)
+
+    grid = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return np.clip(grid, -80.0, 0.0)

@@ -1,0 +1,57 @@
+def draw():
+    T = 360
+    S = np.full((513, T), -80.0)
+    f = np.arange(513, dtype=float) * 15.625
+
+    def voice(a, b, pitch0, pitch1, f10, f11, f20, f21, f30, f31, strength=1.0):
+        for t in range(a, b):
+            u = (t - a) / max(1, b - a - 1)
+            pitch = pitch0 + (pitch1 - pitch0) * u
+            f1 = f10 + (f11 - f10) * u
+            f2 = f20 + (f21 - f20) * u
+            f3 = f30 + (f31 - f30) * u
+            edge = min(1.0, (t - a + 1) / 4.0, (b - t) / 4.0)
+            edge = max(0.0, edge) * strength
+            for h in range(1, int(5000 / pitch) + 1):
+                hz = h * pitch
+                k = int(round(hz / 15.625))
+                if k >= 513:
+                    continue
+                source = -12.0 - 8.0 * np.log2(h)
+                profile = (
+                    source
+                    + 13.0 * np.exp(-0.5 * ((hz - f1) / 130.0) ** 2)
+                    + 18.0 * np.exp(-0.5 * ((hz - f2) / 210.0) ** 2)
+                    + 9.0 * np.exp(-0.5 * ((hz - f3) / 360.0) ** 2)
+                    + 20.0 * np.log10(max(edge, 1e-6))
+                )
+                lo = max(0, k - 3)
+                hi = min(513, k + 4)
+                bins = np.arange(lo, hi, dtype=float)
+                line = profile - 4.343 * ((bins - hz / 15.625) / 0.82) ** 2
+                S[lo:hi, t] = np.maximum(S[lo:hi, t], line)
+
+    def noise(a, b, low, high, level):
+        for t in range(a, b):
+            edge = min(1.0, (t - a + 1) / 3.0, (b - t) / 3.0)
+            edge = max(0.0, edge)
+            band = np.exp(-0.5 * ((f - (low + high) / 2.0) / max(1.0, (high - low) / 2.0)) ** 4)
+            S[:, t] = np.maximum(S[:, t], level + 20.0 * np.log10(max(edge, 1e-6)) + 10.0 * np.log10(np.maximum(band, 1e-8)))
+
+    noise(24, 43, 700, 7500, -36.0)
+    voice(31, 49, 190, 185, 360, 440, 850, 1050, 2500, 2700)
+    voice(43, 78, 185, 178, 650, 620, 1250, 1350, 2600, 2500)
+    noise(78, 86, 1200, 7800, -34.0)
+
+    voice(91, 133, 178, 184, 430, 410, 1950, 2050, 2850, 2900)
+    voice(127, 169, 184, 190, 470, 500, 1550, 1700, 2600, 2700)
+    noise(132, 168, 2500, 7800, -39.0)
+
+    voice(180, 214, 190, 184, 420, 430, 1900, 2050, 2850, 2900)
+    noise(214, 223, 900, 7500, -34.0)
+
+    voice(239, 258, 185, 188, 400, 450, 1200, 1600, 2700, 2800)
+    voice(252, 303, 188, 165, 850, 480, 1450, 2050, 2700, 2900)
+    noise(303, 315, 900, 7200, -33.0)
+
+    return np.clip(S, -80.0, 0.0)

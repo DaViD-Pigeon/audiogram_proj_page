@@ -1,0 +1,264 @@
+def draw():
+    n_bins = 513
+    n_frames = 1375
+    dt = 0.004
+    df = 15.625
+
+    t_all = np.arange(n_frames, dtype=np.float64) * dt
+    mag_sq = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    n_h = np.arange(-3, 4, dtype=np.float64)
+    w_h = 0.5 * (1.0 + np.cos(2.0 * np.pi * n_h / 6.25))
+    w_h /= np.sum(w_h)
+
+    def hann_lobe(delta):
+        val = np.abs(
+            np.sinc(delta)
+            + 0.5 * np.sinc(delta - 1.0)
+            + 0.5 * np.sinc(delta + 1.0)
+        )
+        u = np.clip((np.abs(delta) - 4.0) / 1.5, 0.0, 1.0)
+        taper = 0.5 * (1.0 + np.cos(np.pi * u))
+        return val * taper
+
+    def smooth_hop(x):
+        out = np.zeros(x.shape[0], dtype=np.float64)
+        for idx in range(7):
+            shift = idx - 3
+            w = w_h[idx]
+            if shift < 0:
+                out[:shift] += w * x[-shift:]
+            elif shift > 0:
+                out[shift:] += w * x[:-shift]
+            else:
+                out += w * x
+        return out
+
+    def sax_formant_db(fh, h_val):
+        return (
+            -10.0 * np.log10(h_val)
+            + 2.2 * np.exp(-0.5 * ((fh - 440.0) / 220.0) ** 2)
+            + 5.5 * np.exp(-0.5 * ((fh - 900.0) / 380.0) ** 2)
+            + 6.2 * np.exp(-0.5 * ((fh - 2350.0) / 460.0) ** 2)
+            + 2.8 * np.exp(-0.5 * ((fh - 4200.0) / 600.0) ** 2)
+            - 0.8 * np.exp(-0.5 * ((fh - 1600.0) / 260.0) ** 2)
+            - 0.0038 * np.maximum(0.0, fh - 1200.0)
+            - 12.0 * np.maximum(0.0, (fh - 6500.0) / 1320.0) ** 2
+        )
+
+    score = [
+        (71, 0.025, 0.177),
+        (72, 0.176, 0.315),
+        (74, 0.379, 0.571),
+        (71, 0.634, 0.930),
+        (69, 0.983, 1.825),
+        (67, 1.865, 1.975),
+        (71, 1.987, 2.167),
+        (69, 2.173, 3.067),
+        (67, 3.125, 3.241),
+        (71, 3.275, 3.420),
+        (69, 3.426, 3.815),
+        (74, 4.373, 4.623),
+        (74, 4.663, 4.936),
+        (76, 4.976, 5.098),
+        (78, 5.104, 5.238),
+        (79, 5.238, 5.469),
+    ]
+
+    phrase_gains = [
+        0.95, 0.97, 1.03, 0.98, 1.02,
+        0.92, 0.98, 1.03,
+        0.91, 0.96, 0.95,
+        1.00, 1.02, 1.04, 1.07, 1.10,
+    ]
+
+    n_notes = len(score)
+
+    for i, (pitch, onset, offset) in enumerate(score):
+        dur = offset - onset
+        prev_gap = (onset - score[i - 1][2]) if i > 0 else 1.0
+        next_gap = (score[i + 1][1] - offset) if i < n_notes - 1 else 1.0
+
+        is_slur_in = prev_gap <= 0.008
+        is_soft_in = (prev_gap > 0.008) and (prev_gap <= 0.018)
+        is_slur_out = next_gap <= 0.008
+
+        if is_slur_in:
+            t_cross_in = 0.5 * (onset + score[i - 1][2])
+            t_start = t_cross_in - 0.006
+            t_atk = 0.012
+        elif is_soft_in:
+            t_cross_in = onset
+            t_start = onset - 0.002
+            t_atk = 0.014
+        else:
+            t_cross_in = onset
+            t_start = onset
+            t_atk = min(0.018, 0.25 * dur)
+
+        if is_slur_out:
+            t_cross_out = 0.5 * (offset + score[i + 1][1])
+            t_rel_start = t_cross_out - 0.006
+            t_end = t_cross_out + 0.006
+        elif i == n_notes - 1:
+            t_rel_start = offset - 0.022
+            t_end = offset + 0.002
+        else:
+            post = min(0.008, 0.25 * next_gap)
+            pre = min(0.020, 0.22 * dur)
+            t_rel_start = offset - pre
+            t_end = offset + post
+
+        u_in = np.clip((t_all - t_start) / t_atk, 0.0, 1.0)
+        if is_slur_in:
+            atk_curve = 0.96 * np.sin(0.5 * np.pi * u_in)
+        else:
+            atk_curve = 0.5 * (1.0 - np.cos(np.pi * u_in))
+
+        u_out = np.clip((t_all - t_rel_start) / (t_end - t_rel_start), 0.0, 1.0)
+        if is_slur_out:
+            rel_curve = 0.96 * np.cos(0.5 * np.pi * u_out)
+        else:
+            rel_curve = 0.5 * (1.0 + np.cos(np.pi * u_out))
+
+        gate_raw = atk_curve * rel_curve
+
+        if not is_slur_in:
+            acc_amt = 0.06 if is_soft_in else 0.12
+            atk_accent = 1.0 + acc_amt * np.exp(
+                -np.maximum(0.0, t_all - (t_start + t_atk)) / 0.032
+            )
+        else:
+            atk_accent = 1.0
+
+        if dur > 0.24:
+            u_note = np.clip((t_all - onset) / dur, 0.0, 1.0)
+            swell_amt = 0.16 if dur > 0.55 else 0.08
+            end_taper = (0.08 if (dur > 0.35 and not is_slur_out) else 0.0) * (u_note ** 3)
+            arch = 1.0 + swell_amt * np.sin(np.pi * (u_note ** 0.85)) - end_taper
+        else:
+            arch = 1.0
+
+        p_gain = phrase_gains[i]
+        env_raw = gate_raw * (p_gain * atk_accent * arch)
+        a_base = smooth_hop(env_raw)
+
+        nz = np.nonzero(a_base > 1e-4)[0]
+        if nz.size == 0:
+            continue
+        m0 = int(nz[0])
+        m1 = int(nz[-1]) + 1
+
+        t_n = t_all[m0:m1]
+        a_sub = a_base[m0:m1]
+
+        f_base = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+
+        if is_slur_in:
+            dp = float(np.clip(score[i - 1][0] - pitch, -0.45, 0.45))
+            cents_inflect = (100.0 * dp) * 0.5 * (1.0 - np.tanh((t_n - t_cross_in) / 0.006))
+        else:
+            scoop_cents = -10.0 if is_soft_in else -18.0
+            cents_inflect = scoop_cents * np.exp(-np.maximum(0.0, t_n - t_start) / 0.015)
+
+        if dur >= 0.22:
+            vib_delay = 0.085
+            vib_ramp = 0.13
+            u_vib = np.clip((t_n - (onset + vib_delay)) / vib_ramp, 0.0, 1.0)
+            vib_gate = 0.5 * (1.0 - np.cos(np.pi * u_vib))
+            u_end = np.clip((offset - t_n) / 0.05, 0.0, 1.0)
+            vib_gate *= 0.35 + 0.65 * u_end
+            vib_depth = 16.0 if dur > 0.55 else 9.0
+            vib_rate = 5.45 + 0.12 * np.sin(i * 1.9)
+            vib_lfo = np.sin(2.0 * np.pi * vib_rate * (t_n - onset - vib_delay))
+            cents_vib = vib_depth * vib_gate * vib_lfo
+            vib_amp_mod = 1.0 + 0.045 * vib_gate * vib_lfo
+        else:
+            cents_vib = 0.0
+            vib_amp_mod = 1.0
+
+        f0_t = f_base * (2.0 ** ((cents_inflect + cents_vib) / 1200.0))
+        a_t = a_sub * vib_amp_mod
+
+        max_h = int(7820.0 // float(np.max(f0_t)))
+        if max_h < 1:
+            max_h = 1
+
+        hs = np.arange(1, max_h + 1, dtype=np.float64)
+        w_ref = 10.0 ** (sax_formant_db(hs * f_base, hs) / 20.0)
+        norm_factor = float(np.sqrt(np.sum(w_ref ** 2)))
+
+        norm_env = np.clip(a_t / p_gain, 0.0, 1.35)
+        if not is_slur_in:
+            bite_scale = 0.55 if is_soft_in else 1.0
+            bite_time = bite_scale * np.exp(-np.maximum(0.0, t_n - t_start) / 0.016)
+        else:
+            bite_time = np.zeros_like(t_n)
+
+        for h in range(1, max_h + 1):
+            fh_t = float(h) * f0_t
+            db_stat = sax_formant_db(fh_t, float(h))
+            dyn_db = (norm_env - 1.0) * (3.4 * np.log2(float(h)) + 0.0016 * fh_t)
+            dyn_db = np.clip(dyn_db, -28.0, 4.5)
+            bite_db = 2.6 * bite_time * np.exp(-0.5 * ((fh_t - 2500.0) / 1100.0) ** 2)
+
+            w_h_t = 10.0 ** ((db_stat + dyn_db + bite_db) / 20.0)
+            mag_peak = 40.0 * a_t * (w_h_t / norm_factor)
+
+            k_c = fh_t / df
+            if k_c.shape[0] >= 3:
+                dk_hop = np.empty_like(k_c)
+                dk_hop[1:-1] = 0.5 * (k_c[2:] - k_c[:-2])
+                dk_hop[0] = k_c[1] - k_c[0]
+                dk_hop[-1] = k_c[-1] - k_c[-2]
+            elif k_c.shape[0] == 2:
+                dk_hop = np.full_like(k_c, k_c[1] - k_c[0])
+            else:
+                dk_hop = np.zeros_like(k_c)
+
+            s_t = np.sqrt(1.0 + (1.22 * dk_hop) ** 2)
+            half_bw = int(np.ceil(14.2 * float(np.max(s_t))))
+            k0 = max(0, int(np.floor(float(np.min(k_c)))) - half_bw)
+            k1 = min(n_bins, int(np.ceil(float(np.max(k_c)))) + half_bw + 1)
+
+            if k0 < k1:
+                ks = np.arange(k0, k1, dtype=np.float64)[:, None]
+                delta = (ks - k_c[None, :]) * (400.0 / 1024.0) / s_t[None, :]
+                lobe = hann_lobe(delta) / np.sqrt(s_t[None, :])
+                mag_sq[k0:k1, m0:m1] += (lobe * mag_peak[None, :]) ** 2
+
+        if not is_slur_in:
+            tr_scale = (0.5 if is_soft_in else 1.0) * p_gain
+            tr_raw = np.where(
+                t_all >= t_start,
+                np.exp(-0.5 * ((t_all - (t_start + 0.005)) / 0.004) ** 2),
+                0.0,
+            )
+            tr_env = smooth_hop(tr_raw)
+            tr_nz = np.nonzero(tr_env > 1e-3)[0]
+            if tr_nz.size > 0:
+                tm0 = int(tr_nz[0])
+                tm1 = int(tr_nz[-1]) + 1
+                tr_sub = tr_env[tm0:tm1]
+                tr_modes = (
+                    (1490.0 + 0.12 * f_base, 1.6),
+                    (2410.0 + 0.18 * f_base, 2.0),
+                    (3420.0 + 0.22 * f_base, 1.2),
+                )
+                s_tr = 2.1
+                for f_tr, m_tr in tr_modes:
+                    kc_tr = f_tr / df
+                    bw_tr = int(np.ceil(14.2 * s_tr))
+                    tk0 = max(0, int(np.floor(kc_tr)) - bw_tr)
+                    tk1 = min(n_bins, int(np.ceil(kc_tr)) + bw_tr + 1)
+                    if tk0 < tk1:
+                        ks_tr = np.arange(tk0, tk1, dtype=np.float64)[:, None]
+                        d_tr = (ks_tr - kc_tr) * (400.0 / 1024.0) / s_tr
+                        lobe_tr = hann_lobe(d_tr) / np.sqrt(s_tr)
+                        mp_tr = (m_tr * tr_scale) * tr_sub[None, :]
+                        mag_sq[tk0:tk1, tm0:tm1] += (lobe_tr * mp_tr) ** 2
+
+    mag = np.sqrt(mag_sq)
+    spec_db = 20.0 * np.log10(np.maximum(mag, 1e-2) / 100.0)
+    spec_db = np.clip(spec_db, -80.0, 0.0).astype(np.float32)
+    return np.clip(spec_db, -80.0, 0.0)

@@ -1,0 +1,216 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    energy = np.zeros_like(grid)
+    hz = np.arange(513) * 15.625
+    beat = 60.0 / 158.0
+    start = 0.136
+
+    def frames(t, before, after):
+        a = max(0, int(np.floor((t - before) / 0.004)))
+        b = min(2501, int(np.ceil((t + after) / 0.004)) + 1)
+        return a, b, np.arange(a, b) * 0.004 - t
+
+    def transient(t, level, kind, color):
+        tail = (0.108, 0.085, 0.065, 0.048, 0.049)[kind]
+        a, b, u = frames(t, 0.016, tail)
+        s = np.maximum(u, 0.0)[np.newaxis, :]
+        f = hz[:, np.newaxis]
+        attack = np.exp(-0.5 * (np.minimum(u, 0.0) / 0.0057) ** 2)
+        grain = (0.82 + 0.15 * np.sin(0.083 * f + color)
+                 + 0.13 * np.cos(0.173 * f - 2.1 * color + 194.0 * s)
+                 + 0.08 * np.sin(0.039 * f + 411.0 * s + 2.7 * color))
+        if kind == 0:
+            center = 67.0 + 29.0 * np.exp(-s / 0.018)
+            low = 11.8 * np.exp(-0.5 * ((f - center) / 37.0) ** 2 - s / 0.027)
+            box = 3.6 * np.exp(-0.5 * ((f - 181.0) / 65.0) ** 2 - s / 0.020)
+            slap = 0.82 * np.exp(-0.5 * ((f - 980.0) / 740.0) ** 2 - s / 0.009)
+            patch = low + box * grain + slap * grain
+        elif kind == 1:
+            skin = 3.1 * np.exp(-0.5 * ((f - 230.0) / 101.0) ** 2 - s / 0.018)
+            slap = (1.9 * np.exp(-0.5 * ((f - 1700.0) / 1050.0) ** 2)
+                    + 0.62 * np.exp(-0.5 * ((f - 3700.0) / 1500.0) ** 2))
+            patch = skin + grain * slap * np.exp(-s / 0.010)
+        elif kind == 2:
+            hand = (1.65 * np.exp(-0.5 * ((f - 1260.0) / 650.0) ** 2)
+                    + 1.1 * np.exp(-0.5 * ((f - 2490.0) / 890.0) ** 2)
+                    + 0.38 * np.exp(-0.5 * ((f - 4800.0) / 1850.0) ** 2))
+            patch = hand * grain * np.exp(-s / 0.012)
+        elif kind == 3:
+            wood = (2.55 * np.exp(-0.5 * ((f - 194.0) / 115.0) ** 2)
+                    + 0.9 * np.exp(-0.5 * ((f - 690.0) / 380.0) ** 2))
+            rasp = 0.94 * np.exp(-0.5 * ((f - 2200.0) / 1450.0) ** 2)
+            patch = grain * (wood * np.exp(-s / 0.011) + rasp * np.exp(-s / 0.007))
+        else:
+            tick = (0.86 * np.exp(-0.5 * ((f - 1130.0) / 750.0) ** 2)
+                    + 0.52 * np.exp(-0.5 * ((f - 2950.0) / 1720.0) ** 2))
+            patch = tick * grain * np.exp(-s / 0.008)
+        patch = patch * attack * level * np.clip(f / 34.0, 0.0, 1.0)
+        energy[:, a:b] += patch * patch
+
+    def string(t, midi, length, level, voice, color):
+        a, b, u = frames(t, 0.017, length + 0.037)
+        s = np.maximum(u, 0.0)
+        gate = np.clip((u + 0.012) / 0.023, 0.0, 1.0)
+        gate = gate * gate * (3.0 - 2.0 * gate)
+        release = np.clip((length + 0.025 - u) / 0.038, 0.0, 1.0)
+        release = release * release * (3.0 - 2.0 * release)
+        envelope = gate * release
+        f0 = 440.0 * 2.0 ** ((midi - 69.0) / 12.0)
+        if voice == 1:
+            vib = (0.0026 * np.sin(2.0 * np.pi * (5.7 * s) + color)
+                   * np.clip((s - 0.065) / 0.093, 0.0, 1.0))
+            decay = 0.29
+            roll = 0.91
+            pick = 0.173 + 0.023 * np.sin(color)
+        elif voice == 2:
+            vib = 0.0
+            decay = 0.29
+            roll = 1.03
+            pick = 0.185 + 0.021 * np.sin(color)
+        else:
+            vib = 0.0
+            decay = 0.195
+            roll = 1.02
+            pick = 0.224 + 0.024 * np.sin(color)
+        pitch = (1.0 + 0.00075 * np.sin(2.3 * color)
+                 + 0.0026 * np.exp(-s / 0.032) + vib)
+        for h in range(1, min(40, int(6200.0 / f0)) + 1):
+            freq = f0 * h * (1.0 + 0.000018 * (h * h - 1))
+            k = freq / 15.625
+            width = 2.56 * (1.0 + 0.09 * np.exp(-s / 0.019))
+            span = 7.4 + 0.007 * k
+            lo = max(0, int(np.floor(k - span)))
+            hi = min(513, int(np.ceil(k + span)) + 1)
+            x = (np.arange(lo, hi)[:, np.newaxis] - k * pitch) / width
+            lobe = np.abs(np.sinc(x) + 0.5 * (np.sinc(x - 1.0) + np.sinc(x + 1.0)))
+            shape = (0.43 + 0.67 * abs(np.sin(np.pi * h * pick))) / h ** roll
+            body = (0.85 + 0.29 * np.exp(-0.5 * ((freq - 218.0) / 84.0) ** 2)
+                    + 0.25 * np.exp(-0.5 * ((freq - 570.0) / 255.0) ** 2))
+            weight = level * shape * body * np.exp(-freq / 6900.0)
+            fall = decay / (1.0 + 0.19 * (h - 1) + freq / 9000.0)
+            tone = (weight * envelope * np.exp(-s / fall)
+                    * (1.0 + (0.20 + 0.022 * min(h, 14)) * np.exp(-s / 0.024)))
+            patch = lobe * tone
+            energy[lo:hi, a:b] += patch * patch
+
+    chords = (
+        (45, 52, 57, 60, 64),
+        (43, 47, 50, 55, 59, 67),
+        (41, 48, 53, 57, 60, 65),
+        (40, 47, 50, 56, 59, 64),
+        (45, 50, 57, 62, 65),
+        (40, 47, 52, 56, 62, 64),
+    )
+    strokes = (
+        (0.00, 0, 1.06, 0.47), (0.50, 1, 0.68, 0.23),
+        (0.75, 2, 0.57, 0.14), (1.02, 0, 0.94, 0.40),
+        (1.54, 1, 0.82, 0.35), (2.00, 0, 1.02, 0.47),
+        (2.49, 1, 0.66, 0.22), (2.75, 2, 0.55, 0.13),
+        (3.01, 0, 0.85, 0.39), (3.53, 1, 0.86, 0.42),
+    )
+    basses = (
+        ((0, 45, 0.82), (1.48, 52, 0.40), (2, 45, 0.70), (3.50, 48, 0.38)),
+        ((0, 43, 0.94), (1.49, 50, 0.40), (2, 43, 0.81), (3.51, 47, 0.34)),
+        ((0, 41, 0.96), (1.48, 48, 0.38), (2, 41, 0.76), (3.49, 45, 0.35)),
+        ((0, 40, 0.92), (1.50, 47, 0.41), (2, 40, 0.77), (3.53, 44, 0.35)),
+        ((0, 50, 0.89), (1.48, 45, 0.41), (2, 50, 0.74), (3.48, 41, 0.41)),
+        ((0, 40, 0.92), (1.49, 47, 0.42), (2, 40, 0.69), (3.49, 44, 0.39)),
+    )
+    tunes = (
+        ((0, 76, .39), (.50, 76, .20), (.75, 74, .20), (1, 72, .44),
+         (1.5, 69, .39), (2, 72, .40), (2.5, 74, .20), (2.75, 72, .20),
+         (3, 71, .38), (3.5, 69, .42)),
+        ((0, 74, .42), (.50, 74, .20), (.75, 72, .20), (1, 71, .46),
+         (1.5, 67, .40), (2, 71, .40), (2.5, 72, .21), (2.75, 71, .21),
+         (3, 69, .39), (3.5, 67, .40)),
+        ((0, 69, .43), (.50, 72, .42), (1, 77, .68), (1.75, 76, .21),
+         (2, 77, .23), (2.25, 76, .21), (2.5, 74, .21), (2.75, 72, .21),
+         (3, 69, .40), (3.5, 67, .40)),
+        ((0, 68, .29), (.333, 69, .28), (.667, 71, .28), (1, 76, .64),
+         (1.75, 77, .21), (2, 76, .23), (2.25, 74, .21), (2.5, 72, .21),
+         (2.75, 71, .21), (3, 68, .58), (3.70, 71, .24)),
+        ((0, 74, .43), (.50, 77, .42), (1, 81, .43), (1.50, 81, .22),
+         (1.75, 79, .20), (2, 77, .43), (2.50, 76, .21), (2.75, 77, .20),
+         (3, 74, .74)),
+        ((0, 76, .43), (.50, 77, .21), (.75, 76, .20), (1, 74, .42),
+         (1.50, 71, .42), (2, 68, .28), (2.333, 69, .29), (2.667, 71, .27),
+         (3, 70, .22), (3.25, 69, .21), (3.50, 68, .43)),
+    )
+    for bar in range(6):
+        base = start + 4.0 * bar * beat
+        push = (0.93, 0.98, 1.02, 1.02, 0.99, 1.08)[bar]
+        chord = chords[bar]
+        for j, (pos, direction, weight, dur) in enumerate(strokes):
+            color = 1.21 * j + 2.32 * bar
+            t = base + pos * beat + 0.004 * np.sin(color)
+            weight *= push * (1.0 + 0.07 * np.cos(color))
+            if direction == 2:
+                transient(t, weight * 1.22, 3, color)
+                for i, note in enumerate(chord[-3:]):
+                    string(t + i * 0.004, note, dur * beat * 0.70,
+                           weight * 4.9, 0, color + i)
+            else:
+                if direction == 0:
+                    notes = chord if j in (0, 5) else chord[1:]
+                    spread = 0.0045 + 0.0016 * (0.5 + 0.5 * np.sin(color))
+                else:
+                    notes = chord[-4:][::-1]
+                    spread = 0.0049
+                transient(t + 0.005, 0.78 * weight, 3, color)
+                for i, note in enumerate(notes):
+                    gain = 9.0 if direction == 0 else 7.9
+                    gain *= (0.96 + 0.12 * np.sin(note * 0.78 + color))
+                    if note <= 45:
+                        gain *= 0.76
+                    string(t + i * spread, note, max(0.040, dur * beat - i * 0.003),
+                           gain * weight, 0, color + 0.81 * i)
+        if bar in (2, 3, 5):
+            for j in range(3):
+                t = base + 3.78 * beat + j * 0.018
+                transient(t, 0.37 + 0.13 * j, 3, j + bar)
+                for i, note in enumerate(chord[-3:]):
+                    string(t + i * 0.003, note, 0.045 + 0.008 * j,
+                           3.0 + 0.60 * j, 0, bar + i + j)
+
+        for j, (pos, note, dur) in enumerate(basses[bar]):
+            t = base + pos * beat - 0.003 + 0.004 * np.sin(1.2 * bar + j)
+            level = (21.0, 13.8, 17.8, 12.8)[j] * push
+            string(t, note, dur * beat, level, 2, bar + j * 1.78)
+
+        for j, (pos, note, dur) in enumerate(tunes[bar]):
+            color = j * 1.41 + bar * 1.93
+            t = base + pos * beat + 0.008 + 0.005 * np.sin(color)
+            accent = 1.12 if j == 0 or pos == 1 or pos == 2 else 0.93
+            level = (24.0 + 2.1 * np.cos(color)) * accent * push
+            if note >= 77:
+                level *= 0.95
+            transient(t, 0.72 * accent, 4, color)
+            string(t, note, dur * beat, level, 1, color)
+            if (bar == 2 and pos == 1) or (bar == 4 and pos == 0):
+                string(t + 0.014, note - 12, dur * beat * 0.85, 7.5, 0, color + 1.5)
+
+        for j, (pos, weight) in enumerate(((0, 0.98), (1.75, 0.43), (2, 0.89))):
+            t = base + pos * beat + 0.003 * np.sin(bar + 2 * j)
+            transient(t, weight * push, 0, j + 1.33 * bar)
+        for j, pos in enumerate((1.0, 3.0)):
+            t = base + pos * beat + 0.009 + 0.004 * np.cos(j + 2.16 * bar)
+            transient(t - 0.006, (0.72 + j * 0.15) * push, 1, bar + j)
+            transient(t, (0.88 + j * 0.13) * push, 2, 1.39 * bar + j * 2.5)
+            transient(t + 0.013, 0.46 * push, 2, bar + j + 2.1)
+        t = base + (2.51 if bar % 2 == 0 else 3.76) * beat
+        transient(t, 0.43 + 0.04 * bar, 2, bar * 0.91 + 5.0)
+        transient(base + 0.75 * beat, 0.48, 1, bar * 2.15)
+
+    ending = start + 24.0 * beat
+    transient(ending, 0.95, 0, 0.78)
+    transient(ending + 0.012, 0.59, 2, 2.1)
+    transient(ending + 0.014, 0.92, 3, 3.3)
+    for i, note in enumerate(chords[0]):
+        string(ending + 0.007 * i, note, 0.405 - 0.012 * i,
+               13.6 - 0.65 * i, 0, 2.71 + i)
+    string(ending - 0.002, 45, 0.382, 20.0, 2, 1.17)
+    string(ending + 0.011, 69, 0.415, 27.0, 1, 2.8)
+    string(ending + 0.036, 76, 0.335, 9.0, 1, 0.6)
+
+    grid[:, :] = np.clip(10.0 * np.log10(np.maximum(energy, 0.0001)) - 40.0, -80.0, 0.0)
+    return grid

@@ -1,0 +1,93 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    hop = 64
+    nframes = 1171
+    nbins = 513
+    dt = hop / sr
+    binhz = sr / nfft
+
+    grid = np.full((nbins, nframes), -80.0)
+    power = np.zeros_like(grid)
+
+    vow = dict()
+    vow["far"] = [(730.0, 110.0, 1.0), (1250.0, 190.0, 0.8), (2600.0, 420.0, 0.4)]
+    vow["wherever"] = [(570.0, 110.0, 1.0), (1800.0, 260.0, 0.7), (2700.0, 420.0, 0.35)]
+    vow["you"] = [(330.0, 100.0, 1.0), (900.0, 170.0, 0.5), (2350.0, 380.0, 0.25)]
+
+    notes = [
+        (66, 0.0, 1.45, "far", 1.00),
+        (59, 1.8, 2.777, "wherever", 0.92),
+        (71, 2.777, 3.417, "wherever", 0.98),
+        (69, 3.417, 4.084, "wherever", 0.88),
+        (68, 4.084, 4.341, "wherever", 0.82),
+        (68, 4.341, 4.681, "you", 0.82),
+    ]
+
+    bins_idx = np.arange(nbins)
+
+    for note in notes:
+        pitch = note[0]
+        on = note[1]
+        off = note[2]
+        lyr = note[3]
+        acc = note[4]
+        f0 = 440.0 * np.exp2((pitch - 69) / 12.0)
+        forms = vow[lyr]
+        dur = off - on
+        n0 = int(np.floor(on / dt))
+        n1 = int(np.ceil(off / dt))
+        if n1 > nframes:
+            n1 = nframes
+        for n in range(n0, n1):
+            t = n * dt
+            tr = t - on
+            if tr < 0.0:
+                tr = 0.0
+            ea = np.clip(tr / 0.055, 0.0, 1.0)
+            ea = 0.5 - 0.5 * np.cos(np.pi * ea)
+            er = np.clip((off - t) / 0.10, 0.0, 1.0)
+            er = 0.5 - 0.5 * np.cos(np.pi * er)
+            env = np.minimum(ea, er)
+            if env <= 0.0001:
+                continue
+            vs = np.clip(tr / 0.30, 0.0, 1.0)
+            vs = 0.5 - 0.5 * np.cos(np.pi * vs)
+            ft = f0 * np.exp2(45.0 * vs * np.sin(2.0 * np.pi * 5.3 * tr + 0.7) / 1200.0)
+            amp0 = 0.33 * acc * env * (1.0 - 0.18 * tr / dur)
+
+            if lyr == "far" and tr < 0.08:
+                en = 1.0 - tr / 0.08
+                en = en * en
+                r = np.abs(np.sin(bins_idx * 12.9898 + n * 78.233))
+                mk = np.where(np.logical_and(bins_idx > 90, bins_idx < 470), 1.0, 0.0)
+                addv = 4.0 * en * r * mk
+                power[:, n] = power[:, n] + addv * addv
+
+            k = 1
+            while True:
+                fk = ft * k
+                if fk > 7500.0:
+                    break
+                g = 0.5
+                for fm in forms:
+                    x = (fk - fm[0]) / fm[1]
+                    g = g + fm[2] * np.exp(-x * x)
+                Ak = amp0 * (k ** -0.85) * g
+                b = fk / binhz
+                kb = int(np.floor(b))
+                m = kb - 1
+                while m <= kb + 2:
+                    if 1 <= m < nbins:
+                        d = m - b
+                        lk = 0.5 * np.sinc(d) - 0.25 * np.sinc(d - 1.0) - 0.25 * np.sinc(d + 1.0)
+                        mg = Ak * (nfft * 0.5) * np.abs(lk)
+                        power[m, n] = power[m, n] + mg * mg
+                    m = m + 1
+                k = k + 1
+
+    mag = np.sqrt(power)
+    mag = np.maximum(mag, 0.0001)
+    vals = 20.0 * np.log10(mag / 100.0)
+    grid = np.clip(vals, -80.0, 0.0)
+    return grid

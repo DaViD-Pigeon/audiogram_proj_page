@@ -1,0 +1,164 @@
+def draw():
+    NF = 513
+    NT = 2501
+    BIN_HZ = 16000.0 / 1024.0
+    FLOOR_DB = -80.0
+    FLOOR_LIN = np.power(10.0, FLOOR_DB / 20.0) * 100.0
+    lin = np.full((NF, NT), FLOOR_LIN)
+    START = 30
+    END = NT - 80
+
+    def midi(m):
+        return 440.0 * np.power(2.0, (m - 69) / 12.0)
+
+    def add_band_burst(f_low, f_high, start, amp, dur=3, tilt=0.8):
+        if start < 0 or start >= END:
+            return
+        k0 = int(np.floor(f_low / BIN_HZ))
+        k1 = int(np.ceil(f_high / BIN_HZ)) + 1
+        if k0 < 0:
+            k0 = 0
+        if k1 > NF:
+            k1 = NF
+        if k0 >= k1:
+            return
+        end = start + dur
+        if end > END:
+            end = END
+        nf = k1 - k0
+        nt = end - start
+        if nt <= 0 or nf <= 0:
+            return
+        ks = np.arange(k0, k1)
+        ts = np.arange(start, end)
+        rel = (ks - k0) / (nf - 1) if nf > 1 else np.zeros(nf)
+        spec = np.power(rel + 0.05, tilt)
+        spec = spec / np.max(spec)
+        t_rel = np.arange(nt) / (nt - 1) if nt > 1 else np.zeros(nt)
+        time_env = np.exp(-3.0 * t_rel)
+        burst = amp * np.outer(spec, time_env)
+        lin[k0:k1, start:end] += burst
+
+    def add_note(f0, start, dur, amp, harmonics=5, decay=0.6, attack=2, release=8):
+        if f0 <= 0 or start < 0 or start >= END or dur <= 0:
+            return
+        end = start + dur
+        if end > END:
+            end = END
+        if end <= start:
+            return
+        frames = np.arange(start, end)
+        n = len(frames)
+        env = np.ones(n)
+        if n <= attack + release:
+            attack = n // 3
+            release = n // 3
+        if attack > 0:
+            env[:attack] = np.linspace(0.0, 1.0, attack)
+        if release > 0:
+            env[-release:] = np.linspace(1.0, 0.0, release)
+        for h in range(1, harmonics + 1):
+            fh = f0 * h
+            if fh >= 8000.0:
+                break
+            k = int(np.round(fh / BIN_HZ))
+            if k < 0 or k >= NF:
+                continue
+            hamt = amp * np.power(decay, h - 1) / np.power(h, 0.7)
+            weights = [(-2, 0.15), (-1, 0.55), (0, 1.0), (1, 0.55), (2, 0.15)]
+            for dk, w in weights:
+                kk = k + dk
+                if 0 <= kk < NF:
+                    lin[kk, frames] += hamt * w * env
+
+    step_frame = 31.25
+    loop_len = 1000
+
+    bass_pattern = [
+        (0, 33, 2), (2, 33, 2), (4, 36, 2), (6, 33, 2),
+        (8, 38, 2), (10, 38, 2), (12, 40, 2), (14, 43, 2),
+        (16, 33, 2), (18, 33, 2), (20, 36, 2), (22, 36, 2),
+        (24, 38, 2), (26, 38, 2), (28, 40, 2), (30, 43, 2),
+    ]
+
+    arp_steps = [
+        57, 60, 64, 69, 72, 69, 64, 60,
+        57, 60, 64, 69, 72, 76, 72, 69,
+        55, 60, 64, 67, 72, 67, 64, 60,
+        55, 60, 64, 67, 74, 72, 67, 64,
+    ]
+
+    lead_pattern = [
+        (0, 69, 1), (6, 72, 1), (8, 76, 1), (14, 74, 1),
+        (16, 69, 1), (22, 72, 1), (24, 77, 1), (30, 76, 1),
+    ]
+
+    stab_pattern = [
+        (2, 64, 1), (10, 67, 1), (18, 65, 1), (26, 71, 1),
+    ]
+
+    chords = [
+        [57, 60, 64],
+        [53, 57, 60],
+        [60, 64, 67],
+        [55, 59, 62],
+    ]
+
+    n_loops = int(np.ceil((END - START) / loop_len)) + 1
+    for rep in range(n_loops):
+        base = START + rep * loop_len
+        if base >= END:
+            break
+
+        for step, m, length in bass_pattern:
+            start = base + int(np.round(step * step_frame))
+            if start >= END:
+                continue
+            dur = int(np.round(length * step_frame)) + 2
+            add_note(midi(m), start, dur, amp=17.0, harmonics=5, decay=0.5, attack=2, release=8)
+
+        for step, m in enumerate(arp_steps):
+            start = base + int(np.round(step * step_frame)) + 2
+            if start >= END:
+                continue
+            add_note(midi(m), start, 24, amp=9.0, harmonics=6, decay=0.45, attack=1, release=5)
+
+        for step, m, length in lead_pattern:
+            start = base + int(np.round(step * step_frame))
+            if start >= END:
+                continue
+            dur = int(np.round(length * step_frame)) + 20
+            add_note(midi(m), start, dur, amp=12.0, harmonics=4, decay=0.35, attack=1, release=25)
+
+        for step, m, length in stab_pattern:
+            start = base + int(np.round(step * step_frame))
+            if start >= END:
+                continue
+            dur = int(np.round(length * step_frame)) + 8
+            add_note(midi(m), start, dur, amp=10.0, harmonics=5, decay=0.3, attack=1, release=10)
+
+    for bar_idx in range(0, 8):
+        bar_start = START + bar_idx * 500
+        if bar_start + 8 >= END:
+            break
+        chord = chords[bar_idx % len(chords)]
+        for m in chord:
+            add_note(midi(m), bar_start + 8, 470, amp=7.0, harmonics=4, decay=0.28, attack=40, release=140)
+
+    for bar_idx in range(0, 8):
+        bar_start = START + bar_idx * 500
+        if bar_start >= END:
+            break
+        for off in [125, 375]:
+            t = bar_start + off
+            if t >= END:
+                continue
+            add_band_burst(250, 7000, t, amp=55.0, dur=4, tilt=0.6)
+            add_band_burst(1500, 7800, t + 1, amp=40.0, dur=2, tilt=1.0)
+            if off == 375 and t + 12 < END:
+                add_band_burst(250, 6000, t + 12, amp=30.0, dur=2, tilt=0.5)
+
+    lin = np.clip(lin, FLOOR_LIN, 100.0)
+    spec_db = 20.0 * np.log10(lin / 100.0)
+    spec_db = np.clip(spec_db, -80.0, 0.0)
+    return spec_db

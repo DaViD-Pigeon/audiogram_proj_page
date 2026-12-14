@@ -1,0 +1,191 @@
+def draw():
+    freqs = np.arange(513, dtype=np.float64) * 15.625
+    forms = dict()
+    forms["AE"] = (730.0, 1690.0, 2600.0)
+    forms["UH"] = (440.0, 1020.0, 2240.0)
+    forms["AO"] = (570.0, 840.0, 2410.0)
+    forms["OW"] = (450.0, 800.0, 2400.0)
+    forms["AH"] = (620.0, 1220.0, 2550.0)
+    forms["AA"] = (730.0, 1090.0, 2440.0)
+    forms["IH"] = (390.0, 1990.0, 2550.0)
+    forms["IY"] = (270.0, 2290.0, 3010.0)
+    forms["UW"] = (300.0, 870.0, 2240.0)
+    forms["ER"] = (460.0, 1280.0, 1620.0)
+    forms["n"] = (260.0, 1750.0, 2650.0)
+    forms["l"] = (360.0, 1300.0, 2800.0)
+    forms["r"] = (420.0, 1200.0, 1600.0)
+    forms["y"] = (280.0, 2250.0, 3000.0)
+    forms["v"] = (400.0, 1200.0, 2500.0)
+    forms["dh"] = (350.0, 1450.0, 2600.0)
+
+    frames = []
+
+    def gap(n):
+        for j in range(n):
+            frames.append(("", "sil", 0.0, 1.0, 0.0))
+
+    def put(p, n, kind="v", pitch=1.0, level=1.0):
+        for j in range(n):
+            frames.append((p, kind, float(j) / float(n), pitch, level))
+
+    def current_formants(p, u):
+        if p == "AY" or p == "AW":
+            a = forms["AA"]
+            if p == "AY":
+                b = forms["IY"]
+            else:
+                b = forms["UW"]
+            w = u * u * (3.0 - 2.0 * u)
+            return (a[0] * (1.0 - w) + b[0] * w,
+                    a[1] * (1.0 - w) + b[1] * w,
+                    a[2] * (1.0 - w) + b[2] * w)
+        return forms[p]
+
+    gap(45)
+
+    put("AE", 34, "v", 1.00, 0.90)
+    put("n", 17, "v", 0.98, 0.43)
+    gap(8)
+    put("D", 5, "burst", 1.0, 0.55)
+    gap(2)
+
+    gap(10)
+    put("P", 6, "burst", 1.0, 0.85)
+    put("UH", 38, "v", 0.97, 1.02)
+    put("l", 20, "v", 0.98, 0.54)
+
+    put("y", 16, "v", 1.00, 0.58)
+    put("AO", 38, "v", 1.00, 0.92)
+    put("r", 20, "v", 0.98, 0.62)
+
+    gap(9)
+    put("P", 5, "burst", 1.0, 0.85)
+    put("OW", 33, "v", 1.08, 1.10)
+    put("l", 15, "v", 1.04, 0.50)
+    gap(9)
+    put("K", 5, "burst", 1.0, 0.90)
+    put("AH", 18, "v", 1.00, 0.72)
+    gap(6)
+    put("D", 4, "burst", 1.0, 0.55)
+    put("AA", 30, "v", 0.98, 1.00)
+    gap(8)
+    put("T", 5, "burst", 1.0, 0.85)
+    put("IH", 16, "v", 0.95, 0.70)
+    gap(6)
+    put("D", 4, "burst", 1.0, 0.48)
+
+    gap(9)
+    put("K", 5, "burst", 1.0, 0.95)
+    put("AY", 55, "v", 1.10, 1.12)
+    put("s", 28, "fric", 1.0, 0.95)
+    gap(8)
+    put("T", 4, "burst", 1.0, 0.78)
+    put("ER", 33, "v", 1.00, 0.78)
+
+    put("AW", 52, "v", 1.03, 1.05)
+    gap(8)
+    put("T", 4, "burst", 1.0, 0.75)
+
+    put("AH", 26, "v", 0.95, 0.66)
+    put("v", 18, "vfric", 0.94, 0.43)
+
+    put("dh", 10, "vfric", 0.94, 0.34)
+    put("AH", 22, "v", 0.94, 0.58)
+
+    put("f", 24, "fric", 1.0, 0.75)
+    put("AY", 48, "v", 1.08, 1.08)
+    put("ER", 42, "v", 0.84, 0.82)
+
+    gap(70)
+
+    put("y", 15, "v", 1.00, 0.56)
+    put("UW", 48, "v", 1.00, 1.00)
+
+    gap(110)
+
+    put("n", 17, "v", 1.05, 0.46)
+    put("IY", 47, "v", 1.08, 1.08)
+    gap(8)
+    put("D", 4, "burst", 1.0, 0.52)
+
+    put("AH", 25, "v", 0.98, 0.62)
+
+    gap(9)
+    put("P", 5, "burst", 1.0, 0.90)
+    put("AA", 36, "v", 1.05, 1.10)
+    put("r", 20, "v", 1.00, 0.64)
+    gap(8)
+    put("T", 4, "burst", 1.0, 0.72)
+    put("n", 17, "v", 0.90, 0.43)
+    put("ER", 42, "v", 0.78, 0.80)
+
+    gap(65)
+
+    total = len(frames)
+    mag = np.zeros((513, total), dtype=np.float64)
+
+    for i in range(total):
+        p, kind, u, pitch, level = frames[i]
+        if kind == "sil":
+            continue
+        spec = np.zeros_like(freqs)
+        if kind == "v" or kind == "vfric":
+            f1, f2, f3 = current_formants(p, u)
+            f0 = (108.0 + 4.5 * np.sin(2.0 * np.pi * i / 900.0)
+                  + 2.0 * np.sin(2.0 * np.pi * i / 173.0))
+            f0 *= pitch * (1.0 + 0.018 * np.sin(np.pi * u))
+            env = 0.82 + 0.18 * np.sin(np.pi * u)
+            nh = int(7200.0 / f0)
+            for h in range(1, nh + 1):
+                fh = h * f0
+                e = 0.025
+                e += 1.10 * np.exp(-0.5 * ((fh - f1) / 105.0) ** 2)
+                e += 0.62 * np.exp(-0.5 * ((fh - f2) / 145.0) ** 2)
+                e += 0.34 * np.exp(-0.5 * ((fh - f3) / 190.0) ** 2)
+                a = 13.0 * level * env * e * (float(h) ** -0.62)
+                kc = fh / 15.625
+                lo = max(1, int(np.floor(kc - 3.2)))
+                hi = min(512, int(np.floor(kc + 3.2)))
+                for k in range(lo, hi + 1):
+                    q = (k - kc) / 0.80
+                    spec[k] += a * np.exp(-0.5 * q * q)
+            if kind == "vfric":
+                if p == "v":
+                    band = np.exp(-0.5 * ((freqs - 2100.0) / 1700.0) ** 2)
+                else:
+                    band = np.exp(-0.5 * ((freqs - 2800.0) / 2100.0) ** 2)
+                texture = 0.65 + 0.22 * np.sin(freqs * 0.017 + i * 1.37)
+                spec += 0.24 * band * texture
+        elif kind == "fric":
+            if p == "s":
+                band = (np.exp(-0.5 * ((freqs - 5700.0) / 1250.0) ** 2)
+                        + 0.30 * np.exp(-0.5 * ((freqs - 3600.0) / 700.0) ** 2))
+                band *= 1.0 - np.exp(-freqs / 1800.0)
+                strength = 3.1
+            else:
+                band = (0.30 + 0.70 * np.exp(-0.5 * ((freqs - 4300.0) / 2500.0) ** 2))
+                band *= 1.0 - np.exp(-freqs / 900.0)
+                strength = 1.15
+            texture = (0.62 + 0.24 * np.sin(freqs * 0.013 + i * 1.71)
+                       + 0.14 * np.sin(freqs * 0.031 - i * 2.13))
+            spec += strength * level * (0.88 + 0.12 * np.sin(np.pi * u)) * band * texture
+        elif kind == "burst":
+            decay = np.exp(-2.7 * u)
+            if p == "P":
+                band = (0.75 * np.exp(-0.5 * ((freqs - 900.0) / 700.0) ** 2)
+                        + 0.35 * np.exp(-0.5 * ((freqs - 3600.0) / 1800.0) ** 2))
+            elif p == "K":
+                band = (np.exp(-0.5 * ((freqs - 2300.0) / 850.0) ** 2)
+                        + 0.45 * np.exp(-0.5 * ((freqs - 4200.0) / 1300.0) ** 2))
+            elif p == "T":
+                band = (np.exp(-0.5 * ((freqs - 3900.0) / 1500.0) ** 2)
+                        + 0.32 * np.exp(-0.5 * ((freqs - 1800.0) / 800.0) ** 2))
+            else:
+                band = (0.75 * np.exp(-0.5 * ((freqs - 1700.0) / 1000.0) ** 2)
+                        + 0.40 * np.exp(-0.5 * ((freqs - 3600.0) / 1300.0) ** 2))
+            texture = 0.72 + 0.20 * np.sin(freqs * 0.021 + i * 2.07)
+            spec += 3.0 * level * decay * band * texture
+        mag[:, i] = spec
+
+    db = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return db.clip(-80.0, 0.0).astype(np.float32)

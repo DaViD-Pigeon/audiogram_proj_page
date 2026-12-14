@@ -1,0 +1,236 @@
+```python
+def draw():
+    fs = 16000.0
+    nfft = 1024
+    nb = nfft // 2 + 1
+    df = fs / nfft
+    fr = np.arange(nb, dtype=float) * df
+    kidx = np.arange(nb, dtype=float)
+    dt = 64.0 / fs
+    WU = 40.0
+    lead = 0.16
+    trail = 0.22
+    base = 165.0
+    off = np.arange(-8, 9)
+
+    def smooth(x):
+        x = min(max(float(x), 0.0), 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def tonef(pts, p):
+        p = min(max(float(p), 0.0), 1.0)
+        for i in range(len(pts) - 1):
+            x0, y0 = pts[i]
+            x1, y1 = pts[i + 1]
+            if p <= x1 or i == len(pts) - 2:
+                u = smooth((p - x0) / max(x1 - x0, 1e-6))
+                return y0 + (y1 - y0) * u
+        return pts[-1][1]
+
+    mur = {'n': (270.0, 1450.0, 2500.0), 'm': (250.0, 1000.0, 2200.0),
+           'l': (350.0, 1100.0, 2800.0), 'w': (300.0, 700.0, 2300.0)}
+    mg = {'n': 0.42, 'm': 0.40, 'l': 0.55, 'w': 0.50}
+
+    specs = [
+        ('d', 0.035, 0.155, 0.055, (520., 1500., 2500.), (470., 1450., 2450.), (0.0, 0.40), ((0., 112.), (1., 134.)), 1.00, 'ng'),
+        ('n', 0.055, 0.145, 0.0, (300., 2300., 3000.), (300., 2300., 3000.), (0.0, 0.35), ((0., 112.), (0.45, 97.), (1., 122.)), 0.95, ''),
+        ('zh', 0.075, 0.110, 0.055, (500., 1500., 2500.), (470., 1450., 2450.), (0.0, 0.40), ((0., 134.), (1., 130.)), 1.00, 'n'),
+        ('j', 0.065, 0.155, 0.0, (300., 2100., 2900.), (600., 1750., 2500.), (0.05, 0.45), ((0., 110.), (0.30, 108.), (1., 136.)), 0.95, ''),
+        ('d', 0.030, 0.130, 0.0, (500., 1250., 2500.), (480., 1250., 2500.), (0.0, 0.40), ((0., 118.), (1., 105.)), 0.62, ''),
+        ('l', 0.045, 0.215, 0.0, (550., 1800., 2600.), (340., 2250., 2900.), (0.35, 0.90), ((0., 142.), (1., 96.)), 1.00, ''),
+        ('l', 0.035, 0.105, 0.0, (480., 1250., 2500.), (470., 1250., 2500.), (0.0, 0.40), ((0., 108.), (1., 97.)), 0.55, ''),
+        ('pause', 0.14),
+        ('n', 0.050, 0.125, 0.0, (300., 2300., 3000.), (300., 2300., 3000.), (0.0, 0.35), ((0., 110.), (0.45, 96.), (1., 118.)), 0.90, ''),
+        ('j', 0.060, 0.160, 0.0, (300., 2200., 2900.), (360., 900., 2400.), (0.10, 0.75), ((0., 140.), (1., 96.)), 0.95, ''),
+        ('sh', 0.085, 0.100, 0.055, (500., 1500., 2500.), (470., 1450., 2450.), (0.0, 0.40), ((0., 133.), (1., 128.)), 1.00, 'n'),
+        ('t', 0.065, 0.135, 0.0, (300., 2300., 3000.), (300., 2300., 3000.), (0.0, 0.30), ((0., 112.), (0.45, 96.), (1., 120.)), 0.95, ''),
+        ('h', 0.060, 0.180, 0.0, (330., 850., 2400.), (380., 2100., 2800.), (0.10, 0.80), ((0., 138.), (1., 95.)), 0.98, ''),
+        ('ch', 0.085, 0.135, 0.0, (320., 800., 2400.), (320., 820., 2400.), (0.0, 0.35), ((0., 132.), (1., 127.)), 0.95, ''),
+        ('w', 0.050, 0.110, 0.060, (330., 850., 2400.), (500., 1400., 2500.), (0.25, 0.80), ((0., 137.), (1., 96.)), 0.95, 'n'),
+        ('t', 0.065, 0.175, 0.0, (300., 2300., 3000.), (300., 2300., 3000.), (0.0, 0.30), ((0., 108.), (0.25, 106.), (1., 136.)), 1.00, ''),
+        ('pause', 0.13),
+        ('n', 0.050, 0.130, 0.0, (300., 2300., 3000.), (300., 2300., 3000.), (0.0, 0.35), ((0., 112.), (0.45, 98.), (1., 120.)), 0.92, ''),
+        ('m', 0.060, 0.115, 0.065, (300., 2300., 3000.), (300., 2250., 2950.), (0.0, 0.35), ((0., 110.), (0.25, 108.), (1., 134.)), 0.95, 'ng'),
+        ('b', 0.030, 0.210, 0.0, (750., 1250., 2600.), (350., 2200., 2900.), (0.35, 0.92), ((0., 110.), (0.25, 108.), (1., 136.)), 1.00, ''),
+        ('m', 0.050, 0.290, 0.0, (750., 1250., 2600.), (700., 1300., 2600.), (0.0, 0.50), ((0., 120.), (0.30, 118.), (0.62, 140.), (1., 183.)), 0.95, ''),
+    ]
+
+    segs = []
+    tc = lead
+    for sp in specs:
+        if sp[0] == 'pause':
+            tc += sp[1]
+            continue
+        c, cd, vd, nd, fa, fb, tr, tone, amp, coda = sp
+        s0 = tc
+        sd = cd + vd + nd
+        if cd > 0:
+            segs.append({'k': 'c', 'a': tc, 'b': tc + cd, 'c': c, 's0': s0, 'sd': sd,
+                         'tone': tone, 'amp': amp})
+            tc += cd
+        segs.append({'k': 'v', 'a': tc, 'b': tc + vd, 'fa': fa, 'fb': fb, 'tr': tr,
+                     'soft': c in mur, 'murf': mur[c] if c in mur else fa,
+                     'tone': tone, 'amp': amp, 's0': s0, 'sd': sd, 'nasnext': nd > 0})
+        tc += vd
+        if nd > 0:
+            segs.append({'k': 'n', 'a': tc, 'b': tc + nd, 'fa': fb, 'coda': coda,
+                         'tone': tone, 'amp': amp, 's0': s0, 'sd': sd})
+            tc += nd
+    total = tc + trail
+    T = int(np.ceil(total / dt)) + 1
+    T = max(220, min(1480, T))
+
+    def isv(s):
+        return s['k'] != 'c' or s['c'] in mur
+
+    for i, s in enumerate(segs):
+        nx = segs[i + 1] if i + 1 < len(segs) else None
+        pv = segs[i - 1] if i > 0 else None
+        s['cont'] = (nx is not None and abs(nx['a'] - s['b']) < 1e-9 and isv(nx))
+        s['prev'] = (pv is not None and abs(pv['b'] - s['a']) < 1e-9 and isv(pv))
+        s['last'] = (i == len(segs) - 1)
+
+    mag = np.zeros((nb, T), dtype=float)
+
+    def hashn(t, salt):
+        x = np.sin(kidx * 12.9898 + t * 78.233 + salt * 37.719) * 43758.5453
+        return x - np.floor(x)
+
+    def add_noise(t, lo, hi, sc):
+        if sc <= 0:
+            return
+        g = 1.0 / (1.0 + np.exp(np.clip((lo - fr) / 180.0, -40, 40)))
+        g = g / (1.0 + np.exp(np.clip((fr - hi) / 300.0, -40, 40)))
+        mag[:, t] += sc * g * (0.35 + 1.25 * hashn(t, 3.0))
+
+    def voiced(t, tm, f0, F3, gains, bws, loud, dip):
+        if loud <= 0:
+            return
+        nh = int(min(7600.0 / f0, 70))
+        if nh < 1:
+            return
+        n = np.arange(1, nh + 1, dtype=float)
+        fh = f0 * n
+        F = (F3[0], F3[1], F3[2], 3500.0, 4600.0)
+        e = np.zeros(nh)
+        for Fi, Ai, Bi in zip(F, gains, bws):
+            e += Ai * (Bi * Bi) / (Bi * Bi + (fh - Fi) ** 2)
+        e += 0.18 * np.exp(-fh / 220.0)
+        if dip:
+            e *= 1.0 - 0.55 * np.exp(-0.5 * ((fh - 1200.0) / 380.0) ** 2)
+        a = base * loud * (n ** -0.8) * e
+        a = a * (1.0 + 0.06 * np.sin(n * 2.3 + tm * 31.0))
+        idx = np.floor(fh / df).astype(int)[:, None] + off[None, :]
+        u = (idx * df - fh[:, None]) / WU
+        den = 1.0 - u * u
+        sm = np.abs(den) < 1e-8
+        w = np.abs(np.sinc(u) / np.where(sm, 1.0, den))
+        w = np.where(sm, 0.5, w)
+        w = np.where(np.abs(u) > 3.0, 0.0, w)
+        ok = (idx >= 0) & (idx < nb)
+        ii = np.clip(idx, 0, nb - 1)
+        np.add.at(mag[:, t], ii.ravel(), (a[:, None] * w * ok).ravel())
+        mag[:, t] += 0.10 * loud / (1.0 + fr / 1600.0) * (0.3 + 1.2 * hashn(t, 7.0))
+
+    def vform(p, s):
+        t0, t1 = s['tr']
+        u2 = smooth((p - t0) / max(t1 - t0, 1e-3))
+        out = []
+        for i in range(3):
+            b = s['fa'][i]
+            if s['soft']:
+                u1 = smooth(p / 0.22)
+                b = s['murf'][i] + (s['fa'][i] - s['murf'][i]) * u1
+            out.append(b + (s['fb'][i] - b) * u2)
+        return out
+
+    vg = (1.0, 0.62, 0.30, 0.14, 0.07)
+    ng = (1.0, 0.25, 0.12, 0.05, 0.02)
+    nbw = (70.0, 150.0, 250.0, 300.0, 400.0)
+    starts = np.array([s['a'] for s in segs])
+
+    for t in range(T):
+        tm = t * dt
+        i = int(np.searchsorted(starts, tm, side='right')) - 1
+        if i < 0:
+            continue
+        s = segs[i]
+        if tm >= s['b']:
+            continue
+        lt = tm - s['a']
+        dur = max(s['b'] - s['a'], 1e-6)
+        voiced_seg = isv(s)
+        if voiced_seg:
+            f0 = tonef(s['tone'], (tm - s['s0']) / s['sd'])
+            f0 *= 1.0 - 0.045 * (s['s0'] / 4.6)
+            f0 *= 1.0 + 0.006 * np.sin(2 * np.pi * 4.7 * tm) + 0.004 * np.sin(2 * np.pi * 8.3 * tm + 1.1)
+
+        if s['k'] == 'c':
+            c = s['c']
+            if c in mur:
+                rise = min(1.0, lt / 0.018) ** 0.7
+                if s['prev']:
+                    rise = 0.6 + 0.4 * rise
+                loud = s['amp'] * mg[c] * rise
+                voiced(t, tm, f0, mur[c], ng, nbw, loud, True)
+            else:
+                if c in ('d', 'b'):
+                    bl = 0.014
+                    if lt >= dur - bl:
+                        u = lt - (dur - bl)
+                        if c == 'd':
+                            add_noise(t, 1400., 4800., 2.8 * np.exp(-u / 0.005))
+                        else:
+                            add_noise(t, 400., 1900., 2.2 * np.exp(-u / 0.005))
+                elif c == 't':
+                    cl = max(dur - 0.050, 0.0)
+                    if lt >= cl:
+                        u = lt - cl
+                        add_noise(t, 2400., 7000., 2.4 * np.exp(-u / 0.028))
+                elif c in ('zh', 'ch', 'j'):
+                    cl = min(0.020, dur * 0.35)
+                    if lt >= cl:
+                        u = (lt - cl) / max(dur - cl, 1e-3)
+                        env = min(1.0, u / 0.15) * min(1.0, (1.0 - u) / 0.25)
+                        if c == 'zh':
+                            add_noise(t, 1700., 4300., 2.1 * env)
+                        elif c == 'ch':
+                            add_noise(t, 1800., 5200., 2.5 * env)
+                        else:
+                            add_noise(t, 2800., 7000., 2.0 * env)
+                elif c == 'sh':
+                    env = min(1.0, lt / 0.012) * min(1.0, (dur - lt) / 0.020)
+                    add_noise(t, 2000., 5600., 2.2 * env)
+                elif c == 'h':
+                    env = min(1.0, lt / 0.012) * min(1.0, (dur - lt) / 0.020)
+                    add_noise(t, 800., 3300., 1.4 * env)
+        elif s['k'] == 'v':
+            p = lt / dur
+            F3 = vform(p, s)
+            rise = min(1.0, lt / 0.016) ** 0.7
+            if s['soft']:
+                rise = 0.55 + 0.45 * rise
+            rel = 0.070 if s['last'] else 0.030
+            fall = min(1.0, (dur - lt) / rel) ** 0.7
+            if s['nasnext']:
+                fall = 0.60 + 0.40 * fall
+            elif s['cont']:
+                fall = 0.55 + 0.45 * fall
+            loud = s['amp'] * rise * fall * (1.0 + 0.05 * np.sin(2 * np.pi * 5.1 * tm + s['s0']))
+            bw = (60.0 + 0.09 * F3[0], 110.0, 170.0, 280.0, 400.0)
+            voiced(t, tm, f0, F3, vg, bw, loud, False)
+        else:
+            tgt = (270.0, 1150.0, 2400.0) if s['coda'] == 'ng' else (270.0, 1450.0, 2500.0)
+            u = smooth(lt / 0.035)
+            F3 = [s['fa'][j] + (tgt[j] - s['fa'][j]) * u for j in range(3)]
+            fall = min(1.0, (dur - lt) / 0.050) ** 0.7
+            if s['cont']:
+                fall = 0.55 + 0.45 * fall
+            loud = s['amp'] * 0.5 * (0.75 + 0.25 * min(1.0, lt / 0.02)) * fall
+            voiced(t, tm, f0, F3, ng, nbw, loud, True)
+
+    mag = np.maximum(mag, 0.0)
+    db = 20.0 * np.log10(np.maximum(mag, 1e-2) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db
+```

@@ -1,0 +1,93 @@
+def draw():
+    n_bins = 513
+    n_frames = 1451
+
+    k = np.arange(n_bins, dtype=np.float64)[:, None]
+    f = k * (16000.0 / 1024.0)
+    m = np.arange(n_frames, dtype=np.float64)[None, :]
+    t = m * 0.004
+
+    u1 = np.mod(np.sin(k * 12.9898 + m * 78.233 + 0.37) * 43758.5453, 1.0)
+    u2 = np.mod(np.sin(k * 39.3467 + m * 11.135 + 1.91) * 24634.6345, 1.0)
+    ray1 = np.sqrt(-np.log(np.clip(u1, 1e-4, 0.9999)))
+    ray2 = np.sqrt(-np.log(np.clip(u2, 1e-4, 0.9999)))
+
+    s = ray1.copy()
+    s[1:-1, :] = 0.25 * ray1[:-2, :] + 0.5 * ray1[1:-1, :] + 0.25 * ray1[2:, :]
+    for _ in range(2):
+        s_next = s.copy()
+        s_next[:, 1:-1] = 0.25 * s[:, :-2] + 0.5 * s[:, 1:-1] + 0.25 * s[:, 2:]
+        s = s_next
+
+    tex = 0.75 * s + 0.25 * ray2
+
+    hp = 1.0 / (1.0 + (180.0 / np.maximum(f, 1.0)) ** 2.2)
+    mid_shelf = 0.55 + 0.45 * np.exp(-((f - 2400.0) / 1800.0) ** 2)
+    lp = np.exp(-((np.maximum(0.0, f - 3800.0)) / 3600.0) ** 2)
+    spec_env = 2.6 * hp * mid_shelf * lp
+
+    fade_in = np.clip((m - 35.0) / 75.0, 0.0, 1.0)
+    fade_in = 0.5 - 0.5 * np.cos(np.pi * fade_in)
+    fade_out = np.clip((1415.0 - m) / 85.0, 0.0, 1.0)
+    fade_out = 0.5 - 0.5 * np.cos(np.pi * fade_out)
+
+    swell = (
+        1.0
+        + 0.14 * np.sin(2.0 * np.pi * 0.21 * t + 0.4)
+        + 0.09 * np.sin(2.0 * np.pi * 0.47 * t + 1.8)
+        + 0.06 * np.sin(2.0 * np.pi * 0.83 * t + 2.7)
+    )
+    time_env = fade_in * fade_out * swell
+
+    bg_mag = spec_env * time_env * tex
+    drop_pow = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    for i in range(135):
+        t0 = 0.25 + 5.15 * ((i * 0.61803398875) % 1.0)
+        m0 = int(t0 / 0.004)
+        m_start = max(35, m0 - 3)
+        m_end = min(1415, m0 + 22)
+        if m_end <= m_start:
+            continue
+
+        h1 = float(np.mod(np.sin(i * 12.345 + 0.7) * 43758.5453, 1.0))
+        h2 = float(np.mod(np.sin(i * 45.678 + 1.9) * 29183.1357, 1.0))
+        h3 = float(np.mod(np.sin(i * 78.912 + 3.1) * 19283.7465, 1.0))
+        h4 = float(np.mod(np.sin(i * 23.456 + 4.3) * 31415.9265, 1.0))
+
+        t_loc = t[:, m_start:m_end]
+        dt = t_loc - t0
+        env_scale = float(time_env[0, m0])
+
+        if i % 4 != 0:
+            fc = 900.0 + 4200.0 * (h1 ** 1.2)
+            bw = 900.0 + 1800.0 * h2
+            tau = 0.008 + 0.016 * h3
+            amp = (2.5 + 6.5 * (h4 ** 1.5)) * env_scale
+
+            t_env = np.where(dt >= 0.0, np.exp(-dt / tau), np.exp(dt / 0.0025))
+            f_env = np.exp(-0.5 * ((f - fc) / bw) ** 2)
+            grain = 0.6 + 0.8 * tex[:, m_start:m_end]
+            drop_mag = amp * f_env * t_env * grain
+        else:
+            fc = 750.0 + 2300.0 * h1
+            bw = 110.0 + 180.0 * h2
+            tau = 0.014 + 0.022 * h3
+            amp = (3.0 + 6.0 * (h4 ** 1.3)) * env_scale
+
+            t_env = np.where(dt >= 0.0, np.exp(-dt / tau), np.exp(dt / 0.0025))
+            fc_t = fc * (1.0 + 0.25 * (1.0 - np.exp(-np.maximum(0.0, dt) / 0.015)))
+            f_env = np.exp(-0.5 * ((f - fc_t) / bw) ** 2)
+
+            splash_t = np.where(dt >= 0.0, np.exp(-dt / 0.009), np.exp(dt / 0.002))
+            splash_f = np.exp(-0.5 * ((f - 2800.0) / 1700.0) ** 2)
+            drop_mag = amp * (f_env * t_env + 0.35 * splash_f * splash_t * tex[:, m_start:m_end])
+
+        drop_pow[:, m_start:m_end] += drop_mag ** 2
+
+    total_mag = np.sqrt(bg_mag ** 2 + drop_pow)
+    db = 20.0 * np.log10(np.maximum(total_mag, 1e-4) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[:, :35] = -80.0
+    db[:, 1415:] = -80.0
+    return db.astype(np.float32)

@@ -1,0 +1,117 @@
+def draw():
+    sr = 16000
+    n_fft = 1024
+    hop = 64
+    n_bins = n_fft // 2 + 1
+    freqs = np.arange(n_bins) * (sr / n_fft)
+    sigma = 18.0
+    gain = 90.0
+
+    e = [(520, 90, 1.0), (1300, 120, 0.7), (2500, 160, 0.35), (3500, 200, 0.15)]
+    i = [(300, 60, 1.0), (2200, 120, 0.75), (3000, 160, 0.4), (3800, 200, 0.15)]
+    ue = [(400, 80, 1.0), (1800, 120, 0.7), (2600, 160, 0.35)]
+    ei = [(450, 80, 1.0), (1900, 120, 0.7), (2700, 160, 0.3)]
+    iou = [(350, 70, 1.0), (2000, 120, 0.75), (2900, 160, 0.35)]
+    uei = [(350, 70, 1.0), (1800, 120, 0.7), (2600, 160, 0.35)]
+    u = [(350, 60, 1.0), (900, 100, 0.7), (2400, 160, 0.3)]
+    uen = [(400, 70, 1.0), (1000, 100, 0.7), (2400, 160, 0.3)]
+    ing = [(300, 60, 1.0), (2200, 120, 0.75), (3000, 160, 0.4)]
+    ai = [(600, 90, 1.0), (1200, 120, 0.7), (2500, 160, 0.35)]
+    a = [(700, 100, 1.0), (1200, 120, 0.7), (2500, 160, 0.35)]
+
+    syls = [
+        (48, 105, 95, e, 0.8, 0.10, 3000, 1500, 0.20),
+        (42, 105, 95, i, 0.8, 0.05, 500, 500, 0.15),
+        (50, 130, 130, e, 0.9, 0.15, 3500, 1500, 0.20),
+        (55, 110, 140, ue, 0.9, 0.15, 4000, 2000, 0.20),
+        (30, 115, 115, e, 0.6, 0.05, 2000, 1000, 0.15),
+        (55, 140, 100, ei, 0.9, 0.05, 500, 500, 0.10),
+        (28, 115, 115, e, 0.6, 0.05, 500, 500, 0.10),
+        (42, 105, 95, i, 0.8, 0.05, 500, 500, 0.15),
+        (55, 140, 100, iou, 0.9, 0.15, 4000, 2000, 0.20),
+        (50, 130, 130, e, 0.9, 0.20, 3000, 1500, 0.20),
+        (55, 105, 95, i, 0.8, 0.15, 4000, 2000, 0.25),
+        (55, 140, 100, uei, 0.9, 0.10, 2000, 1200, 0.20),
+        (55, 130, 130, u, 0.9, 0.20, 3500, 1500, 0.25),
+        (60, 140, 100, uen, 0.9, 0.05, 500, 500, 0.10),
+        (55, 110, 140, i, 0.8, 0.15, 4000, 2000, 0.25),
+        (42, 105, 95, i, 0.8, 0.05, 500, 500, 0.15),
+        (60, 110, 140, ing, 0.9, 0.05, 300, 300, 0.10),
+        (60, 110, 140, ai, 0.9, 0.10, 1000, 800, 0.15),
+        (55, 130, 190, a, 1.0, 0.05, 300, 300, 0.10)
+    ]
+
+    lead = 30
+    tail = 40
+    pause1 = 50
+    pause2 = 30
+
+    segments = []
+    segments.append(('sil', lead))
+    for idx, s in enumerate(syls):
+        segments.append(('syl', s))
+        if idx == 6:
+            segments.append(('sil', pause1))
+        if idx == 14:
+            segments.append(('sil', pause2))
+    segments.append(('sil', tail))
+
+    T = 0
+    for seg in segments:
+        if seg[0] == 'sil':
+            T += seg[1]
+        else:
+            T += seg[1][0]
+
+    mag = np.full((n_bins, T), 1e-4, dtype=np.float64)
+    h = np.arange(1, 80, dtype=np.float64)
+
+    frame_idx = 0
+    for seg in segments:
+        if seg[0] == 'sil':
+            frame_idx += seg[1]
+            continue
+        s = seg[1]
+        D, f0a, f0b, forms, amp, nlev, ncen, nwid, onset_frac = s
+
+        env = np.ones(D, dtype=np.float64)
+        att = D // 4
+        if att > 3:
+            att = 3
+        rel = D // 4
+        if rel > 4:
+            rel = 4
+        if att > 0:
+            env[:att] = np.linspace(0.0, 1.0, att, endpoint=False)
+        if rel > 0:
+            env[-rel:] = np.linspace(1.0, 0.0, rel)
+        env *= amp
+
+        denom = D - 1
+        if denom < 1:
+            denom = 1
+        onset_frames = onset_frac * D
+        if onset_frames < 1.0:
+            onset_frames = 1.0
+
+        for t in range(D):
+            f0 = f0a + (f0b - f0a) * (t / denom)
+            hf = h * f0
+            resp = np.zeros_like(hf)
+            for F, BW, g in forms:
+                resp += g * np.exp(-((hf - F) ** 2) / (2.0 * BW * BW))
+            resp *= 1.0 / (1.0 + (hf / 1500.0) ** 1.2)
+            comb = np.sum(resp[:, np.newaxis] * np.exp(-((freqs[np.newaxis, :] - hf[:, np.newaxis]) ** 2) / (2.0 * sigma * sigma)), axis=0)
+            lin = env[t] * gain * comb
+            if t < int(onset_frames):
+                decay = 1.0 - t / onset_frames
+                noise_shape = np.exp(-((freqs - ncen) / nwid) ** 2)
+                ripple = 0.5 + 0.5 * np.sin(freqs * 0.17 + t * 1.3)
+                lin += amp * nlev * gain * decay * noise_shape * ripple
+            lin += 0.005 * env[t] * gain
+            mag[:, frame_idx + t] = lin
+        frame_idx += D
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-10) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db

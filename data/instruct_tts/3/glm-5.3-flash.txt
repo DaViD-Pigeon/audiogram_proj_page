@@ -1,0 +1,127 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024.0
+    df = sr / nfft
+    nbin = 513
+    ks = np.arange(nbin, dtype=np.float64)
+    freqs = ks * df
+
+    def frames_of(ms):
+        return int(ms / 4.0 + 0.5)
+
+    def envl(f, f1, f2):
+        e = (90.0 * 90.0) / ((f - f1) * (f - f1) + 90.0 * 90.0)
+        e = e + 0.5 * (110.0 * 110.0) / ((f - f2) * (f - f2) + 110.0 * 110.0)
+        e = e + 0.15 * (170.0 * 170.0) / ((f - 2550.0) * (f - 2550.0) + 170.0 * 170.0)
+        return e
+
+    def mk(d, f1, f2, f0s, f0e, n, p):
+        r = dict()
+        r['d'] = d
+        r['f1'] = f1
+        r['f2'] = f2
+        r['f0s'] = f0s
+        r['f0e'] = f0e
+        r['n'] = n
+        r['p'] = p
+        return r
+
+    syll = [
+        mk(170, 500, 1700, 122, 118, 25, 0),
+        mk(150, 320, 2200, 118, 114, 0, 80),
+        mk(160, 450, 1700, 114, 110, 45, 0),
+        mk(150, 400, 1900, 112, 106, 30, 0),
+        mk(130, 550, 1500, 108, 104, 25, 0),
+        mk(200, 400, 2000, 106, 100, 20, 0),
+        mk(120, 500, 1600, 102, 96, 15, 250),
+        mk(150, 320, 2200, 104, 100, 0, 0),
+        mk(160, 350, 1800, 102, 96, 30, 0),
+        mk(160, 450, 1700, 98, 94, 55, 0),
+        mk(140, 320, 2200, 96, 92, 30, 0),
+        mk(180, 380, 1900, 94, 90, 40, 0),
+        mk(150, 350, 900, 92, 88, 55, 0),
+        mk(170, 450, 1700, 90, 86, 0, 0),
+        mk(140, 320, 2200, 88, 84, 30, 200),
+        mk(150, 320, 2200, 88, 92, 0, 0),
+        mk(170, 350, 2000, 94, 104, 0, 0),
+        mk(190, 650, 1700, 106, 125, 20, 0),
+        mk(260, 750, 1200, 130, 180, 0, 0)
+    ]
+
+    sched = [('sil', frames_of(250))]
+    for s in syll:
+        if s['p'] > 0:
+            sched.append(('sil', frames_of(s['p'])))
+        sched.append(('syl', s))
+    sched.append(('sil', frames_of(350)))
+
+    T = 0
+    for seg in sched:
+        if seg[0] == 'sil':
+            T = T + seg[1]
+        else:
+            T = T + frames_of(seg[1]['d'])
+
+    f0a = np.zeros(T)
+    f1a = np.zeros(T)
+    f2a = np.zeros(T)
+    gaa = np.zeros(T)
+    nla = np.zeros(T)
+
+    idx = 0
+    for seg in sched:
+        if seg[0] == 'sil':
+            idx = idx + seg[1]
+            continue
+        s = seg[1]
+        nf = frames_of(s['d'])
+        nd = frames_of(s['n'])
+        att = 7.0
+        rel = 12.0
+        for j in range(nf):
+            x = (j + 0.5) / nf
+            f0 = s['f0s'] + (s['f0e'] - s['f0s']) * x
+            if j < att:
+                ea = 0.5 - 0.5 * np.cos(np.pi * j / att)
+            elif j > nf - rel:
+                ea = 0.5 - 0.5 * np.cos(np.pi * (nf - j) / rel)
+            else:
+                ea = 1.0
+            nlv = 0.0
+            if j < nd:
+                ea = ea * 0.45
+                nlv = 9.0
+            f0a[idx] = f0
+            f1a[idx] = s['f1']
+            f2a[idx] = s['f2']
+            gaa[idx] = ea
+            nla[idx] = nlv
+            idx = idx + 1
+
+    mag = np.zeros((nbin, T), dtype=np.float64)
+    for t in range(T):
+        ea = gaa[t]
+        if ea <= 0.0:
+            continue
+        f1 = f1a[t]
+        f2 = f2a[t]
+        tt = t * 0.004
+        f0 = f0a[t] * (1.0 + 0.012 * np.sin(2.0 * np.pi * 4.3 * tt + 1.7))
+        g = 82.0 * ea
+        col = np.zeros(nbin)
+        h = 1
+        while h * f0 <= 5200.0:
+            fh = h * f0
+            bp = fh / df
+            a = envl(fh, f1, f2) * g
+            col = col + a * np.exp(-0.5 * ((ks - bp) / 1.05) * ((ks - bp) / 1.05))
+            h = h + 1
+        nzpat = 0.5 + 0.5 * np.sin(ks * 12.9898 + t * 78.233)
+        col = col + 1.6 * ea * envl(freqs, f1, f2) * nzpat
+        if nla[t] > 0.0:
+            col = col + nla[t] * (0.35 + 0.65 * np.exp(-freqs / 2500.0)) * nzpat
+        mag[:, t] = col
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-3) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db

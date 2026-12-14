@@ -1,0 +1,117 @@
+```python
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    nb = nfft // 2 + 1          # 513
+    hop_t = 64.0 / sr           # 4 ms
+    T = 1451
+    freqs = np.arange(nb, dtype=float) * (sr / nfft)
+    t = np.arange(T, dtype=float) * hop_t
+    win_t = 400.0 / sr          # 25 ms analysis window
+
+    power = np.zeros((nb, T), dtype=float)
+
+    def ridge(fc, sigma, amp):
+        z = (freqs[:, None] - fc[None, :]) / sigma[None, :]
+        g = np.exp(-0.5 * z * z)
+        return g * (amp[None, :] ** 2)
+
+    def chirp(t0, dur, f0, f1, peak_db, curve=1.0, vib=0.0, vibf=0.0,
+              atk=0.12, tau=0.32, h2=-18.0, h3=None, wide=1.0):
+        i0 = max(0, int(np.floor(t0 / hop_t)) - 3)
+        i1 = min(T, int(np.ceil((t0 + dur) / hop_t)) + 4)
+        if i1 <= i0:
+            return
+        tt = t[i0:i1]
+        u = (tt - t0) / dur
+        inside = (u >= 0.0) & (u <= 1.0)
+        uc = np.clip(u, 0.0, 1.0)
+        rise = 0.5 - 0.5 * np.cos(np.pi * np.clip(uc / max(atk, 1e-3), 0.0, 1.0))
+        fall = np.exp(-np.maximum(uc - atk, 0.0) / max(tau, 1e-3))
+        edge = np.clip((1.0 - uc) / 0.06, 0.0, 1.0)
+        env = rise * fall * edge * inside
+
+        fc = f0 + (f1 - f0) * (uc ** curve)
+        if vib > 0.0:
+            fc = fc + vib * np.sin(2.0 * np.pi * vibf * (tt - t0)) * inside
+        if tt.size > 1:
+            rate = np.gradient(fc, tt)
+        else:
+            rate = np.zeros_like(fc)
+        smear = 0.30 * np.abs(rate) * win_t
+        sigma = wide * np.sqrt(70.0 ** 2 + smear ** 2)
+
+        amp = (100.0 * 10.0 ** (peak_db / 20.0)) * env
+        power[:, i0:i1] += ridge(fc, sigma, amp)
+
+        if h2 is not None:
+            f2 = 2.0 * fc
+            ok = (f2 < 7600.0) & inside
+            s2 = wide * np.sqrt(95.0 ** 2 + (2.0 * smear) ** 2)
+            a2 = amp * (10.0 ** (h2 / 20.0)) * ok
+            power[:, i0:i1] += ridge(np.where(ok, f2, 30000.0), s2, a2)
+        if h3 is not None:
+            f3 = 3.0 * fc
+            ok = (f3 < 7600.0) & inside
+            s3 = wide * np.sqrt(120.0 ** 2 + (3.0 * smear) ** 2)
+            a3 = amp * (10.0 ** (h3 / 20.0)) * ok
+            power[:, i0:i1] += ridge(np.where(ok, f3, 30000.0), s3, a3)
+
+    # --- bird A: bright two-note tweet, then a short falling chip ---
+    chirp(0.34, 0.075, 2600.0, 4600.0, -9.0, curve=0.8, atk=0.12, tau=0.35, h2=-18.0)
+    chirp(0.47, 0.065, 3000.0, 5000.0, -10.0, curve=0.9, atk=0.12, tau=0.30, h2=-19.0)
+    chirp(0.60, 0.050, 4400.0, 3000.0, -12.5, curve=1.2, atk=0.10, tau=0.28, h2=-22.0)
+
+    # --- rapid trill: seven short descending elements ---
+    for j in range(7):
+        ts = 1.05 + j * 0.052
+        pk = -11.0 if (j % 2 == 0) else -13.5
+        chirp(ts, 0.032, 3900.0 - 40.0 * j, 3000.0 - 40.0 * j, pk,
+              curve=1.0, atk=0.18, tau=0.30, h2=-20.0)
+
+    # --- warbled song note with vibrato ---
+    chirp(1.75, 0.40, 4200.0, 4000.0, -10.0, curve=1.0, vib=550.0, vibf=17.0,
+          atk=0.06, tau=0.95, h2=-21.0)
+
+    # --- distant, quieter bird: two thin high chips ---
+    chirp(2.45, 0.045, 5800.0, 6600.0, -22.0, curve=0.9, atk=0.15, tau=0.30, h2=None)
+    chirp(2.56, 0.040, 6000.0, 6800.0, -24.0, curve=0.9, atk=0.15, tau=0.28, h2=None)
+
+    # --- long descending whistle ---
+    chirp(2.95, 0.28, 5200.0, 2300.0, -11.0, curve=1.1, atk=0.07, tau=0.85, h2=-23.0)
+
+    # --- second phrase: three rising chirps ---
+    chirp(3.55, 0.060, 2800.0, 4800.0, -10.0, curve=0.8, atk=0.12, tau=0.32, h2=-18.0)
+    chirp(3.66, 0.055, 3000.0, 5200.0, -11.5, curve=0.85, atk=0.12, tau=0.30, h2=-19.0)
+    chirp(3.76, 0.075, 3200.0, 5400.0, -9.5, curve=0.9, vib=160.0, vibf=26.0,
+          atk=0.10, tau=0.34, h2=-18.0, h3=-30.0)
+
+    # --- quick double tick ---
+    chirp(4.25, 0.040, 4600.0, 3400.0, -13.0, curve=1.0, atk=0.16, tau=0.26, h2=-22.0)
+    chirp(4.33, 0.040, 4800.0, 3500.0, -14.0, curve=1.0, atk=0.16, tau=0.26, h2=-23.0)
+
+    # --- closing three-element song ---
+    chirp(4.60, 0.090, 3200.0, 4800.0, -10.0, curve=0.85, vib=200.0, vibf=30.0,
+          atk=0.10, tau=0.45, h2=-19.0)
+    chirp(4.74, 0.060, 5000.0, 3600.0, -12.0, curve=1.1, atk=0.12, tau=0.30, h2=-22.0)
+    chirp(4.85, 0.120, 3600.0, 4400.0, -11.0, curve=1.0, vib=300.0, vibf=22.0,
+          atk=0.08, tau=0.55, h2=-20.0)
+
+    # --- final soft chip ---
+    chirp(5.15, 0.050, 4200.0, 5200.0, -15.5, curve=0.9, atk=0.14, tau=0.28, h2=-24.0)
+
+    # --- very faint outdoor air bed, only between the calls (edges stay silent) ---
+    band = np.exp(-0.5 * ((freqs - 650.0) / 480.0) ** 2)
+    tenv = np.clip((t - 0.26) / 0.16, 0.0, 1.0) * np.clip((5.34 - t) / 0.18, 0.0, 1.0)
+    ripple = 0.55 + 0.45 * np.sin(0.37 * np.arange(nb)[:, None] + 0.11 * np.arange(T)[None, :])
+    ripple = ripple * (0.7 + 0.3 * np.sin(0.013 * np.arange(T)[None, :] + 0.05 * np.arange(nb)[:, None]))
+    amb_amp = (100.0 * 10.0 ** (-74.0 / 20.0)) * band[:, None] * tenv[None, :] * ripple
+    power += amb_amp ** 2
+
+    mag = np.sqrt(np.maximum(power, 0.0))
+    db = 20.0 * np.log10(np.maximum(mag, 1e-12) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[:, :60] = -80.0
+    db[:, -110:] = -80.0
+    return np.asarray(db, dtype=float)
+```

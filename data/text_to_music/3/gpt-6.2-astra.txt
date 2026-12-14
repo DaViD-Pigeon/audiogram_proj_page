@@ -1,0 +1,101 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    power = np.zeros((513, 2501))
+    bins = np.arange(513) * 15.625
+    beat = 0.583
+    start = 0.19
+
+    def region(on, length):
+        i = max(0, int(np.floor(on * 250)))
+        j = min(2501, int(np.ceil((on + length) * 250)) + 1)
+        return i, j, np.maximum(0, np.arange(i, j) * 0.004 - on)
+
+    def ridge(i, j, freq, strength, width):
+        lo = max(0, int(np.floor((np.min(freq) - 2.6 * width) / 15.625)))
+        hi = min(513, 2 + int(np.ceil((np.max(freq) + 2.6 * width) / 15.625)))
+        if hi <= lo:
+            return
+        x = (bins[lo:hi, None] - freq) / width
+        win = np.sinc(x) + 0.5 * (np.sinc(x - 1) + np.sinc(x + 1))
+        power[lo:hi, i:j] += (win * strength) ** 2
+
+    def voice(pos, dur, note, level, kind, seed):
+        on = start + beat * pos + 0.004 * np.sin(seed * 5.2)
+        length = dur * beat
+        tail = 0.090 if kind != 3 else 0.055
+        i, j, t = region(on, length + tail)
+        attack = [0.035, 0.053, 0.041, 0.019][kind]
+        env = (1 - np.exp(-(t / attack) ** 1.5)) * np.exp(-np.maximum(t - length, 0) / (tail / 4.8))
+        env *= 0.85 + 0.17 * np.exp(-((t - attack * 1.8) / 0.10) ** 2) + 0.08 * np.minimum(t / max(length, 0.01), 1)
+        if kind == 3:
+            env *= 0.30 + 0.85 * np.exp(-t / 0.12)
+        fundamental = 440 * np.exp2((note - 69) / 12.0)
+        wobble = (0.0009 + 0.0016 * np.minimum(t / 0.45, 1)) * np.sin(2 * np.pi * (4.8 + 0.12 * np.cos(seed)) * t + seed)
+        pitch = fundamental * (1 + wobble - 0.009 * np.exp(-t / 0.032) + 0.0009 * np.sin(seed))
+        for h in range(1, min(35, int(6400 / fundamental)) + 1):
+            f = fundamental * h
+            if kind == 0:
+                color = (1.0 + 1.55 * np.exp(-((f - 1250) / 680) ** 2)) / h ** 0.93
+                cutoff = 3400
+            elif kind == 1:
+                color = (1.0 + 1.4 * np.exp(-((f - 710) / 380) ** 2)) / h ** 1.06
+                cutoff = 2300
+            elif kind == 2:
+                color = (0.90 + 1.1 * np.exp(-((f - 570) / 350) ** 2)) / h ** 0.88
+                cutoff = 2100
+            else:
+                color = (0.81 + 0.38 * np.sin(h * 1.14 + 0.42) ** 2) / h ** 0.98
+                cutoff = 2900
+            bright = np.exp(-f / cutoff * (1 + 1.6 * np.exp(-t / 0.046)))
+            ridge(i, j, pitch * h, level * color * bright * env, 40 + 0.0016 * f)
+
+    def drum(pos, accent):
+        i, j, t = region(start + beat * pos - 0.009, 0.86)
+        env = (1 - np.exp(-t / 0.008))
+        f = 50 + 26 * np.exp(-t / 0.066) + 6 * np.exp(-t / 0.25)
+        for ratio, amp, decay in [(1, 48, 0.205), (1.61, 21, 0.145), (2.23, 12, 0.111), (3.07, 6.4, 0.079), (4.35, 3.2, 0.056)]:
+            ridge(i, j, ratio * f, accent * amp * env * np.exp(-t / decay), 41)
+        noise = (np.exp(-bins / 550) + 0.16 * np.exp(-((bins - 1400) / 950) ** 2))[:, None]
+        power[:, i:j] += (accent * 6 * noise * env * np.exp(-t / 0.031)) ** 2
+
+    def snare(pos, amp, seed):
+        i, j, t = region(start + beat * pos, 0.235)
+        env = (1 - np.exp(-t / 0.005)) * np.exp(-t / 0.050)
+        f = bins[:, None]
+        grain = 0.75 + 0.25 * np.sin(f * 0.015 + seed + t * 61) * np.cos(f * 0.006 - t * 103)
+        noise = 0.25 * np.exp(-f / 4200) + 0.75 * np.exp(-((f - 2500) / 1800) ** 2)
+        power[:, i:j] += (amp * 3.3 * noise * grain * env) ** 2
+        ridge(i, j, 184 + 53 * np.exp(-t / 0.035), amp * 14 * env, 44)
+
+    chords = [(38, 45, 53, 57), (34, 41, 50, 53), (43, 50, 55, 58), (33, 40, 52, 57), (38, 45, 53, 57)]
+    def harmony(pos, dur, chord, weight):
+        for v, n in enumerate(chords[chord]):
+            voice(pos + [0.0, 0.013, 0.008, 0.018][v], dur, n, [15, 10, 11, 8][v] * weight, 2 if v < 2 else 1, pos + v * 8)
+
+    for pos, dur, ch, w in [
+        (0, 1.32, 0, 1), (1.5, 0.33, 0, 0.83), (2, 0.66, 0, 1), (3, 0.38, 0, 0.89), (3.5, 0.36, 0, 0.85),
+        (4, 1.37, 1, 1.03), (5.5, 0.35, 1, 0.9), (6, 0.84, 1, 1), (7.25, 0.49, 1, 0.93),
+        (8, 1.32, 2, 1.06), (9.5, 0.35, 2, 0.93), (10, 0.84, 3, 1.08), (11, 0.36, 3, 0.98), (11.5, 0.35, 3, 1),
+        (12, 0.90, 0, 1.12), (13, 0.35, 0, 0.91), (13.5, 0.35, 3, 0.97), (14, 1.8, 4, 1.15)
+    ]:
+        harmony(pos, dur, ch, w)
+
+    lead = [(0, 1.32, 62), (1.5, 0.36, 62), (2, 0.65, 65), (2.77, 0.16, 64), (3, 0.83, 65),
+            (4, 1.32, 65), (5.5, 0.37, 67), (6, 1.0, 70), (7.25, 0.56, 69),
+            (8, 1.31, 67), (9.5, 0.33, 70), (10, 0.82, 69), (11, 0.36, 64), (11.5, 0.36, 61),
+            (12, 0.88, 65), (13, 0.37, 64), (13.5, 0.36, 61), (14, 1.83, 62)]
+    for p, d, n in lead:
+        voice(p + 0.014, d, n, 17.3 if p < 8 else 18.5, 0, p + 4)
+
+    for a in range(28):
+        pos = a * 0.5
+        ch = 0 if pos < 4 or pos >= 12 else (1 if pos < 8 else (2 if pos < 10 else 3))
+        n = chords[ch][0] + [12, 19, 12, 7][a % 4]
+        voice(pos, 0.29, n, 6.2 if a % 2 == 0 else 4.8, 3, a * 1.7)
+
+    for p, a in [(0, 1.08), (1.5, 0.73), (2, 0.92), (3.5, 0.68), (4, 1.07), (5.5, 0.72), (6, 0.98), (7.25, 0.66), (8, 1.1), (9.5, 0.72), (10, 1.03), (11, 0.75), (11.5, 0.82), (12, 1.08), (13.5, 0.79), (14, 1.18)]:
+        drum(p, a)
+    for p, a in [(1, 0.67), (2.84, 0.28), (3, 0.75), (5, 0.7), (7, 0.76), (7.5, 0.4), (7.75, 0.47), (9, 0.79), (10.8, 0.35), (11, 0.84), (12.75, 0.33), (13, 0.8), (13.5, 0.42), (13.75, 0.52), (14, 0.8)]:
+        snare(p, a, 3 * p)
+    grid[:] = np.clip(10 * np.log10(np.maximum(power, 0.0001) / 10000), -80, 0)
+    return grid

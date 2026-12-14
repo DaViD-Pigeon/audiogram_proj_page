@@ -1,0 +1,346 @@
+def draw():
+    lead_silence = 30
+    trail_silence = 36
+    pause_a = 18
+    pause_b = 20
+
+    def make_syl(onset, odur, total_frames, tone, coda, points):
+        item = dict()
+        item["ons"] = onset
+        item["odur"] = int(odur)
+        item["tot"] = int(total_frames)
+        item["tone"] = tone
+        item["coda"] = coda
+        item["pts"] = points
+        return item
+
+    syls = []
+    syls.append(make_syl("d", 8, 44, 2, "ng", (
+        (0.0, 420.0, 1800.0, 2600.0),
+        (0.22, 550.0, 1450.0, 2500.0),
+        (0.60, 520.0, 1150.0, 2400.0),
+        (1.00, 260.0, 1000.0, 2200.0))))
+    syls.append(make_syl("n", 7, 38, 3, None, (
+        (0.0, 300.0, 2000.0, 2800.0),
+        (0.22, 280.0, 2400.0, 3000.0),
+        (1.00, 280.0, 2500.0, 3100.0))))
+    syls.append(make_syl("zh", 9, 46, 1, "n", (
+        (0.0, 400.0, 1750.0, 2100.0),
+        (0.25, 500.0, 1500.0, 2500.0),
+        (0.68, 480.0, 1400.0, 2500.0),
+        (1.00, 260.0, 1400.0, 2300.0))))
+    syls.append(make_syl("j", 9, 42, 2, None, (
+        (0.0, 330.0, 2100.0, 2800.0),
+        (0.22, 310.0, 1800.0, 2800.0),
+        (0.70, 580.0, 1950.0, 2700.0),
+        (1.00, 520.0, 1850.0, 2700.0))))
+    syls.append(make_syl("d", 8, 34, 0, None, (
+        (0.0, 420.0, 1750.0, 2600.0),
+        (0.25, 520.0, 1500.0, 2500.0),
+        (1.00, 470.0, 1300.0, 2400.0))))
+    syls.append(make_syl("l", 7, 44, 4, None, (
+        (0.0, 400.0, 1300.0, 2700.0),
+        (0.20, 480.0, 1900.0, 2700.0),
+        (0.65, 350.0, 2300.0, 2900.0),
+        (1.00, 300.0, 2500.0, 3100.0))))
+    syls.append(make_syl("l", 6, 32, 0, None, (
+        (0.0, 400.0, 1300.0, 2700.0),
+        (0.25, 500.0, 1500.0, 2500.0),
+        (1.00, 450.0, 1300.0, 2400.0))))
+    syls.append(make_syl("n", 7, 36, 3, None, (
+        (0.0, 300.0, 2000.0, 2800.0),
+        (0.22, 280.0, 2400.0, 3000.0),
+        (1.00, 280.0, 2500.0, 3100.0))))
+    syls.append(make_syl("j", 9, 44, 4, None, (
+        (0.0, 330.0, 2100.0, 2900.0),
+        (0.18, 300.0, 2100.0, 2900.0),
+        (0.50, 480.0, 1000.0, 2600.0),
+        (0.80, 380.0, 800.0, 2500.0),
+        (1.00, 340.0, 720.0, 2400.0))))
+    syls.append(make_syl("sh", 10, 46, 1, "n", (
+        (0.0, 400.0, 1750.0, 2100.0),
+        (0.25, 500.0, 1500.0, 2500.0),
+        (0.70, 480.0, 1400.0, 2500.0),
+        (1.00, 260.0, 1400.0, 2300.0))))
+    syls.append(make_syl("t", 15, 42, 3, None, (
+        (0.0, 400.0, 2000.0, 2800.0),
+        (0.20, 280.0, 2450.0, 3100.0),
+        (1.00, 280.0, 2500.0, 3100.0))))
+    syls.append(make_syl("h", 8, 46, 4, None, (
+        (0.0, 370.0, 950.0, 2500.0),
+        (0.20, 480.0, 1450.0, 2600.0),
+        (0.55, 520.0, 1600.0, 2600.0),
+        (0.85, 320.0, 2300.0, 3000.0),
+        (1.00, 300.0, 2450.0, 3100.0))))
+    syls.append(make_syl("ch", 14, 46, 1, None, (
+        (0.0, 400.0, 1700.0, 2100.0),
+        (0.30, 360.0, 850.0, 2400.0),
+        (1.00, 340.0, 750.0, 2400.0))))
+    syls.append(make_syl("w", 6, 42, 4, "n", (
+        (0.0, 330.0, 800.0, 2400.0),
+        (0.22, 500.0, 1500.0, 2600.0),
+        (0.70, 480.0, 1400.0, 2500.0),
+        (1.00, 260.0, 1500.0, 2300.0))))
+    syls.append(make_syl("t", 15, 42, 2, None, (
+        (0.0, 400.0, 2000.0, 2800.0),
+        (0.20, 280.0, 2450.0, 3100.0),
+        (1.00, 280.0, 2500.0, 3100.0))))
+    syls.append(make_syl("n", 7, 36, 3, None, (
+        (0.0, 300.0, 2000.0, 2800.0),
+        (0.22, 280.0, 2400.0, 3000.0),
+        (1.00, 280.0, 2500.0, 3100.0))))
+    syls.append(make_syl("m", 7, 46, 2, "ng", (
+        (0.0, 280.0, 1000.0, 2400.0),
+        (0.20, 320.0, 2200.0, 3000.0),
+        (0.55, 310.0, 2400.0, 3100.0),
+        (0.80, 300.0, 1600.0, 2500.0),
+        (1.00, 260.0, 1000.0, 2200.0))))
+    syls.append(make_syl("b", 8, 38, 0, None, (
+        (0.0, 350.0, 1100.0, 2500.0),
+        (0.22, 780.0, 1300.0, 2700.0),
+        (0.65, 720.0, 1500.0, 2700.0),
+        (0.90, 360.0, 2100.0, 2900.0),
+        (1.00, 320.0, 2300.0, 3000.0))))
+    syls.append(make_syl("m", 7, 46, "q", None, (
+        (0.0, 280.0, 1000.0, 2400.0),
+        (0.20, 760.0, 1300.0, 2700.0),
+        (0.50, 820.0, 1300.0, 2800.0),
+        (1.00, 800.0, 1250.0, 2700.0))))
+
+    for item in syls:
+        points = item["pts"]
+        item["px"] = np.array([p[0] for p in points], dtype=np.float64)
+        item["f1"] = np.array([p[1] for p in points], dtype=np.float64)
+        item["f2"] = np.array([p[2] for p in points], dtype=np.float64)
+        item["f3"] = np.array([p[3] for p in points], dtype=np.float64)
+
+    total_frames = lead_silence + trail_silence + pause_a + pause_b
+    total_frames = total_frames + int(sum(item["tot"] for item in syls))
+
+    n_bins = 513
+    freqs = np.arange(n_bins, dtype=np.float64) * (16000.0 / 1024.0)
+    bin_index = np.arange(n_bins, dtype=np.float64)
+    mag = np.full((n_bins, total_frames), 0.01, dtype=np.float64)
+
+    def f0_for(tone, phase, drift, final_question):
+        if final_question:
+            y = 0.0
+            if phase > 0.15:
+                y = (phase - 0.15) / 0.85
+            if y > 1.0:
+                y = 1.0
+            return 108.0 + 57.0 * np.power(y, 1.2)
+        if tone == 1:
+            value = 132.0
+        elif tone == 2:
+            value = 106.0 + 36.0 * np.power(phase, 1.1)
+        elif tone == 3:
+            value = 100.0 - 9.0 * phase
+        elif tone == 4:
+            value = 143.0 - 54.0 * phase
+        else:
+            value = 103.0 - 7.0 * phase
+        return value - drift
+
+    peak_j = (
+        (4200.0, 1300.0, 0.90),
+        (6000.0, 1700.0, 0.45))
+    peak_retro = (
+        (3300.0, 1100.0, 1.00),
+        (5500.0, 1600.0, 0.55))
+    peak_h = (
+        (1800.0, 1400.0, 0.40),
+        (3500.0, 1900.0, 0.55),
+        (5800.0, 2200.0, 0.25))
+    peak_d = (
+        (3200.0, 1100.0, 0.80),
+        (5200.0, 1700.0, 0.35))
+    peak_t = (
+        (4000.0, 1200.0, 0.90),
+        (6000.0, 1700.0, 0.40))
+    peak_b = (
+        (1400.0, 700.0, 0.80),
+        (2800.0, 1300.0, 0.30))
+    peak_asp = (
+        (3000.0, 1800.0, 0.70),
+        (5500.0, 2000.0, 0.35))
+
+    def add_textured(frame, lo, hi, level, peaks):
+        env = np.zeros_like(freqs)
+        for center, width, amp in peaks:
+            env = env + amp * np.exp(-((freqs - center) / width) ** 2)
+        taper = np.clip((freqs - lo) / 200.0, 0.0, 1.0)
+        taper = taper * np.clip((hi - freqs) / 200.0, 0.0, 1.0)
+        texture = (
+            0.55
+            + 0.22 * np.sin(0.91 * bin_index + 2.3 * frame)
+            + 0.15 * np.sin(2.41 * bin_index - 1.27 * frame)
+            + 0.10 * np.sin(4.77 * bin_index + 0.6 * frame))
+        texture = np.clip(texture, 0.12, 1.0)
+        mag[:, frame] = mag[:, frame] + level * env * texture * taper
+
+    def add_voiced(frame, pitch, A0, F1, F2, F3, nasal):
+        nmax = int(8000.0 / pitch)
+        n = np.arange(1, nmax + 1, dtype=np.float64)
+        fh = pitch * n
+        source = 1.0 / np.power(n, 0.75)
+        rolloff = np.exp(-fh / 6000.0)
+        r = (
+            0.18
+            + 1.35 * np.exp(-((fh - F1) / 120.0) ** 2)
+            + 1.10 * np.exp(-((fh - F2) / 160.0) ** 2)
+            + 0.65 * np.exp(-((fh - F3) / 220.0) ** 2))
+        if nasal:
+            r = r + 0.45 * np.exp(-((fh - 300.0) / 90.0) ** 2)
+            anti = 0.35 + 0.65 * np.clip(np.abs(fh - 1700.0) / 700.0, 0.0, 1.0)
+            r = r * anti
+        amps = np.clip(A0 * source * rolloff * r, 0.0, 95.0)
+        gauss = np.exp(-((fh[:, np.newaxis] - freqs[np.newaxis, :]) / 26.0) ** 2)
+        mag[:, frame] = mag[:, frame] + np.sum(amps[:, np.newaxis] * gauss, axis=0)
+
+        rf = (
+            0.18
+            + 1.35 * np.exp(-((freqs - F1) / 120.0) ** 2)
+            + 1.10 * np.exp(-((freqs - F2) / 160.0) ** 2)
+            + 0.65 * np.exp(-((freqs - F3) / 220.0) ** 2))
+        if nasal:
+            rf = rf + 0.45 * np.exp(-((freqs - 300.0) / 90.0) ** 2)
+            anti_f = 0.35 + 0.65 * np.clip(np.abs(freqs - 1700.0) / 700.0, 0.0, 1.0)
+            rf = rf * anti_f
+        mag[:, frame] = mag[:, frame] + 0.009 * A0 * np.exp(-freqs / 5000.0) * rf
+
+    position = lead_silence
+    clause_id = 0
+    clause_pos = 0
+    clause_lens = [7, 8, 4]
+
+    for si, item in enumerate(syls):
+        tot = item["tot"]
+        od = item["odur"]
+        vd = tot - od
+        ons = item["ons"]
+        coda = item["coda"]
+        drift = 4.0 * float(clause_pos) / float(clause_lens[clause_id] - 1)
+        final_question = (si == 18)
+
+        for t in range(tot):
+            frame = position + t
+            voiced = False
+            nasal = False
+            pitch = 100.0
+            A0 = 0.0
+            F1 = 0.0
+            F2 = 0.0
+            F3 = 0.0
+
+            if t < od:
+                if ons == "n" or ons == "m":
+                    voiced = True
+                    nasal = True
+                    F1 = 260.0
+                    F2 = item["f2"][0]
+                    F3 = item["f3"][0]
+                    ramp = min(1.0, float(t + 1) / 3.0)
+                    A0 = (38.0 + 10.0 * float(t) / float(od - 1)) * ramp
+                    pitch = f0_for(item["tone"], 0.0, drift, final_question)
+                elif ons == "l":
+                    voiced = True
+                    F1 = item["f1"][0]
+                    F2 = item["f2"][0]
+                    F3 = item["f3"][0]
+                    ramp = min(1.0, float(t + 1) / 3.0)
+                    A0 = 58.0 * ramp
+                    pitch = f0_for(item["tone"], 0.0, drift, final_question)
+                elif ons == "w":
+                    voiced = True
+                    F1 = item["f1"][0]
+                    F2 = item["f2"][0]
+                    F3 = item["f3"][0]
+                    ramp = min(1.0, float(t + 1) / 3.0)
+                    A0 = 60.0 * ramp
+                    pitch = f0_for(item["tone"], 0.0, drift, final_question)
+                elif ons == "zh":
+                    if t >= 5:
+                        mult = [0.70, 1.00, 0.90, 0.40][t - 5]
+                        add_textured(frame, 2200.0, 7800.0, 12.0 * mult, peak_retro)
+                    if t == 8:
+                        voiced = True
+                        F1 = item["f1"][0]
+                        F2 = item["f2"][0]
+                        F3 = item["f3"][0]
+                        A0 = 38.0
+                        pitch = f0_for(item["tone"], 0.0, drift, final_question)
+                elif ons == "j":
+                    if t >= 5:
+                        mult = [0.75, 1.00, 0.85, 0.50][t - 5]
+                        add_textured(frame, 3000.0, 7600.0, 16.0 * mult, peak_j)
+                elif ons == "ch":
+                    if t >= 5:
+                        mult = [0.70, 0.90, 1.10, 1.15, 1.15, 1.10, 0.95, 0.80, 0.50][t - 5]
+                        add_textured(frame, 2200.0, 7800.0, 22.0 * mult, peak_retro)
+                elif ons == "sh":
+                    mult = [0.25, 0.50, 0.80, 1.00, 1.00, 1.00, 1.00, 0.90, 0.65, 0.35][t]
+                    add_textured(frame, 2200.0, 7800.0, 15.0 * mult, peak_retro)
+                elif ons == "h":
+                    mult = [0.40, 0.70, 0.90, 1.00, 1.00, 0.90, 0.70, 0.40][t]
+                    add_textured(frame, 500.0, 7500.0, 10.0 * mult, peak_h)
+                elif ons == "d":
+                    if t == 6:
+                        add_textured(frame, 1000.0, 7000.0, 14.0, peak_d)
+                    elif t == 7:
+                        add_textured(frame, 1000.0, 7500.0, 4.0, peak_asp)
+                elif ons == "t":
+                    if t == 7:
+                        add_textured(frame, 1200.0, 7800.0, 20.0, peak_t)
+                    elif t >= 8:
+                        asp_level = [9.0, 9.0, 8.0, 8.0, 7.0, 6.0, 4.0][t - 8]
+                        add_textured(frame, 1000.0, 7800.0, asp_level, peak_asp)
+                elif ons == "b":
+                    if t == 6:
+                        add_textured(frame, 400.0, 5000.0, 10.0, peak_b)
+                    elif t == 7:
+                        add_textured(frame, 500.0, 5500.0, 3.0, peak_asp)
+            else:
+                u = float(t - od) / float(vd)
+                F1 = np.interp(u, item["px"], item["f1"])
+                F2 = np.interp(u, item["px"], item["f2"])
+                F3 = np.interp(u, item["px"], item["f3"])
+
+                if ons in ("n", "m", "l", "w"):
+                    attack = 1.0
+                elif ons == "zh":
+                    attack = 0.85
+                else:
+                    attack = min(1.0, float(t - od + 1) / 4.0)
+
+                scale = 1.0
+                if item["tone"] == 0:
+                    scale = 0.72
+                if coda is not None and coda in ("n", "ng") and u > 0.78:
+                    nasal = True
+                    scale = scale * 0.55
+                elif u > 0.90:
+                    scale = scale * 0.80
+
+                A0 = 100.0 * scale * attack
+                pitch = f0_for(item["tone"], u, drift, final_question)
+                voiced = True
+
+            if voiced:
+                add_voiced(frame, pitch, A0, F1, F2, F3, nasal)
+
+        position = position + tot
+        if si == 6:
+            position = position + pause_a
+        if si == 14:
+            position = position + pause_b
+
+        clause_pos = clause_pos + 1
+        if si == 6 or si == 14:
+            clause_id = clause_id + 1
+            clause_pos = 0
+
+    mag = np.clip(mag, 0.01, 100.0)
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)

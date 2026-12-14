@@ -1,0 +1,305 @@
+def draw():
+    F = 513
+    T = 1210
+    df = 16000.0 / 1024.0
+    dt = 64.0 / 16000.0
+
+    freqs = np.arange(F, dtype=np.float64) * df
+    f_col = freqs[:, None]
+    frames = np.arange(T, dtype=np.float64)
+    t_row = frames[None, :]
+
+    kk = np.arange(F, dtype=np.float64)[:, None]
+    fk_diff = kk - kk.T
+    ft_diff = frames[:, None] - frames[None, :]
+
+    def db_to_pow(db):
+        return 10000.0 * (10.0 ** (db / 10.0))
+
+    def smooth_step(x, x0, x1):
+        u = np.clip((x - x0) / (x1 - x0), 0.0, 1.0)
+        return u * u * (3.0 - 2.0 * u)
+
+    def smooth_field(idx, sigma_k, sigma_t):
+        s = float(idx + 1)
+        ang = idx * 0.7391
+        ca = np.cos(ang)
+        sa = np.sin(ang)
+        kr = ca * kk + sa * t_row
+        tr = -sa * kk + ca * t_row
+        p1 = 317.4 * np.sin(1.41421356 * kr + 2.23606798 * tr + 1.13 * s)
+        p2 = 419.2 * np.cos(2.64575131 * kr - 1.73205081 * tr + 2.47 * s)
+        p3 = 271.8 * np.sin(0.85410197 * kr - 3.31662479 * tr + 4.09 * s)
+        w = np.cos(p1 + p2) + np.sin(p2 - p3 + 0.7 * s)
+
+        kf = np.exp(-0.5 * (fk_diff / sigma_k) ** 2)
+        kf /= np.sqrt(np.sum(kf * kf, axis=1, keepdims=True))
+        kt = np.exp(-0.5 * (ft_diff / sigma_t) ** 2)
+        kt /= np.sqrt(np.sum(kt * kt, axis=0, keepdims=True))
+
+        out = (kf @ w) @ kt
+        out = (out - np.mean(out)) / (np.std(out) + 1e-12)
+        return out
+
+    # STFT-consistent Rayleigh speckle for 400-sample Hann window (l_k=2.75, l_t=1.70)
+    u_turb = smooth_field(0, 1.95, 1.20)
+    v_turb = smooth_field(1, 1.95, 1.20)
+    R_turb_sq = 0.5 * (u_turb * u_turb + v_turb * v_turb)
+
+    # Short-impact Rayleigh speckle for ~3 ms splash bursts (l_k=16.0, l_t=2.2)
+    u_imp = smooth_field(2, 11.3, 1.55)
+    v_imp = smooth_field(3, 11.3, 1.55)
+    R_imp_sq = 0.5 * (u_imp * u_imp + v_imp * v_imp)
+
+    # Hydrodynamic flow and splash modulation fields
+    macro_flow = smooth_field(4, 85.0, 32.0)
+    splash_mod = smooth_field(5, 26.0, 5.2)
+    fine_splash = smooth_field(6, 18.0, 1.75)
+
+    # 1D temporal splash-ligament series
+    w1d = (
+        np.cos(293.1 * np.sin(1.7320508 * frames + 0.7) + 389.7 * np.cos(2.6457513 * frames + 1.9))
+        + np.sin(241.3 * np.cos(2.2360680 * frames + 2.8) - 317.9 * np.sin(1.4142136 * frames + 0.4))
+    )
+    kt_lig = np.exp(-0.5 * (ft_diff / 1.55) ** 2)
+    kt_lig /= np.sqrt(np.sum(kt_lig * kt_lig, axis=1, keepdims=True))
+    lig_1d = kt_lig @ w1d
+    lig_1d = (lig_1d - np.mean(lig_1d)) / (np.std(lig_1d) + 1e-12)
+
+    splash_1d = np.mean(splash_mod[35:220, :], axis=0)
+    splash_1d = (splash_1d - np.mean(splash_1d)) / (np.std(splash_1d) + 1e-12)
+
+    # Layer 1: Pressurized faucet valve & aerator stream (opens at frame 75, closes 1000..1036)
+    rise_jet = smooth_step(frames, 75.0, 112.0) ** 3.0
+    fall_jet = (1.0 - smooth_step(frames, 1000.0, 1036.0)) ** 3.0
+    valve_open_bump = 0.32 * np.exp(-0.5 * ((frames - 93.0) / 8.5) ** 2)
+    valve_close_bump = 0.18 * np.exp(-0.5 * ((frames - 1012.0) / 6.0) ** 2)
+    env_jet = rise_jet * fall_jet * (1.0 + valve_open_bump + valve_close_bump)
+
+    valve_narrow = (
+        np.exp(-0.5 * ((t_row - 88.0) / 10.0) ** 2)
+        + 0.8 * np.exp(-0.5 * ((t_row - 1014.0) / 8.0) ** 2)
+    )
+    hp_jet = ((f_col / (f_col + 1150.0)) ** 3.2) * (f_col > 40.0)
+    band_jet = (
+        1.0
+        + 1.35 * np.exp(-0.5 * ((f_col - 3650.0) / 1450.0) ** 2)
+        + 0.45 * np.exp(-0.5 * ((f_col - 5900.0) / 1050.0) ** 2)
+    )
+    lp_jet = 1.0 / (1.0 + (np.maximum(0.0, f_col - 5700.0) / 1450.0) ** 2.6)
+    tilt_valve = 1.0 + 0.55 * valve_narrow * smooth_step(f_col, 2200.0, 5600.0)
+    spec_jet = hp_jet * band_jet * lp_jet * tilt_valve
+    spec_jet /= np.max(spec_jet[:, 500]) + 1e-12
+
+    mod_jet = np.exp(0.20 * macro_flow)
+    mod_jet /= np.mean(mod_jet[:, 160:990], axis=1, keepdims=True) + 1e-12
+    P_jet = db_to_pow(-34.2) * env_jet[None, :] * spec_jet * mod_jet
+
+    # Layer 2: Sink basin turbulent splash & drain cavity resonances (~84 ms fall delay -> frame 96)
+    rise_sp = smooth_step(frames, 96.0, 114.0) ** 3.0
+    impact_overshoot = 1.0 + 0.52 * np.exp(-0.5 * ((frames - 107.0) / 8.5) ** 2)
+    main_decay = 0.88 * ((1.0 - smooth_step(frames, 1008.0, 1046.0)) ** 2.2)
+    trickle_decay = 0.12 * ((1.0 - smooth_step(frames, 1020.0, 1118.0)) ** 3.5)
+    env_splash = rise_sp * impact_overshoot * (main_decay + trickle_decay)
+
+    puddle = (
+        smooth_step(t_row, 100.0, 180.0) * (1.0 - 0.6 * smooth_step(t_row, 1020.0, 1100.0))
+        + 0.03 * macro_flow[100:101, :]
+    )
+    hp_sp = (((f_col / 340.0) ** 3.3) / (1.0 + (f_col / 340.0) ** 3.3)) * (f_col > 30.0)
+    log_f = np.log2(np.maximum(f_col, 35.0) / 1350.0)
+    body_sp = np.exp(-0.5 * (log_f / 1.42) ** 2)
+
+    formants = (
+        1.0
+        + 0.65 * np.exp(-0.5 * ((f_col - (235.0 - 12.0 * puddle)) / 55.0) ** 2)
+        + 0.85 * np.exp(-0.5 * ((f_col - (495.0 - 28.0 * puddle)) / 95.0) ** 2)
+        + 0.75 * np.exp(-0.5 * ((f_col - (980.0 - 40.0 * puddle)) / 175.0) ** 2)
+        + 0.65 * np.exp(-0.5 * ((f_col - (1860.0 + 45.0 * puddle)) / 310.0) ** 2)
+        + 0.50 * np.exp(-0.5 * ((f_col - (3200.0 - 60.0 * puddle)) / 520.0) ** 2)
+    )
+    spec_splash = hp_sp * body_sp * formants
+    spec_splash /= np.max(spec_splash[:, 500]) + 1e-12
+
+    mod_splash = np.exp(0.72 * splash_mod + 0.28 * macro_flow)
+    mod_splash /= np.mean(mod_splash[:, 160:990], axis=1, keepdims=True) + 1e-12
+    P_splash = db_to_pow(-33.8) * env_splash[None, :] * spec_splash * mod_splash
+
+    # Layer 3: Subtle hydraulic pipe/valve onset thump when tap turns on
+    env_thump = np.exp(-0.5 * ((frames - 83.0) / 4.5) ** 2) * (frames >= 75.0)
+    spec_thump = ((f_col / 150.0) ** 2.0) * np.exp(-0.5 * ((f_col - 165.0) / 95.0) ** 2) * (f_col > 30.0)
+    spec_thump /= np.max(spec_thump) + 1e-12
+    P_thump = db_to_pow(-41.5) * env_thump[None, :] * spec_thump
+
+    # Layer 4: Micro-splash & droplet impact broadband streaks
+    spec_imp = (
+        ((f_col / (f_col + 850.0)) ** 2.6)
+        * np.exp(-0.5 * (np.maximum(0.0, f_col - 3100.0) / 2650.0) ** 2)
+        * (f_col > 110.0)
+    )
+    spec_imp /= np.max(spec_imp) + 1e-12
+
+    lig_burst = (np.maximum(0.0, lig_1d - 1.05) ** 1.65) * env_splash
+    fine_burst = (np.maximum(0.0, fine_splash - 1.20) ** 1.60) * env_splash[None, :]
+    P_imp_env = spec_imp * (db_to_pow(-29.5) * lig_burst[None, :] + db_to_pow(-31.0) * fine_burst)
+
+    # Initial sink impact pulses + 3 post-shutoff residual spout drops
+    discrete_impacts = [
+        (99.5, -26.5),
+        (104.0, -25.5),
+        (109.5, -27.5),
+        (1072.0, -33.5),
+        (1098.5, -36.5),
+        (1122.0, -41.5),
+    ]
+    for t_imp, db_imp in discrete_impacts:
+        dt_f = frames - t_imp
+        w_h = np.where(np.abs(dt_f) < 3.125, 0.5 * (1.0 + np.cos(np.pi * dt_f / 3.125)), 0.0) ** 2
+        P_imp_env += (db_to_pow(db_imp) * w_h[None, :]) * spec_imp
+
+    P_imp = P_imp_env * R_imp_sq
+
+    # Layer 5: Multiscale Devin (1959) / Minnaert bubble population with van den Doel upward sweep
+    P_bub = np.zeros((F, T), dtype=np.float64)
+    quad_s = np.linspace(-3.125, 3.125, 15)
+    quad_w = (0.5 * (1.0 + np.cos(np.pi * quad_s / 3.125))) ** 2
+    quad_w /= np.sum(quad_w)
+
+    def add_bubble(t0, f0, peak_db, chirp_frac, q_mult):
+        if f0 < 180.0 or f0 > 7400.0 or t0 < 76.0 or t0 > 1130.0:
+            return
+        delta_sec = (0.13 * f0 + 0.0072 * (f0 ** 1.5)) * q_mult
+        delta_frm = delta_sec * dt
+
+        tail_frm = min(18.0, 4.6 / max(delta_frm, 0.15) + 3.3)
+        t_start = max(0, int(np.floor(t0 - 3.3)))
+        t_end = min(T, int(np.ceil(t0 + tail_frm)) + 1)
+        if t_end <= t_start:
+            return
+
+        t_sub = frames[t_start:t_end]
+        u = t_sub[None, :] + quad_s[:, None]
+        dt_u = u - t0
+        act = dt_u >= 0.0
+        dt_pos = np.maximum(0.0, dt_u)
+        amp_sq = np.where(act, np.exp(-2.0 * delta_frm * dt_pos), 0.0)
+
+        w_amp = quad_w[:, None] * amp_sq
+        env_t = np.sum(w_amp, axis=0)
+        max_env = np.max(env_t)
+        if max_env <= 1e-12:
+            return
+
+        f_u = f0 * (1.0 + chirp_frac * (1.0 - np.exp(-1.25 * delta_frm * dt_pos)))
+        f_inst = np.where(env_t > 1e-12, np.sum(w_amp * f_u, axis=0) / np.maximum(env_t, 1e-12), f0)
+        env_t = env_t / max_env
+        k_inst = f_inst / df
+
+        gamma_k = delta_sec / (2.0 * np.pi * df)
+        chirp_k = (f0 * chirp_frac * 0.35) / df
+        sigma_k_eff = np.sqrt(1.38 ** 2 + (0.62 * gamma_k) ** 2 + (0.35 * chirp_k) ** 2)
+
+        k_pad = max(6, int(np.ceil(4.2 * sigma_k_eff)))
+        k_start = max(1, int(np.floor(np.min(k_inst))) - k_pad)
+        k_end = min(F, int(np.ceil(np.max(k_inst))) + k_pad + 1)
+        if k_end <= k_start:
+            return
+
+        k_sub = np.arange(k_start, k_end, dtype=np.float64)[:, None]
+        dk = (k_sub - k_inst[None, :]) / sigma_k_eff
+        u2 = dk * dk
+        prof_k = 0.68 * np.exp(-0.5 * u2) + 0.32 / ((1.0 + 0.55 * u2) ** 2)
+
+        peak_pow = db_to_pow(peak_db)
+        P_bub[k_start:k_end, t_start:t_end] += (peak_pow * env_t[None, :]) * prof_k
+
+    # Continuous Poisson-distributed turbulent entrainment bubbles
+    idx_b = np.arange(530, dtype=np.float64)
+    u_dt = 0.5 + 0.485 * np.sin(83.7 * np.sin(idx_b * 1.618034 + 0.3) + 59.3 * np.cos(idx_b * 2.236068 + 1.7))
+    u_f = 0.5 + 0.495 * np.sin(97.1 * np.cos(idx_b * 1.414214 + 2.1) + 71.9 * np.sin(idx_b * 1.732051 + 0.8))
+    u_a = 0.5 + 0.495 * np.cos(67.3 * np.sin(idx_b * 2.645751 + 1.2) + 89.7 * np.cos(idx_b * 3.316625 + 2.9))
+    u_c = 0.5 + 0.495 * np.sin(73.9 * np.cos(idx_b * 2.449490 + 0.5) + 53.1 * np.sin(idx_b * 3.162278 + 1.9))
+    u_q = 0.5 + 0.495 * np.cos(61.7 * np.sin(idx_b * 1.931852 + 2.7) + 79.3 * np.cos(idx_b * 2.732051 + 0.4))
+
+    t_bubs = 100.5 + np.cumsum(-1.92 * np.log(u_dt))
+    for i in range(530):
+        t0 = float(t_bubs[i])
+        if t0 > 1066.0:
+            break
+        ti = int(t0)
+        flow_lvl = float(env_splash[ti])
+        if flow_lvl < 0.035:
+            continue
+        if t0 > 1014.0 and u_a[i] < 0.40 * float(smooth_step(t0, 1014.0, 1062.0)):
+            continue
+
+        f_min = 470.0 + 380.0 * float(smooth_step(t0, 1010.0, 1058.0))
+        f0 = f_min * ((4850.0 / f_min) ** float(u_f[i]))
+        if t0 < 132.0:
+            f0 = min(5200.0, f0 * (1.0 + 0.32 * (1.0 - float(smooth_step(t0, 100.5, 132.0)))))
+
+        bw_comp = 4.2 * np.log10(1.0 + (f0 / 1150.0) ** 1.3)
+        surge_db = 2.8 * float(np.clip(splash_1d[ti], -0.6, 1.8))
+        flow_db = 10.0 * np.log10(max(flow_lvl, 0.035))
+        peak_db = -29.5 + 16.5 * (float(u_a[i]) ** 2.15) + surge_db + flow_db - bw_comp
+        chirp_frac = 0.07 + 0.16 * float(u_c[i])
+        q_mult = 0.78 + 0.38 * float(u_q[i])
+        add_bubble(t0, f0, peak_db, chirp_frac, q_mult)
+
+    # Coupled Franz impact-then-pinch-off bubbles after prominent splash peaks
+    is_pk = (lig_1d[1:-1] > lig_1d[:-2]) & (lig_1d[1:-1] >= lig_1d[2:]) & (lig_1d[1:-1] > 1.32)
+    pk_frames = np.nonzero(is_pk)[0] + 1
+    for m, pf in enumerate(pk_frames):
+        if pf < 101 or pf > 1048:
+            continue
+        flow_lvl = float(env_splash[pf])
+        if flow_lvl < 0.08:
+            continue
+        fm = float(m + 1)
+        r1 = 0.5 + 0.49 * float(np.sin(43.7 * fm + 1.1))
+        r2 = 0.5 + 0.49 * float(np.cos(57.3 * fm + 2.4))
+        r3 = 0.5 + 0.49 * float(np.sin(71.9 * fm + 0.6))
+
+        t_pinch = float(pf) + 1.8 + 2.8 * r1
+        f_pinch = 640.0 * ((2950.0 / 640.0) ** r2)
+        bw_c = 4.2 * np.log10(1.0 + (f_pinch / 1150.0) ** 1.3)
+        db_pinch = -19.0 + 5.5 * r3 + 10.0 * np.log10(flow_lvl) - bw_c
+        add_bubble(t_pinch, f_pinch, db_pinch, 0.10 + 0.13 * r1, 0.85 + 0.25 * r2)
+
+        if float(lig_1d[pf]) > 1.72:
+            t_sec = float(pf) + 3.8 + 2.2 * r2
+            f_sec = 1750.0 * ((4300.0 / 1750.0) ** r3)
+            bw_c2 = 4.2 * np.log10(1.0 + (f_sec / 1150.0) ** 1.3)
+            db_sec = -22.5 + 4.5 * r1 + 10.0 * np.log10(flow_lvl) - bw_c2
+            add_bubble(t_sec, f_sec, db_sec, 0.09 + 0.11 * r3, 0.82 + 0.22 * r1)
+
+    # Initial sink impact bubbles + 3 post-shutoff residual spout drop bubbles
+    featured_bubbles = [
+        (101.6, 1680.0, -18.5, 0.17, 0.90),
+        (105.8, 1220.0, -16.5, 0.16, 0.95),
+        (107.9, 2450.0, -21.0, 0.14, 0.88),
+        (111.8, 920.0, -17.0, 0.18, 0.95),
+        (1074.1, 1360.0, -18.5, 0.16, 0.96),
+        (1076.2, 2720.0, -27.5, 0.12, 0.90),
+        (1100.7, 1140.0, -21.5, 0.15, 0.95),
+        (1102.6, 2380.0, -30.5, 0.11, 0.90),
+        (1124.0, 1520.0, -27.5, 0.14, 0.92),
+    ]
+    for tb, fb, dbb, cb, qb in featured_bubbles:
+        add_bubble(tb, fb, dbb, cb, qb)
+
+    # Combine physical layers with leading/trailing silence gate
+    P_turb = P_jet + P_splash
+    P_total = (P_turb + P_thump) * R_turb_sq + P_imp + P_bub
+
+    gate_in = smooth_step(frames, 75.0, 85.0) ** 6.0
+    gate_out = (1.0 - smooth_step(frames, 1125.0, 1137.0)) ** 6.0
+    master_gate = gate_in * gate_out * (frames >= 75.0) * (frames <= 1137.0)
+
+    P_total *= master_gate[None, :]
+    P_total[0:2, :] = 0.0
+
+    spec_db = 10.0 * np.log10(np.maximum(P_total, 1e-4) / 10000.0)
+    spec_db = np.nan_to_num(spec_db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    spec_db = np.clip(spec_db, -80.0, 0.0).astype(np.float32)
+    return spec_db

@@ -1,0 +1,122 @@
+```python
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    hop = 64
+    win = 400
+    T = 1225
+    nb = 513
+    df = sr / nfft
+
+    freqs = np.arange(nb, dtype=np.float64) * df
+    times = np.arange(T, dtype=np.float64) * hop / sr
+    mag = np.zeros((nb, T), dtype=np.float64)
+    activity = np.zeros(T, dtype=np.float64)
+
+    score = [
+        (66, 0.025, 0.313), (67, 0.313, 0.443), (69, 0.448, 0.611),
+        (71, 0.617, 0.867), (67, 0.936, 1.168), (66, 1.256, 1.493),
+        (62, 1.569, 1.888), (62, 1.887, 2.457), (66, 2.532, 2.758),
+        (69, 2.805, 3.066), (62, 3.113, 3.434), (62, 3.434, 3.554),
+        (67, 3.583, 3.727), (66, 3.727, 4.054), (66, 4.054, 4.188),
+        (67, 4.188, 4.321), (69, 4.326, 4.610), (66, 4.640, 4.872),
+    ]
+
+    gain = 42.0
+    end_fade_stop = 4.884
+    end_fade_len = 0.010
+
+    for (midi, on, off) in score:
+        f0base = 440.0 * (2.0 ** ((midi - 69) / 12.0))
+        dur = max(off - on, 0.02)
+
+        i0 = max(0, int(np.floor(on * sr / hop)) - 2)
+        i1 = min(T - 1, int(np.ceil((off + 0.10) * sr / hop)) + 2)
+        if i1 < i0:
+            continue
+
+        tt = times[i0:i1 + 1]
+        tau = tt - on
+
+        atk = 0.020 if dur > 0.16 else 0.013
+        rel = 0.014
+
+        inside = (tau >= 0.0) & (tt <= off)
+        after = tt > off
+
+        x = np.clip(tau / atk, 0.0, 1.0)
+        rise = x ** 0.7
+        overshoot = 1.0 + 0.12 * np.exp(-np.maximum(tau, 0.0) / 0.035)
+        body = (1.0 - 0.10 * np.clip(tau / dur, 0.0, 1.0))
+        body = body * (1.0 + 0.035 * np.sin(2.0 * np.pi * 4.3 * tau + 0.7))
+        env_in = rise * overshoot * body
+        env_out = 0.90 * np.exp(-np.maximum(tt - off, 0.0) / rel)
+
+        env = np.where(inside, env_in, np.where(after, env_out, 0.0))
+        env = np.where(tau < 0.0, 0.0, env)
+        env = np.where(env < 0.005, 0.0, env)
+        env = env * np.clip((end_fade_stop - tt) / end_fade_len, 0.0, 1.0)
+
+        if env.max() <= 0.0:
+            continue
+
+        activity[i0:i1 + 1] = np.maximum(activity[i0:i1 + 1], env)
+
+        vib_env = np.clip((tau - 0.06) / 0.12, 0.0, 1.0)
+        f0 = f0base * (1.0
+                       + 0.0065 * vib_env * np.sin(2.0 * np.pi * 5.2 * tau + 0.3)
+                       + 0.0015 * np.sin(2.0 * np.pi * 1.3 * tau + 1.1)
+                       - 0.008 * np.exp(-np.maximum(tau, 0.0) / 0.025))
+
+        H = int(7700.0 / f0base) + 1
+        for h in range(1, H + 1):
+            fc = f0base * h
+            if fc > 7700.0:
+                break
+            fh = f0 * h
+
+            a = 1.0 / (h ** 0.95)
+            form = (1.0
+                    + 0.90 * np.exp(-((fc - 1150.0) / 650.0) ** 2)
+                    + 0.45 * np.exp(-((fc - 2700.0) / 900.0) ** 2))
+            roll = np.exp(-max(0.0, fc - 3600.0) / 2600.0)
+            amp_h = gain * a * form * roll
+
+            mod = 1.0 + 0.10 * np.sin(2.0 * np.pi * (2.7 + 0.37 * h) * tau + h)
+            amp = env * amp_h * mod
+            amp = np.where(fh < 7800.0, amp, 0.0)
+            if amp.max() <= 0.0:
+                continue
+
+            p = fh / df
+            lo = max(0, int(np.floor(p.min())) - 10)
+            hi = min(nb - 1, int(np.ceil(p.max())) + 10)
+            if hi < lo:
+                continue
+
+            bins = np.arange(lo, hi + 1, dtype=np.float64)
+            u = (bins[None, :] - p[:, None]) * (win / nfft)
+            k = 2.0 * np.abs(0.5 * np.sinc(u)
+                             + 0.25 * np.sinc(u - 1.0)
+                             + 0.25 * np.sinc(u + 1.0))
+            mag[lo:hi + 1, i0:i1 + 1] += amp[:, None] * k
+
+    ii = np.arange(nb, dtype=np.float64)[:, None]
+    jj = np.arange(T, dtype=np.float64)[None, :]
+    v = np.sin(ii * 12.9898 + jj * 78.233) * 43758.5453
+    tex = v - np.floor(v)
+    tex = 0.35 + 0.65 * tex
+
+    shape = (0.55 * np.exp(-((freqs - 2600.0) / 2000.0) ** 2)
+             + 0.30 * np.exp(-((freqs - 5200.0) / 2400.0) ** 2)
+             + 0.10 * np.exp(-((freqs - 900.0) / 700.0) ** 2))
+
+    mag += activity[None, :] * shape[:, None] * tex * 0.9
+
+    mag = np.maximum(mag, 0.01)
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db = np.where(activity[None, :] <= 0.0, -80.0, db)
+    db = np.nan_to_num(db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return db.astype(np.float64)
+```

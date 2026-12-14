@@ -1,0 +1,93 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    hop = 64
+    win = 400
+    T = 1451
+    nb = 513
+    df = sr / nfft
+    lin = np.zeros((nb, T), dtype=np.float64)
+
+    n_off = np.linspace(0.0, win, 25)
+    w = 0.5 - 0.5 * np.cos(2.0 * np.pi * n_off / win)
+    wsum = float(np.sum(w))
+    hz_per_delta = sr / win
+
+    def env(u, att):
+        out = np.zeros_like(u)
+        m = (u > 0.0) & (u < 1.0)
+        x = u[m]
+        e = np.where(
+            x < att,
+            0.5 - 0.5 * np.cos(np.pi * x / att),
+            (1.0 - (x - att) / (1.0 - att)) ** 1.6,
+        )
+        out[m] = e
+        return out
+
+    def kern(delta_hz):
+        d = delta_hz / hz_per_delta
+        return np.abs(
+            np.sinc(d) - 0.5 * (np.sinc(d - 1.0) + np.sinc(d + 1.0))
+        )
+
+    def add_chirp(t0, dur, pts, amp, att=0.12, harm=0.0):
+        us = np.array([p[0] for p in pts], dtype=np.float64)
+        fs = np.array([p[1] for p in pts], dtype=np.float64)
+        f0 = int(np.floor((t0 * sr - win) / hop))
+        f1 = int(np.ceil(((t0 + dur) * sr + win) / hop))
+        f0 = max(0, f0)
+        f1 = min(T - 1, f1)
+        for fr in range(f0, f1 + 1):
+            t = (fr * hop + n_off) / sr
+            u = (t - t0) / dur
+            a = env(u, att)
+            if not np.any(a > 0.0):
+                continue
+            uc = np.clip(u, 0.0, 1.0)
+            f = np.interp(uc, us, fs)
+            wgt = w * a
+            for mult, scale in ((1.0, 1.0), (2.0, harm)):
+                if scale <= 0.0:
+                    continue
+                fm = f * mult
+                if float(fm.max()) > 0.49 * sr:
+                    continue
+                lo = max(0, int(np.floor((float(fm.min()) - 320.0) / df)))
+                hi = min(nb - 1, int(np.ceil((float(fm.max()) + 320.0) / df)))
+                if hi < lo:
+                    continue
+                ks = np.arange(lo, hi + 1, dtype=np.float64)
+                K = kern(fm[:, None] - ks[None, :] * df)
+                lin[lo:hi + 1, fr] += amp * scale * 100.0 * (wgt @ K) / wsum
+
+    up = [(0.0, 3000.0), (0.4, 4000.0), (1.0, 4600.0)]
+    down = [(0.0, 5200.0), (0.6, 4200.0), (1.0, 3400.0)]
+
+    a_times = [0.45, 0.60, 0.75, 1.05, 1.18, 1.31, 1.44, 1.57]
+    a_amps = [0.50, 0.48, 0.44, 0.42, 0.40, 0.36, 0.33, 0.30]
+    for i in range(len(a_times)):
+        add_chirp(a_times[i], 0.085, up if i < 3 else down, a_amps[i], 0.12)
+
+    for rep in (2.00, 2.72, 3.44):
+        add_chirp(rep, 0.17, [(0.0, 4200.0), (0.6, 3900.0), (1.0, 3600.0)], 0.42, 0.15)
+        add_chirp(rep + 0.21, 0.24, [(0.0, 3300.0), (1.0, 2500.0)], 0.38, 0.10, 0.20)
+
+    for i, tt in enumerate((2.35, 2.435, 2.52)):
+        add_chirp(tt, 0.055, [(0.0, 5600.0), (1.0, 7000.0)], 0.20 - 0.015 * i, 0.18)
+    for tt in (3.05, 3.16):
+        add_chirp(tt, 0.07, [(0.0, 6500.0), (1.0, 5000.0)], 0.20, 0.15)
+
+    tr_up = [(0.0, 6200.0), (1.0, 7400.0)]
+    tr_dn = [(0.0, 7400.0), (1.0, 6200.0)]
+    for i in range(14):
+        amp = 0.20 + 0.08 * np.sin(np.pi * i / 13.0)
+        add_chirp(4.20 + i * 0.048, 0.03, tr_up if i % 2 == 0 else tr_dn, amp, 0.20)
+
+    add_chirp(5.00, 0.11, [(0.0, 5200.0), (1.0, 3300.0)], 0.45, 0.10)
+    add_chirp(5.16, 0.12, [(0.0, 4600.0), (0.5, 5200.0), (1.0, 3800.0)], 0.40, 0.12)
+
+    db = 20.0 * np.log10(np.maximum(lin, 1e-12) / 100.0)
+    db = np.where(lin > 0.0, db, -80.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)

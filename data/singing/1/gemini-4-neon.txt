@@ -1,0 +1,329 @@
+def draw():
+    T = 1021
+    n_bins = 513
+    dt = 0.004
+    t = np.arange(T, dtype=np.float64) * dt
+    f_bins = np.arange(n_bins, dtype=np.float64) * 15.625
+
+    def interp_smooth(t_arr, knots):
+        y = np.empty_like(t_arr, dtype=np.float64)
+        y[:] = knots[0][1]
+        for i in range(len(knots) - 1):
+            t0, v0 = knots[i]
+            t1, v1 = knots[i + 1]
+            if t1 <= t0:
+                continue
+            mask = (t_arr >= t0) & (t_arr <= t1)
+            if np.any(mask):
+                u = (t_arr[mask] - t0) / (t1 - t0)
+                w = 0.5 * (1.0 - np.cos(np.pi * u))
+                y[mask] = v0 + (v1 - v0) * w
+        y[t_arr > knots[-1][0]] = knots[-1][1]
+        return y
+
+    def hann_kernel(x):
+        ax = np.abs(x)
+        out = np.zeros_like(x, dtype=np.float64)
+        mask = ax < 2.0
+        if not np.any(mask):
+            return out
+        xm = ax[mask]
+        near0 = xm < 1e-4
+        near1 = np.abs(xm - 1.0) < 1e-4
+        reg = ~(near0 | near1)
+        val = np.empty_like(xm)
+        if np.any(near0):
+            val[near0] = 1.0 - (np.pi * np.pi / 6.0 - 1.0) * (xm[near0] ** 2)
+        if np.any(near1):
+            val[near1] = 0.5 - 0.75 * (xm[near1] - 1.0)
+        if np.any(reg):
+            xr = xm[reg]
+            val[reg] = np.sin(np.pi * xr) / (np.pi * xr * (1.0 - xr * xr))
+        out[mask] = np.maximum(val, 0.0)
+        return out
+
+    def vocal_tract_mag(f, F1, B1, F2, B2, F3, B3, F4, B4, F5, B5, nas, FZ):
+        def pole(fc, bw):
+            fc2 = fc * fc
+            f2 = f * f
+            return fc2 / np.sqrt((fc2 - f2) ** 2 + (bw * f) ** 2)
+
+        h = (
+            pole(F1, B1)
+            * pole(F2, B2)
+            * pole(F3, B3)
+            * pole(F4, B4)
+            * pole(F5, B5)
+            * pole(5400.0, 360.0)
+            * pole(6500.0, 460.0)
+            * pole(7600.0, 560.0)
+        )
+        # Nasal antiformant notch and nasal high-frequency damping
+        bz = 280.0
+        f2 = f * f
+        fz2 = FZ * FZ
+        num = np.sqrt((f2 - fz2) ** 2 + (bz * f) ** 2)
+        den = np.sqrt((f2 - fz2) ** 2 + (3.8 * bz * f) ** 2)
+        z_factor = 1.0 - nas * (1.0 - num / np.maximum(den, 1e-9))
+        nas_damp = 1.0 / (1.0 + nas * ((f / 750.0) ** 2))
+        # Male tenor glottal flow derivative spectrum
+        glottal = 1.0 / (
+            np.power(1.0 + (f / 750.0) ** 2, 0.35)
+            * np.power(1.0 + (f / 3400.0) ** 2, 0.55)
+        )
+        return h * z_factor * nas_damp * glottal
+
+    def window_env(t_arr, t_on, t_off, atk, rel):
+        env = np.zeros_like(t_arr, dtype=np.float64)
+        mask = (t_arr >= t_on) & (t_arr <= t_off)
+        if not np.any(mask):
+            return env
+        tm = t_arr[mask]
+        e = np.ones_like(tm)
+        if atk > 0.0:
+            a_mask = tm < (t_on + atk)
+            u = np.clip((tm[a_mask] - t_on) / atk, 0.0, 1.0)
+            e[a_mask] = 0.5 * (1.0 - np.cos(np.pi * u))
+        if rel > 0.0:
+            r_mask = tm > (t_off - rel)
+            u = np.clip((t_off - tm[r_mask]) / rel, 0.0, 1.0)
+            e[r_mask] *= 0.5 * (1.0 - np.cos(np.pi * u))
+        env[mask] = e
+        return env
+
+    # 1. Pitch contour in MIDI (exact score pitches with smooth legato glides and vibrato)
+    pitch_knots = [
+        (0.000, 57.70), (0.048, 58.00), (0.212, 58.00),
+        (0.246, 60.00), (0.452, 60.00),
+        (0.515, 62.00), (0.770, 62.00),
+        (0.805, 63.00), (0.968, 63.00),
+        (1.002, 62.00), (1.222, 62.00),
+        (1.290, 63.00), (1.482, 63.00),
+        (1.518, 64.00), (1.750, 64.00),
+        (1.788, 63.00), (2.248, 63.00),
+        (2.295, 58.00), (2.990, 58.00),
+        (3.035, 60.00), (3.480, 60.00),
+        (3.760, 62.75), (3.850, 63.00), (4.080, 63.00),
+    ]
+    pitch_midi = interp_smooth(t, pitch_knots)
+
+    # Subtle 5.5 Hz male tenor vibrato on sustained syllables
+    vib_depth = (
+        0.16 * window_env(t, 0.61, 0.75, 0.06, 0.05)
+        + 0.14 * window_env(t, 1.60, 1.73, 0.05, 0.04)
+        + 0.22 * window_env(t, 2.38, 2.63, 0.09, 0.06)
+        + 0.18 * window_env(t, 2.79, 2.99, 0.08, 0.05)
+        + 0.24 * window_env(t, 3.10, 3.43, 0.10, 0.08)
+        + 0.18 * window_env(t, 3.91, 4.05, 0.06, 0.05)
+    )
+    pitch_midi = pitch_midi + vib_depth * np.sin(2.0 * np.pi * 5.5 * t)
+    f0 = 440.0 * np.power(2.0, (pitch_midi - 69.0) / 12.0)
+
+    # 2. Formant trajectories (F1, F2, F3) for Mandarin male voice
+    # Lyrics: 不(bu) 懂(dong) 怎(zen) 么(me) 表(biao) 现(xian) 温(wen) 柔(rou) 的(de) 我(wo) 们(men~men) 还(hai)
+    F1_knots = [
+        (0.000, 280.0), (0.024, 280.0), (0.060, 335.0), (0.205, 330.0),  # 不 [u]
+        (0.220, 300.0), (0.250, 330.0), (0.295, 435.0), (0.370, 425.0), (0.415, 290.0), (0.452, 280.0),  # 懂 [ʊŋ]
+        (0.460, 310.0), (0.522, 340.0), (0.565, 515.0), (0.675, 505.0), (0.725, 290.0), (0.772, 270.0),  # 怎 [ən]
+        (0.775, 260.0), (0.818, 265.0), (0.855, 490.0), (0.962, 480.0),  # 么 [mə]
+        (0.970, 270.0), (1.005, 305.0), (1.045, 320.0), (1.105, 725.0), (1.150, 710.0), (1.215, 430.0),  # 表 [jaʊ]
+        (1.225, 310.0), (1.296, 305.0), (1.335, 330.0), (1.375, 575.0), (1.425, 555.0), (1.460, 295.0), (1.488, 285.0),  # 现 [jɛn]
+        (1.500, 305.0), (1.535, 315.0), (1.580, 510.0), (1.675, 505.0), (1.720, 290.0), (1.755, 290.0),  # 温 [wən]
+        (1.765, 380.0), (1.810, 390.0), (1.860, 485.0), (1.930, 470.0), (2.005, 370.0),  # 柔 [ʐoʊ]
+        (2.015, 310.0), (2.046, 340.0), (2.090, 495.0), (2.240, 485.0),  # 的 [tə]
+        (2.260, 310.0), (2.305, 315.0), (2.365, 580.0), (2.630, 570.0),  # 我 [wɔ]
+        (2.648, 260.0), (2.700, 265.0), (2.745, 515.0), (3.295, 510.0), (3.360, 285.0), (3.480, 275.0),  # 们 [mən]
+        (3.760, 680.0), (3.825, 735.0), (3.925, 720.0), (4.015, 410.0), (4.080, 385.0),  # 还 [xaɪ]
+    ]
+    F2_knots = [
+        (0.000, 690.0), (0.024, 700.0), (0.065, 760.0), (0.205, 750.0),  # 不 [u]
+        (0.220, 1400.0), (0.250, 1650.0), (0.295, 860.0), (0.370, 880.0), (0.415, 1120.0), (0.452, 1150.0),  # 懂 [ʊŋ]
+        (0.460, 1650.0), (0.522, 1680.0), (0.565, 1390.0), (0.675, 1450.0), (0.725, 1660.0), (0.772, 1550.0),  # 怎 [ən]
+        (0.778, 950.0), (0.818, 980.0), (0.855, 1290.0), (0.962, 1260.0),  # 么 [mə]
+        (0.970, 1250.0), (1.005, 1950.0), (1.045, 2140.0), (1.105, 1200.0), (1.150, 1160.0), (1.215, 860.0),  # 表 [jaʊ]
+        (1.225, 1950.0), (1.296, 2160.0), (1.335, 2120.0), (1.375, 1840.0), (1.425, 1810.0), (1.460, 1680.0), (1.488, 1550.0),  # 现 [jɛn]
+        (1.500, 720.0), (1.535, 700.0), (1.580, 1410.0), (1.675, 1460.0), (1.720, 1660.0), (1.755, 1580.0),  # 温 [wən]
+        (1.765, 1360.0), (1.810, 1320.0), (1.860, 920.0), (1.930, 880.0), (2.005, 780.0),  # 柔 [ʐoʊ]
+        (2.015, 1550.0), (2.046, 1700.0), (2.090, 1290.0), (2.240, 1240.0),  # 的 [tə]
+        (2.260, 720.0), (2.305, 690.0), (2.365, 965.0), (2.630, 950.0),  # 我 [wɔ]
+        (2.648, 940.0), (2.700, 960.0), (2.745, 1390.0), (3.295, 1440.0), (3.360, 1670.0), (3.480, 1680.0),  # 们 [mən]
+        (3.760, 1360.0), (3.825, 1360.0), (3.925, 1420.0), (4.015, 2020.0), (4.080, 2080.0),  # 还 [xaɪ]
+    ]
+    F3_knots = [
+        (0.000, 2350.0), (0.210, 2350.0),  # 不
+        (0.248, 2650.0), (0.295, 2450.0), (0.375, 2420.0), (0.452, 2300.0),  # 懂
+        (0.520, 2650.0), (0.570, 2550.0), (0.765, 2550.0),  # 怎
+        (0.815, 2450.0), (0.860, 2520.0), (0.965, 2500.0),  # 么
+        (1.005, 2850.0), (1.045, 2940.0), (1.110, 2560.0), (1.215, 2400.0),  # 表
+        (1.296, 2950.0), (1.375, 2660.0), (1.480, 2560.0),  # 现
+        (1.525, 2360.0), (1.585, 2550.0), (1.745, 2560.0),  # 温
+        (1.765, 1740.0), (1.810, 1780.0), (1.865, 2450.0), (2.005, 2380.0),  # 柔 (low F3 for retroflex r!)
+        (2.046, 2650.0), (2.095, 2520.0), (2.245, 2480.0),  # 的
+        (2.295, 2350.0), (2.365, 2460.0), (2.630, 2450.0),  # 我
+        (2.695, 2420.0), (2.750, 2550.0), (3.480, 2560.0),  # 们
+        (3.825, 2550.0), (3.930, 2580.0), (4.025, 2820.0), (4.080, 2850.0),  # 还
+    ]
+    F1 = interp_smooth(t, F1_knots)
+    F2 = interp_smooth(t, F2_knots)
+    F3 = interp_smooth(t, F3_knots)
+
+    # Nasality (0=oral, 1=nasal murmur) and nasal zero frequency FZ
+    nas_knots = [
+        (0.000, 0.0), (0.360, 0.0), (0.410, 0.95), (0.452, 0.95), (0.460, 0.0),  # 懂 -ng
+        (0.665, 0.0), (0.720, 0.95), (0.772, 0.95),  # 怎 -n
+        (0.775, 1.0), (0.818, 1.0), (0.848, 0.0),  # 么 m-
+        (1.415, 0.0), (1.458, 0.92), (1.486, 0.90), (1.515, 0.0),  # 现 -n
+        (1.665, 0.0), (1.715, 0.92), (1.752, 0.85), (1.775, 0.0),  # 温 -n
+        (2.635, 0.0), (2.652, 1.0), (2.700, 1.0), (2.735, 0.0),  # 们 m-
+        (3.290, 0.0), (3.350, 0.98), (3.480, 0.98), (3.500, 0.0), (4.080, 0.0),  # 们 -n
+    ]
+    FZ_knots = [
+        (0.000, 2400.0), (0.455, 2400.0),  # 懂 -ng
+        (0.470, 1650.0), (0.770, 1650.0),  # 怎 -n
+        (0.776, 1000.0), (0.845, 1000.0),  # 么 m-
+        (0.880, 1650.0), (1.770, 1650.0),  # 现 -n, 温 -n
+        (2.630, 1000.0), (2.740, 1000.0),  # 们 m-
+        (2.850, 1650.0), (4.080, 1650.0),  # 们 -n
+    ]
+    nas = interp_smooth(t, nas_knots)
+    FZ = interp_smooth(t, FZ_knots)
+
+    # Formant bandwidths and singer's formant cluster (F4, F5)
+    B1 = 55.0 + 0.045 * F1 + 20.0 * nas
+    B2 = 85.0 + 0.02 * F2 + 90.0 * nas
+    B3 = 125.0 + 120.0 * nas
+    F4 = np.full(T, 3250.0, dtype=np.float64)
+    B4 = 155.0 + 150.0 * nas
+    F5 = np.full(T, 3850.0, dtype=np.float64)
+    B5 = 210.0 + 180.0 * nas
+
+    # 3. Voicing target time-domain RMS envelope (natural phrasing and consonant dips/closures)
+    v_rms_knots = [
+        (0.000, 0.000), (0.020, 0.000), (0.048, 0.145), (0.185, 0.145), (0.212, 0.015),  # 不 [bu]
+        (0.218, 0.008), (0.242, 0.008), (0.268, 0.165), (0.365, 0.165), (0.415, 0.085), (0.450, 0.055),  # 懂 [dong]
+        (0.456, 0.000), (0.516, 0.000), (0.545, 0.180), (0.665, 0.180), (0.720, 0.085), (0.772, 0.070),  # 怎 [zen]
+        (0.780, 0.072), (0.818, 0.075), (0.848, 0.150), (0.945, 0.140), (0.968, 0.012),  # 么 [me]
+        (0.974, 0.008), (0.998, 0.008), (1.022, 0.130), (1.095, 0.195), (1.160, 0.180), (1.218, 0.025),  # 表 [biao]
+        (1.224, 0.000), (1.292, 0.000), (1.320, 0.140), (1.370, 0.195), (1.425, 0.175), (1.460, 0.085), (1.488, 0.075),  # 现 [xian]
+        (1.500, 0.095), (1.535, 0.110), (1.575, 0.205), (1.670, 0.195), (1.720, 0.090), (1.755, 0.080),  # 温 [wen]
+        (1.770, 0.095), (1.810, 0.110), (1.855, 0.185), (1.965, 0.165), (2.008, 0.015),  # 柔 [rou]
+        (2.014, 0.008), (2.038, 0.008), (2.065, 0.155), (2.225, 0.145), (2.250, 0.095),  # 的 [de]
+        (2.265, 0.095), (2.305, 0.110), (2.355, 0.185), (2.605, 0.175), (2.642, 0.080),  # 我 [wo]
+        (2.655, 0.072), (2.700, 0.075), (2.735, 0.170), (2.990, 0.165), (3.045, 0.185), (3.285, 0.165),  # 们 [men~men]
+        (3.350, 0.085), (3.435, 0.055), (3.478, 0.000),  # 们 coda fadeout
+        (3.485, 0.000), (3.816, 0.000), (3.848, 0.195), (3.950, 0.185), (4.010, 0.125), (4.062, 0.000), (4.080, 0.000),  # 还 [hai]
+    ]
+    v_rms = interp_smooth(t, v_rms_knots)
+
+    # 4. Compute harmonic amplitudes for h = 1..35
+    H_max = 35
+    h_amps = np.zeros((H_max, T), dtype=np.float64)
+    for h in range(1, H_max + 1):
+        fh = h * f0
+        gain = vocal_tract_mag(fh, F1, B1, F2, B2, F3, B3, F4, B4, F5, B5, nas, FZ)
+        # Smooth Nyquist taper between 7200 and 7900 Hz
+        nyq = np.clip((7900.0 - fh) / 700.0, 0.0, 1.0)
+        h_amps[h - 1] = gain * nyq
+
+    raw_v_rms = np.sqrt(0.5 * np.sum(h_amps * h_amps, axis=0) + 1e-12)
+    scale_v = np.where(v_rms > 1e-5, v_rms / raw_v_rms, 0.0)
+    h_amps *= scale_v[None, :]
+
+    # Paint voiced harmonics using exact 400-sample Hann window mainlobe
+    mag_harm = np.zeros((n_bins, T), dtype=np.float64)
+    f0_slope = np.gradient(f0, dt)
+    for h in range(1, H_max + 1):
+        ah = h_amps[h - 1]
+        if np.max(ah) < 1e-6:
+            continue
+        fh = h * f0
+        w_hz = np.sqrt(1600.0 + (0.014 * h * np.abs(f0_slope)) ** 2)
+        x = (f_bins[:, None] - fh[None, :]) / w_hz[None, :]
+        mag_harm += ah[None, :] * hann_kernel(x)
+
+    # 5. Deterministic STFT-scale texture for unvoiced consonants & breathiness (no RNG)
+    kk = np.arange(n_bins, dtype=np.float64)[:, None]
+    tt = np.arange(T, dtype=np.float64)[None, :]
+    tex = (
+        1.0
+        + 0.12 * np.sin(0.53 * kk + 0.79 * tt + 0.3)
+        + 0.10 * np.cos(0.37 * kk - 0.61 * tt + 1.1)
+        + 0.08 * np.sin(0.89 * kk - 0.43 * tt + 2.4)
+        + 0.07 * np.cos(0.23 * kk + 1.07 * tt + 0.7)
+    )
+    tex = np.clip(tex, 0.65, 1.35)
+
+    pow_noise = np.zeros((n_bins, T), dtype=np.float64)
+
+    def add_noise_event(t_on, t_off, atk, rel, peak_rms, spec_1d):
+        env = window_env(t, t_on, t_off, atk, rel) * peak_rms
+        active = env > 1e-6
+        if not np.any(active):
+            return
+        s2d = spec_1d[:, None] * tex[:, active]
+        raw_n = np.sqrt(0.1302 * np.sum(s2d[1:] ** 2, axis=0) + 1e-12)
+        m2d = s2d * (env[active][None, :] / raw_n[None, :])
+        pow_noise[:, active] += m2d * m2d
+
+    def gauss_band(f, fc, bw):
+        return np.exp(-0.5 * ((f - fc) / bw) ** 2)
+
+    # Spectral profiles for Mandarin consonants
+    spec_p_bu = gauss_band(f_bins, 950.0, 550.0) + 0.45 * gauss_band(f_bins, 1900.0, 750.0)
+    spec_p_biao = gauss_band(f_bins, 1450.0, 650.0) + 0.65 * gauss_band(f_bins, 2400.0, 750.0)
+    spec_t = 0.4 * gauss_band(f_bins, 2600.0, 700.0) + gauss_band(f_bins, 4100.0, 1100.0) + 0.45 * gauss_band(f_bins, 5800.0, 1000.0)
+    spec_s = 0.25 * gauss_band(f_bins, 4400.0, 700.0) + gauss_band(f_bins, 6100.0, 1050.0) + 0.55 * gauss_band(f_bins, 7300.0, 650.0)
+    spec_x = 0.55 * gauss_band(f_bins, 3100.0, 650.0) + gauss_band(f_bins, 4300.0, 950.0) + 0.45 * gauss_band(f_bins, 5800.0, 900.0)
+    spec_r = gauss_band(f_bins, 2400.0, 650.0) + 0.70 * gauss_band(f_bins, 3500.0, 850.0)
+    spec_h = (
+        0.55 * gauss_band(f_bins, 750.0, 350.0)
+        + gauss_band(f_bins, 1450.0, 550.0)
+        + 0.85 * gauss_band(f_bins, 2450.0, 750.0)
+        + 0.45 * gauss_band(f_bins, 3800.0, 1000.0)
+    )
+
+    # Zero DC bin on all noise profiles
+    for sp in (spec_p_bu, spec_p_biao, spec_t, spec_s, spec_x, spec_r, spec_h):
+        sp[0] = 0.0
+
+    # Consonant bursts and frication events
+    add_noise_event(0.016, 0.032, 0.004, 0.006, 0.024, spec_p_bu)     # 不 [p] burst
+    add_noise_event(0.238, 0.256, 0.004, 0.006, 0.042, spec_t)        # 懂 [t] burst
+    add_noise_event(0.472, 0.528, 0.010, 0.012, 0.048, spec_s)        # 怎 [ts] frication
+    add_noise_event(0.996, 1.012, 0.004, 0.006, 0.026, spec_p_biao)   # 表 [p] palatalized burst
+    add_noise_event(1.222, 1.302, 0.016, 0.016, 0.046, spec_x)        # 现 [ɕ] frication
+    add_noise_event(1.756, 1.816, 0.015, 0.018, 0.018, spec_r)        # 柔 [ʐ] voiced retroflex frication
+    add_noise_event(2.034, 2.052, 0.004, 0.006, 0.040, spec_t)        # 的 [t] burst
+    add_noise_event(3.764, 3.834, 0.016, 0.018, 0.032, spec_h)        # 还 [x/h] velar/glottal frication
+
+    # Subtle formant-shaped glottal breathiness/aspiration during voiced singing
+    asp_rms = v_rms * 0.045 * (1.0 - 0.65 * nas)
+    v_active = asp_rms > 1e-5
+    if np.any(v_active):
+        f_col = f_bins[:, None]
+        hp_tilt = (f_col / (f_col + 1800.0)) * np.exp(-0.5 * ((np.maximum(f_col - 5200.0, 0.0)) / 1800.0) ** 2)
+        vt_2d = vocal_tract_mag(
+            f_col,
+            F1[None, v_active], B1[None, v_active],
+            F2[None, v_active], B2[None, v_active],
+            F3[None, v_active], B3[None, v_active],
+            F4[None, v_active], B4[None, v_active],
+            F5[None, v_active], B5[None, v_active],
+            nas[None, v_active], FZ[None, v_active],
+        )
+        s_asp = vt_2d * hp_tilt * tex[:, v_active]
+        s_asp[0, :] = 0.0
+        raw_asp = np.sqrt(0.1302 * np.sum(s_asp[1:] ** 2, axis=0) + 1e-12)
+        m_asp = s_asp * (asp_rms[v_active][None, :] / raw_asp[None, :])
+        pow_noise[:, v_active] += m_asp * m_asp
+
+    # 6. Combine harmonic and noise components and convert to dB
+    mag_total = np.sqrt(mag_harm * mag_harm + pow_noise)
+    db = 20.0 * np.log10(np.maximum(mag_total, 1e-4))
+    db = np.clip(db, -80.0, 0.0)
+
+    # Guarantee clean leading and trailing silence
+    db[:, t < 0.015] = -80.0
+    db[:, t > 4.065] = -80.0
+
+    return db.astype(np.float32)

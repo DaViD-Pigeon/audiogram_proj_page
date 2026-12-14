@@ -1,0 +1,55 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+
+    def add_sweep(g, t0, dur, f0, f1, amp, bw=2.0, harmonics=((1, 0.0),), attack=0.015, decay=0.1, vibrato_rate=0.0, vibrato_depth=0.0):
+        n = int(dur)
+        attack_frames = max(1, int(np.rint(attack * 250.0)))
+        for i in range(n):
+            t = t0 + i
+            if t < 0 or t >= g.shape[1]:
+                continue
+            frac = i / max(1, n - 1)
+            if i < attack_frames:
+                env = -80.0 + (amp + 80.0) * (i / attack_frames)
+            else:
+                rem = n - attack_frames
+                if rem <= 0:
+                    env = amp
+                else:
+                    x = (i - attack_frames) / rem
+                    dec = 1.0 + decay * 2.0
+                    env = amp - (amp + 80.0) * (x ** dec)
+            f = f0 + (f1 - f0) * frac
+            if vibrato_rate > 0.0:
+                f += vibrato_depth * np.sin(2.0 * np.pi * vibrato_rate * frac)
+            for h, h_db in harmonics:
+                center = f * h
+                if center <= 0.0 or center >= 512.0:
+                    continue
+                sigma = bw * (1.0 + 0.12 * (h - 1.0))
+                k0 = max(0, int(np.floor(center - 4.0 * sigma)))
+                k1 = min(512, int(np.ceil(center + 4.0 * sigma)))
+                if k1 < k0:
+                    continue
+                ks = np.arange(k0, k1 + 1)
+                d = (ks - center) / sigma
+                cand = env + h_db - 20.0 * (d * d)
+                g[ks, t] = np.maximum(g[ks, t], cand)
+        return g
+
+    events = [
+        (120, 60, 96, 132, -6.0, 2.5, ((1, 0.0), (2, -7.0), (3, -14.0), (4, -21.0)), 0.02, 0.14, 6.0, 4.0),
+        (320, 18, 430, 335, -2.0, 2.0, ((1, 0.0), (2, -10.0)), 0.008, 0.05, 0.0, 0.0),
+        (460, 12, 205, 245, -8.0, 2.0, ((1, 0.0), (2, -8.0), (3, -16.0)), 0.005, 0.04, 0.0, 0.0),
+        (520, 12, 195, 235, -9.0, 2.0, ((1, 0.0), (2, -9.0), (3, -17.0)), 0.005, 0.04, 0.0, 0.0),
+        (580, 12, 215, 255, -8.5, 2.0, ((1, 0.0), (2, -8.0), (3, -16.0)), 0.005, 0.04, 0.0, 0.0),
+        (680, 90, 122, 162, -6.0, 2.5, ((1, 0.0), (2, -6.0), (3, -12.0)), 0.03, 0.15, 14.0, 6.0),
+        (920, 16, 390, 315, -3.0, 2.0, ((1, 0.0), (2, -9.0)), 0.008, 0.05, 0.0, 0.0),
+        (950, 14, 345, 285, -4.0, 2.0, ((1, 0.0), (2, -10.0)), 0.008, 0.05, 0.0, 0.0),
+        (1120, 80, 150, 90, -5.0, 2.5, ((1, 0.0), (2, -8.0), (3, -15.0)), 0.03, 0.18, 8.0, 4.0),
+    ]
+    for ev in events:
+        add_sweep(grid, *ev)
+
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

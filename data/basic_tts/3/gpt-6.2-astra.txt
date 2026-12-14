@@ -1,0 +1,123 @@
+def draw():
+    f = np.arange(513, dtype=float)[:, None] * 15.625
+    tract = {
+        'a': (780, 1330, 2610), 'A': (685, 1120, 2520),
+        'e': (520, 1670, 2580), 'i': (305, 2230, 3000),
+        'j': (280, 2160, 2890), 'I': (376, 1910, 2780),
+        'o': (485, 880, 2510), 'u': (305, 775, 2350),
+        'v': (300, 1770, 2390), 'E': (550, 1940, 2690),
+        'd': (470, 1510, 2540), 'z': (330, 1530, 2780),
+        'r': (360, 1290, 1730), 'er': (445, 1350, 1870),
+        'eng': (515, 1390, 2530), 'n': (295, 1670, 2640),
+        'ng': (330, 1160, 2450), 'ing': (290, 1980, 2650)
+    }
+    # Initial, duration of constriction, rhyme, formant and pitch landmarks
+    score = [
+        ('k', .088,.194,[(0,'A'),(.33,'a'),(.63,'a'),(1,'n')], [176,173,144,115],1.02,0),
+        ('s', .103,.151,[(0,'z'),(.55,'z'),(1,'z')],[167,162,136,116],.81,.023),
+        ('m', .060,.185,[(0,'e'),(.32,'e'),(.78,'I'),(1,'i')],[132,130,143,162],.94,0),
+        ('', 0,.192,[(0,'j'),(.38,'o'),(.72,'o'),(1,'u')],[143,119,112,119],.89,0),
+        ('f', .084,.205,[(0,'A'),(.27,'A'),(.62,'A'),(1,'ng')],[160,163,164,161],.97,0),
+        ('x', .102,.207,[(0,'j'),(.16,'I'),(.39,'a'),(.64,'A'),(1,'ng')],[182,176,149,119],1.04,0),
+        ('d', .035,.105,[(0,'d'),(.54,'d'),(1,'d')],[129,127,125,124],.62,0),
+        ('j', .069,.185,[(0,'j'),(.26,'i'),(.63,'i'),(1,'ing')],[174,168,141,119],.99,0),
+        ('zh',.080,.225,[(0,'er'),(.28,'eng'),(.63,'eng'),(1,'ng')],[151,155,156,153],.93,.110),
+        ('f', .084,.228,[(0,'A'),(.29,'a'),(.59,'A'),(1,'ng')],[146,125,113,122],1.00,0),
+        ('f', .073,.178,[(0,'u'),(.55,'u'),(1,'u')],[129,129,144,160],.88,.022),
+        ('b', .045,.209,[(0,'u'),(.22,'o'),(.72,'o'),(1,'o')],[161,167,166,162],1.02,0),
+        ('', 0,.205,[(0,'v'),(.49,'v'),(.72,'v'),(1,'n')],[133,131,144,165],.94,0),
+        ('j', .064,.220,[(0,'j'),(.19,'i'),(.44,'E'),(.67,'E'),(1,'n')],[182,179,150,124],1.06,0),
+        ('rr',.068,.255,[(0,'r'),(.41,'er'),(.78,'r'),(1,'r')],[158,153,125,105],.86,.084)
+    ]
+    pos = .067
+    starts = []
+    for c,dc,dv,ph,pt,a,g in score:
+        starts.append(pos)
+        pos += dc+dv+g
+    t = np.arange(int(np.ceil((pos+.057)/.004)))*.004
+    mag = np.zeros((513,len(t)))
+    def smooth(x):
+        x=np.clip(x,0,1)
+        return x*x*(3-2*x)
+    def band(mu,w):
+        return np.exp(-.5*((f-mu)/w)**2)
+    def grain(tt):
+        return np.exp(.31*np.sin(f*.011+tt*271+1.2*np.sin(f*.0017-tt*174)) +
+                      .22*np.cos(f*.022-tt*387)+.19*np.sin(f*.0039+tt*129)+
+                      .14*np.sin(tt*449+f*.031))
+    def voice(idx,tt,p,forms,amp,nas):
+        p=p*(1+.0033*np.sin(tt*36.8)+.0018*np.cos(tt*67))
+        z=np.zeros((513,len(tt)))
+        for k in range(1,1+int(7200/np.min(p))):
+            h=k*p
+            F1,F2,F3=forms
+            def res(F,b):
+                return 1/(1+((h-F)/b)**2)
+            strength=(.115/(k**1.18)+.257*res(F1,83+.036*F1)
+                      +(.145-.033*(F2<1100))*res(F2,95+.016*F2)
+                      +.057*res(F3,132)+.025*res(3570,171)+.011*res(4520,235))
+            ns=.129/(k**1.46)+.091*res(255,80)+.026*res(1070,120)+.017*res(2210,150)
+            strength=(1-nas)*strength+nas*ns
+            x=(f-h)/40.
+            win=np.abs(np.sinc(x)+.5*np.sinc(x-1)+.5*np.sinc(x+1))
+            z+=(win*strength*amp)**2
+        mag[:,idx]+=z
+    for start,row in zip(starts,score):
+        c,dc,dv,ph,pt,a,g=row
+        onset=start+dc
+        if dc:
+            idx=np.where((t>=start)&(t<onset))[0]
+            tt=t[idx]
+            q=(tt-start)/dc
+            env=smooth(q/.17)*smooth((1-q)/.24)
+            if c=='m':
+                voice(idx,tt,np.interp(q,[0,1],[pt[0]-8,pt[0]]),
+                      [np.full_like(q,h) for h in tract['n']],(.55+.27*q)*smooth(q/.21),.95)
+            else:
+                if c=='s':
+                    spec=.058*band(6160,1250)+.021*band(4400,860)
+                elif c=='x' or c=='j':
+                    spec=.050*band(4050,1040)+.025*band(6280,1420)+.009*band(2650,535)
+                elif c=='zh' or c=='rr':
+                    spec=.052*band(2640,700)+.024*band(3950,950)+.011*band(5750,1450)
+                elif c=='f':
+                    spec=.014*band(1800,1200)+.016*band(5150,1960)
+                else:
+                    spec=.018*band(1650,850)+.013*band(3420,1390)
+                if c in ('j','zh'):
+                    env*=smooth((q-.22)/.095)*(1+.62*np.exp(-((q-.36)/.095)**2))
+                if c in ('k','b','d'):
+                    release={'b':.76,'d':.69,'k':.24}[c]
+                    env=smooth((q-release)/.05)*smooth((1-q)/.095)*(
+                        .43+1.94*np.exp(-((q-release-.073)/.066)**2))
+                    if c=='k':
+                        spec=spec+.023*band(1350,420)
+                    if c=='b':
+                        spec=.029*band(950,700)+.007*band(2700,1450)
+                if c=='rr':
+                    env*=.51
+                    voice(idx,tt,pt[0]-4+4*q,[np.full_like(q,h) for h in tract['r']],
+                          .68*smooth(q/.45),0)
+                mag[:,idx]+=(spec*env*grain(tt)*a)**2
+        idx=np.where((t>=onset)&(t<onset+dv))[0]
+        tt=t[idx]
+        u=(tt-onset)/dv
+        knots=np.array([item[0] for item in ph])
+        vals=np.array([tract[item[1]] for item in ph])
+        seg=np.clip(np.searchsorted(knots,u)-1,0,len(knots)-2)
+        w=smooth((u-knots[seg])/(knots[seg+1]-knots[seg]))
+        forms=[vals[seg,b]*(1-w)+vals[seg+1,b]*w for b in range(3)]
+        p=np.interp(u,[0,.28,.70,1],pt)
+        nasal=ph[-1][1] in ('n','ng','ing')
+        nas=.89*smooth((u-.64)/.32) if nasal else 0
+        if c=='m':
+            nas=.68*(1-smooth(u/.18))
+        attack=.019 if c not in ('','rr','m') else .012
+        fade=.036 if g>.05 else .021
+        env=smooth((tt-onset+.003)/attack)*smooth(((1-u)*dv)/fade)
+        env*=a*(.91+.1*np.sin(np.pi*u))*(1-.105*u)
+        voice(idx,tt,p,forms,env,nas)
+        if c in ('s','rr'):
+            spec=(.012*band(5590,1460) if c=='s' else .008*band(2950,950))
+            mag[:,idx]+=(spec*env*(.38+.62*np.exp(-4*u))*grain(tt))**2
+    return np.clip(10*np.log10(np.maximum(mag,1e-8)),-80.,0.)

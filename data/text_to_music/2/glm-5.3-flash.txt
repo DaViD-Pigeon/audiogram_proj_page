@@ -1,0 +1,117 @@
+def draw():
+    bin_hz = 16000.0 / 1024.0
+    grid = np.full((513, 2501), -80.0)
+    lin = np.zeros((513, 2501))
+
+    def note(t0, dur, f0, level_db, tau, kmax=14, tilt=1.5, vib_hz=0.0, vib_amt=0.0):
+        t_end = min(t0 + dur, 2440)
+        if t_end <= t0:
+            return
+        ts = np.arange(t0, t_end)
+        ages = (ts - t0).astype(np.float64)
+        env = np.minimum(ages / 2.0, 1.0) * np.exp(-ages / tau)
+        base = 10.0 ** (level_db / 20.0)
+        fm = 1.0
+        if vib_amt > 0.0:
+            fm = 1.0 + vib_amt * np.sin(2.0 * np.pi * vib_hz * (ts * 0.004))
+        for k in range(1, kmax + 1):
+            if f0 * k > 7500.0:
+                break
+            amp = base * (k ** (-tilt)) * env
+            b = (f0 * k * fm) / bin_hz + 0.0 * ages
+            bi = np.rint(b).astype(np.int64)
+            s = 0.8 + 0.06 * k
+            for off in (-2, -1, 0, 1, 2):
+                w = np.exp(-0.5 * (off / s) ** 2)
+                bb = bi + off
+                m = (bb >= 0) & (bb < 513)
+                lin[bb[m], ts[m]] += amp[m] * w
+
+    def click(t0, level_db, lo_bin, hi_bin, dur=3):
+        t_end = min(t0 + dur, 2440)
+        amp = 10.0 ** (level_db / 20.0)
+        for t in range(t0, t_end):
+            bs = np.arange(lo_bin, hi_bin)
+            w = (0.55 + 0.45 * np.sin(bs * 1.7 + t * 2.3)) * np.exp(-((t - t0) / 1.4) ** 2)
+            lin[lo_bin:hi_bin, t] += amp * w
+
+    def strum(t0, strings, level_db, spread=2):
+        for i, f in enumerate(strings):
+            note(t0 + i * spread, 150, f, level_db - 0.8 * i,
+                 40.0 + 9000.0 / f, kmax=14, tilt=1.5)
+        click(t0, level_db - 9.0, 4, 240, 2)
+
+    chords = {
+        'Am': [110.0, 164.81, 220.0, 261.63, 329.63, 440.0],
+        'G':  [98.0, 146.83, 196.0, 246.94, 293.66, 392.0],
+        'F':  [87.31, 130.81, 174.61, 220.0, 261.63, 349.23],
+        'E':  [82.41, 123.47, 164.81, 207.65, 246.94, 329.63],
+    }
+    roots = {'Am': 55.0, 'G': 49.0, 'F': 43.65, 'E': 41.2}
+
+    slots = [(16, 'Am'), (248, 'G'), (480, 'F'), (712, 'E'),
+             (944, 'Am'), (1176, 'G'), (1408, 'F'), (1640, 'E'),
+             (1872, 'Am'), (2104, 'E')]
+
+    for start, name in slots:
+        strings = chords[name]
+        root = roots[name]
+        for i in range(8):
+            ts = start + 29 * i
+            if ts > 2370:
+                continue
+            if i in (0, 4):
+                strum(ts, strings, -15.0)
+            elif i in (2, 6):
+                strum(ts, strings, -19.0)
+            else:
+                strum(ts, strings[2:], -23.0)
+        note(start, 110, root, -13.0, 90.0, kmax=8, tilt=0.9)
+        note(start + 116, 90, root, -16.0, 70.0, kmax=8, tilt=0.9)
+
+    note(2104, 336, 82.41, -15.0, 130.0, kmax=6, tilt=0.8)
+    note(2104, 336, 164.81, -17.0, 120.0, kmax=10, tilt=1.1)
+
+    j = 0
+    while True:
+        ts = 16 + 29 * j
+        if ts >= 2360:
+            break
+        lvl = -28.0 if (j % 4 == 0) else -34.0
+        click(ts, lvl, 150, 400, 2)
+        j += 1
+
+    bs0 = 16
+    while bs0 + 348 < 2400:
+        click(bs0 + 116, -16.0, 30, 330, 4)
+        click(bs0 + 348, -16.0, 30, 330, 4)
+        bs0 += 464
+
+    mel = [
+        (944, 29, 440.0), (973, 29, 493.88), (1002, 29, 523.25),
+        (1031, 29, 587.33), (1060, 58, 659.26), (1118, 29, 587.33),
+        (1147, 29, 659.26),
+        (1176, 29, 698.46), (1205, 29, 659.26), (1234, 29, 587.33),
+        (1263, 29, 523.25), (1292, 29, 493.88), (1321, 29, 523.25),
+        (1350, 58, 587.33),
+        (1408, 29, 698.46), (1437, 29, 659.26), (1466, 29, 587.33),
+        (1495, 58, 523.25), (1553, 29, 587.33), (1582, 29, 659.26),
+        (1640, 29, 587.33), (1669, 29, 493.88), (1698, 29, 440.0),
+        (1727, 29, 493.88), (1756, 29, 587.33), (1785, 58, 830.61),
+        (1843, 29, 880.0),
+        (1872, 29, 880.0), (1901, 29, 830.61), (1930, 29, 698.46),
+        (1959, 29, 659.26), (1988, 29, 587.33), (2017, 29, 523.25),
+        (2046, 29, 493.88), (2075, 29, 440.0),
+        (2104, 58, 659.26), (2162, 29, 698.46), (2191, 320, 659.26),
+    ]
+    for (t0, dur, f0) in mel:
+        tau = 90.0 if dur > 120 else 45.0
+        vamt = 0.007 if dur > 120 else 0.003
+        note(t0, dur, f0, -17.0, tau, kmax=10, tilt=1.2,
+             vib_hz=5.5, vib_amt=vamt)
+
+    db = 20.0 * np.log10(np.maximum(lin, 1.0e-4) / 100.0)
+    grid[:] = np.clip(db, -80.0, 0.0)
+    grid[:, :12] = -80.0
+    grid[:, 2456:] = -80.0
+    return grid

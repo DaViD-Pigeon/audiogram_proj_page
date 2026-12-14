@@ -1,0 +1,382 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    power = np.zeros((513, 2501))
+    time = np.arange(2501) * .004
+    freq = np.arange(513) * 15.625
+    pi = np.pi
+
+    x = np.arange(10001) * .001
+    lobe = (np.sinc(x) + .5 * np.sinc(x - 1) + .5 * np.sinc(x + 1)) ** 2
+
+    def beat(b):
+        return .147 + .148 * b + .0035 * np.sin(1.57 * b) + .002 * np.sin(.81 * b)
+
+    def bump(f, c, w):
+        return np.exp(-.5 * ((f - c) / w) ** 2)
+
+    def noise(at, spectrum, decay, seed, rise=.005):
+        i = max(0, int((at - .012) * 250))
+        j = min(2501, int((at + rise + 5.5 * decay) * 250) + 2)
+        if j <= i:
+            return
+        t = time[i:j] - at
+        env = np.interp(t, [-.012, -.007, -.003, 0., rise, rise + .006],
+                        [0., .07, .28, .63, 1., .98])
+        env = env * np.exp(-np.maximum(0., t - rise) / decay)
+        k = np.arange(513)[:, None]
+        u = np.arange(i, j)[None, :]
+        a = .43 * np.sin(.057 * k * u + 1.32 * k + .781 * u + seed)
+        a = a + .31 * np.cos(.0231 * k * k + .171 * u + .0081 * u * k + seed * 2.7)
+        a = a + .21 * np.sin(.493 * k - 1.47 * u + .0043 * u * u + seed * .57)
+        texture = (.97 + a) ** 2 / 1.12
+        power[:, i:j] += spectrum[:, None] ** 2 * env[None, :] ** 2 * texture
+
+    def tone(at, hz, strength, decay, duration, width=1., drop=0., glide=.02):
+        i = max(0, int((at - .012) * 250))
+        j = min(2501, int((at + duration) * 250) + 1)
+        if j <= i:
+            return
+        t = time[i:j] - at
+        t0 = np.maximum(t, 0.)
+        center = hz + drop * np.exp(-t0 / glide)
+        env = np.interp(t, [-.012, -.008, -.004, 0., .005, .011],
+                        [0., .04, .23, .59, .93, 1.])
+        env = strength * env * np.exp(-t0 / decay)
+        lo = max(0, int((hz + min(0., drop) - 220 * width) / 15.625))
+        hi = min(513, int((hz + max(0., drop) + 220 * width) / 15.625) + 2)
+        z = np.abs(freq[lo:hi, None] - center[None, :]) * (.025 / width)
+        idx = np.minimum(10000, (1000 * z + .5).astype(np.int32))
+        power[lo:hi, i:j] += lobe[idx] * env[None, :] ** 2
+
+    def guitar(at, midi, length, amp, kind, seed, legato=0., bend=0.):
+        i = max(0, int((at - .013) * 250))
+        release = .032
+        if kind == 1:
+            release = .022
+        if kind == 2:
+            release = .039
+        j = min(2501, int((at + length + 4.5 * release) * 250) + 2)
+        if j <= i:
+            return
+        t = time[i:j] - at
+        u = np.maximum(t, 0.)
+        v = np.maximum(t - .008, 0.)
+        f0 = 440. * np.exp2((midi - 69.) / 12.)
+        if kind == 0:
+            pos = .168 + .030 * np.sin(1.71 * seed) + .014 * np.cos(.47 * seed)
+            stiffness = .000025 + .000009 * np.cos(seed)
+            decay = 1.53
+            slope = 1.30
+            pick = .0067
+            vibrato = 10.5
+            attack = 1.
+        elif kind == 1:
+            pos = .128 + .037 * np.sin(1.32 * seed)
+            stiffness = .000035 + .000014 * np.cos(seed * 1.7)
+            decay = 2.06
+            slope = 1.27
+            pick = .0035
+            vibrato = 1.8
+            attack = 1.18
+        else:
+            pos = .201 + .038 * np.sin(1.53 * seed)
+            stiffness = .000045 + .000014 * np.sin(seed)
+            decay = 1.34
+            slope = 1.30
+            pick = .0045
+            vibrato = 2.3
+            attack = .86
+        cents = 2.25 * np.sin(seed * 2.13) + 1.1 * np.cos(midi * 1.64)
+        cents = cents + (5.1 + 2.6 * np.cos(seed)) * np.exp(-u / .036)
+        cents = cents + bend * np.exp(-u / .025)
+        cents = cents + vibrato * np.sin(2 * pi * (5.25 + .36 * np.sin(seed)) * u + seed) * np.clip((u - .062) / .135, 0., 1.)
+        fundamental = f0 * np.exp2(cents / 1200.)
+        env = np.interp(t, [-.013, -.009, -.005, 0., .005, .010, .016],
+                        [0., .025, .157, .52, .867, .985, 1.])
+        env = env * np.exp(-np.maximum(0., t - length) / release)
+        env = env * (1. + .027 * np.sin(2 * pi * 7.9 * u + seed) + .015 * np.cos(2 * pi * 13.3 * u + seed))
+        width = 1. + .34 * np.exp(-u / .010) + .045 * np.exp(-u / .042)
+        denominator = .18 + .82 * np.abs(np.sin(pi * pos))
+        maxh = min(51, int(7860. / f0))
+        for h in range(1, maxh + 1):
+            mult = h * np.sqrt(1. + stiffness * (h * h - 1))
+            fh = mult * f0
+            if fh > 7950.:
+                break
+            node = (.18 + .82 * np.abs(np.sin(pi * pos * h))) / denominator
+            body = (.905 + .28 * bump(fh, 106., 24.) + .32 * bump(fh, 207., 39.)
+                    + .20 * bump(fh, 407., 79.) + .108 * bump(fh, 890., 188.)
+                    + .08 * bump(fh, 1790., 355.))
+            if kind == 2 and h == 1:
+                body *= .91
+            if kind == 0 and h == 1:
+                body *= 1.07
+            color = (1. + (fh / 3650.) ** 2) ** (-.72)
+            variation = 1. + .095 * np.sin(h * 2.57 + midi * .72) + .065 * np.sin(h * 1.31 + seed * .81)
+            gain = amp * body * variation * node * color / h ** slope
+            if h > 1:
+                gain *= 1. - .18 * legato
+            if gain < .00012:
+                continue
+            rate = decay + .105 * (h - 1) + .00120 * fh + .00000026 * fh * fh
+            rate *= 1. + .071 * np.cos(seed + h * .83)
+            mode = gain * env * np.exp(-rate * v)
+            mode = mode * (1. + (.12 + .025 * min(h, 10)) * attack * (1. - .63 * legato) * np.exp(-v / .023))
+            mode = mode * (1. + .038 * np.sin(2 * pi * (1.7 + .21 * h) * u + .8 * h + seed))
+            center = fundamental * mult
+            center = center + .12 * np.sin(.9 * h + seed) * h * np.exp(-u / .033)
+            lo = max(0, int((fh - 225. - fh * .037) / 15.625))
+            hi = min(513, int((fh + 225. + fh * .037) / 15.625) + 2)
+            if hi <= lo:
+                continue
+            distance = np.abs(freq[lo:hi, None] - center[None, :])
+            z = distance * .025 / width[None, :]
+            idx = np.minimum(10000, (1000. * z + .5).astype(np.int32))
+            profile = lobe[idx]
+            profile = profile + .008 * np.exp(-u[None, :] / .016) / (1. + (distance / 69.) ** 4)
+            power[lo:hi, i:j] += profile * mode[None, :] ** 2
+
+        scale = amp / (.16 if kind == 0 else (.058 if kind == 1 else .15))
+        strength = pick * scale * (1. - .78 * legato)
+        spec = strength * (.19 + .49 * bump(freq, 1540., 980.)
+                           + .54 * bump(freq, 2970. + 330. * np.sin(seed), 1190.)
+                           + .23 * bump(freq, 5160., 1510.))
+        spec = spec * (1. - np.exp(-freq / 385.))
+        noise(at - .002, spec, .010 + .002 * np.sin(seed), seed + .7, .003)
+        body = strength * (1.15 * bump(freq, 113., 57.)
+                           + 1.38 * bump(freq, 218., 75.)
+                           + .93 * bump(freq, 429., 123.)
+                           + .39 * bump(freq, 814., 290.))
+        noise(at + .001, body, .024, seed + 1.85, .005)
+
+    def strum(b, chord, strength, hold, direction, seed, count, spread=.011):
+        notes = chord[-count:]
+        if direction < 0:
+            notes = notes[::-1]
+        start = beat(b) + .0025 * np.sin(seed)
+        for s in range(len(notes)):
+            delay = spread * s * (1. + .105 * np.sin(seed + s * .91))
+            velocity = strength * (1. + .105 * np.sin(seed * 1.17 + s * 2.12))
+            if direction < 0:
+                velocity *= 1. - .071 * s
+            else:
+                velocity *= .93 + .032 * s
+            guitar(start + delay, notes[s], max(.037, .148 * hold - delay),
+                   velocity, 1, seed + 1.67 * s)
+        rasp = (.0015 * strength / .052) * (bump(freq, 2070., 1380.) + .66 * bump(freq, 4710., 1500.))
+        noise(start + .004, rasp, .018 + .3 * spread, seed * 2.31, .009)
+
+    def chuck(b, strength, seed):
+        at = beat(b)
+        spec = strength * (.0076 * bump(freq, 648., 319.)
+                           + .0087 * bump(freq, 1640., 860.)
+                           + .0055 * bump(freq, 3390., 1340.)
+                           + .0026 * bump(freq, 5630., 1490.))
+        noise(at - .005, spec, .016, seed, .006)
+        noise(at + .011, spec * .54, .021, seed + 8.2, .004)
+        for k in range(4):
+            tone(at + .005 * k, 149. + 53. * k + 20. * np.cos(seed + k),
+                 strength * (.032 - .0032 * k), .024, .12, 1.36, 14., .011)
+
+    def bass(b, midi, hold, amp, seed):
+        guitar(beat(b) - .005, midi, .148 * hold, amp, 2, seed)
+
+    def cajon(b, strength, seed):
+        at = beat(b) - .006 + .002 * np.sin(seed)
+        tone(at, 71. + 2.3 * np.sin(seed), .158 * strength, .072, .35, 1.06, 57., .022)
+        tone(at + .003, 124., .072 * strength, .052, .27, 1.10, 27., .017)
+        tone(at, 187. + 7. * np.cos(seed), .040 * strength, .035, .19, 1.18, 13., .014)
+        spec = strength * (.022 * bump(freq, 210., 137.) + .008 * bump(freq, 579., 283.)
+                           + .0036 * bump(freq, 1620., 890.))
+        noise(at, spec, .022, seed, .003)
+
+    def palma(b, strength, seed):
+        at = beat(b) + .003 * np.sin(seed * 1.3)
+        for n in range(3):
+            d = [-.009, .001, .013][n] + .0025 * np.cos(seed + 1.5 * n)
+            c = 870. + 180. * np.sin(seed * .71 + n * 2.7)
+            spec = (.014 * bump(freq, c, 305.)
+                    + .013 * bump(freq, c * 1.85, 513.)
+                    + .0074 * bump(freq, 3050., 910.)
+                    + .0042 * bump(freq, 5160., 1420.))
+            spec = spec * strength * [.72, 1., .56][n]
+            noise(at + d, spec, .014 + .0045 * n, seed * .76 + n * 3.19, .003)
+        noise(at + .008, strength * (.0064 * bump(freq, 2190., 1350.) + .0036 * bump(freq, 4730., 1760.)),
+              .041, seed + 9.1, .005)
+        tone(at, 357. + 17. * np.sin(seed), strength * .036, .031, .16, 1.45, 47., .011)
+        tone(at + .006, 562., strength * .022, .026, .13, 1.55, 27., .01)
+
+    def shaker(b, strength, seed):
+        at = beat(b) - .015 + .003 * np.sin(seed)
+        spec = strength * (.00115 * bump(freq, 2660., 1150.)
+                           + .00345 * bump(freq, 5640. + 250. * np.sin(seed), 1530.)
+                           + .0020 * bump(freq, 7580., 1210.))
+        noise(at, spec, .024, seed, .014)
+        noise(at + .012, spec * .47, .025, seed + 2.1, .008)
+
+    am = [45, 52, 57, 60, 64]
+    g = [43, 47, 50, 55, 59, 67]
+    f = [41, 48, 53, 57, 60, 65]
+    e = [40, 47, 50, 56, 59, 64]
+    chords = [am, g, f, e, am, g]
+    fifths = [40, 50, 48, 47, 40, 50]
+
+    for bar in range(6):
+        b = bar * 8
+        chord = chords[bar]
+        seed = 11. + bar * 17.7
+        dynamic = [1., .94, .98, 1.04, 1.07, 1.01][bar]
+        bass(b, chord[0], 3.62, .149 * dynamic, seed)
+        strum(b + .046, chord, .051 * dynamic, 1.79, 1, seed + 1., len(chord) - 1, .0106)
+        if bar in [1, 3, 5]:
+            strum(b + 1.12, chord, .025 * dynamic, .63, -1, seed + 2., 3, .008)
+        strum(b + 2.01, chord, .038 * dynamic, .65, 1, seed + 3., 4, .009)
+        strum(b + 2.99, chord, .055 * dynamic, .90, -1, seed + 4., 4, .009)
+        chuck(b + 4., .89 * dynamic, seed + 5.)
+        bass(b + 4.04, fifths[bar], 1.69, .111 * dynamic, seed + 6.)
+        strum(b + 5.01, chord, .034 * dynamic, .79, -1, seed + 7., 3, .0085)
+        if bar == 3:
+            strum(b + 5.91, chord, .042, .50, 1, seed + 8., 5, .007)
+            strum(b + 6.48, chord, .044, .49, 1, seed + 9., 4, .0065)
+            strum(b + 7.04, chord, .052, .74, -1, seed + 10., 4, .007)
+        else:
+            strum(b + 6., chord, .047 * dynamic, .88, 1, seed + 8., len(chord), .009)
+            if bar != 2:
+                strum(b + 7.05, chord, .032 * dynamic, .62, -1, seed + 9., 3, .008)
+            else:
+                chuck(b + 7.21, .39, seed + 9.)
+
+    bass(48., 41, 3.66, .153, 122.)
+    strum(48.045, f, .055, 1.76, 1, 123., 5, .011)
+    strum(50., f, .042, .71, 1, 125., 4, .009)
+    strum(51., f, .053, .78, -1, 127., 4, .009)
+    bass(52., 40, 3.7, .161, 131.)
+    strum(52.06, e, .058, 1.52, 1, 132., 5, .010)
+    strum(53.55, e, .035, .42, -1, 133., 3, .007)
+    strum(54.07, e, .042, .49, 1, 134., 5, .007)
+    strum(54.65, e, .045, .47, 1, 135., 4, .0065)
+    strum(55.2, e, .053, .62, -1, 136., 4, .0075)
+    bass(56., 45, 2.62, .156, 141.)
+    strum(56.04, am, .054, 1.73, 1, 142., 4, .011)
+    strum(58.01, am, .042, .61, -1, 143., 4, .008)
+    chuck(59., .81, 144.)
+    bass(60., 45, 5.1, .165, 147.)
+    strum(60.035, [45, 52, 57, 60, 64, 69], .061, 5.25, 1, 149., 5, .014)
+
+    for bar in range(7):
+        b = 8 * bar
+        seed = 9.41 * bar + 1.4
+        cajon(b, 1. if bar != 4 else 1.09, seed)
+        cajon(b + 3.02, .58 if bar % 2 == 0 else .47, seed + 2.)
+        if bar in [1, 3, 5, 6]:
+            cajon(b + 6., .74, seed + 3.)
+        else:
+            cajon(b + 6.02, .53, seed + 3.)
+        palma(b + 4., .95 + .08 * np.sin(seed), seed + 4.)
+        if bar in [1, 3, 5]:
+            palma(b + 7.05, .39, seed + 6.)
+        if bar == 6:
+            cajon(52., .84, seed + 7.)
+        for s in range(8):
+            level = [.57, .29, .89, .42, .54, .35, .94, .41][s]
+            if s == 1 and bar in [0, 2, 5]:
+                continue
+            shaker(b + s + .012, level * (1. + .09 * np.sin(seed + 2.3 * s)), seed + 3.5 * s)
+    cajon(56., 1.04, 79.)
+    shaker(56., .66, 79.)
+    shaker(57., .35, 80.)
+    shaker(58., .93, 81.)
+    shaker(59., .39, 82.)
+    palma(59., .57, 83.)
+    cajon(60., 1.08, 85.)
+    palma(60.015, .91, 86.)
+    shaker(60., .87, 87.)
+
+    melody = [
+        (-.44, 74, .35, .65, 0., -22.),
+        (.02, 76, 1.63, 1.05, .13, -29.),
+        (1.99, 76, .77, .91, 0., 0.),
+        (3.01, 74, .87, .89, .10, 0.),
+        (4.01, 72, .60, 1., 0., -8.),
+        (4.68, 74, .43, .74, .89, -32.),
+        (5.18, 72, .64, .80, .85, 13.),
+        (6.00, 71, .87, .88, .13, 0.),
+        (7.02, 69, .73, .82, .21, 0.),
+        (8.01, 74, 1.66, 1.06, 0., -18.),
+        (10.02, 74, .78, .90, 0., 0.),
+        (11.00, 72, .88, .89, .15, 0.),
+        (12.00, 71, .63, .99, 0., -6.),
+        (12.70, 72, .43, .72, .91, -26.),
+        (13.20, 71, .59, .78, .85, 16.),
+        (14.01, 69, .88, .88, .12, 0.),
+        (15.00, 67, .77, .82, .16, 0.),
+        (16.01, 72, 1.64, 1.05, 0., -24.),
+        (18.00, 72, .75, .92, 0., 0.),
+        (19.00, 71, .83, .86, .13, 0.),
+        (20.02, 69, 1.62, 1.01, 0., -9.),
+        (22.05, 67, .83, .88, 0., 0.),
+        (23.02, 65, .85, .88, .18, 0.),
+        (24.01, 64, .84, 1.03, 0., 0.),
+        (25.00, 65, .84, .82, .39, -17.),
+        (26.00, 68, .82, .95, 0., -15.),
+        (26.98, 71, 1.67, 1.04, 0., -9.),
+        (28.98, 72, .49, .83, .27, -13.),
+        (29.56, 71, .52, .78, .88, 13.),
+        (30.20, 68, .97, .93, .05, 0.),
+        (31.53, 74, .37, .61, .10, -13.),
+        (32.01, 76, 1.66, 1.09, .10, -33.),
+        (34.00, 76, .79, .95, 0., 0.),
+        (35.01, 74, .84, .89, .15, 0.),
+        (36.00, 72, .85, 1.01, 0., -7.),
+        (37.01, 71, .81, .86, .21, 0.),
+        (38.00, 69, .83, .91, 0., 0.),
+        (39.01, 72, .83, .88, .16, -12.),
+        (40.00, 71, .84, .97, 0., 0.),
+        (41.00, 74, .77, .95, .11, -10.),
+        (41.97, 79, 2.58, 1.12, 0., -46.),
+        (45.00, 77, .85, .96, 0., -5.),
+        (46.00, 76, .86, .92, .19, 0.),
+        (47.01, 74, .82, .90, .19, 0.),
+        (48.00, 72, .79, 1.05, 0., -12.),
+        (48.94, 74, .42, .75, .79, -29.),
+        (49.45, 72, .41, .79, .85, 16.),
+        (50.01, 69, .86, .94, 0., 0.),
+        (51.02, 65, .86, .90, .10, 0.),
+        (52.00, 68, .85, 1.02, 0., -14.),
+        (53.00, 71, .83, .96, .09, 0.),
+        (53.97, 76, .66, 1.04, 0., -21.),
+        (54.72, 74, .53, .84, .51, 9.),
+        (55.38, 71, .49, .85, .24, 0.),
+        (56.01, 69, .83, 1.04, 0., -8.),
+        (57.01, 72, .83, .94, .08, -12.),
+        (58.00, 71, .82, .87, .15, 0.),
+        (59.01, 68, .76, .91, 0., -9.),
+        (60.00, 69, 5.05, 1.10, 0., -27.)
+    ]
+    for n in range(len(melody)):
+        b, note, hold, velocity, legato, bend = melody[n]
+        seed = 201. + 3.713 * n
+        at = beat(b) + .003 * np.sin(2.19 * n) + .0015 * np.cos(n * .87)
+        amplitude = .151 * velocity * (1. + .036 * np.sin(n * 1.81))
+        guitar(at, note, .148 * hold, amplitude, 0, seed, legato, bend)
+
+    for b, level in [(7.68, .8), (15.67, .68), (23.72, .63), (31.39, .91),
+                     (39.68, .63), (41.68, .8), (47.7, .75), (55.7, .57)]:
+        at = beat(b)
+        for n in range(3):
+            c = 1150. + 515. * n + 210. * np.sin(b)
+            spec = level * (.0027 * bump(freq, c, 240.) + .0017 * bump(freq, c * 2., 530.))
+            noise(at + .009 * n, spec, .015, b + n, .006)
+
+    direct = power.copy()
+    power[:, 4:] += .036 * direct[:, :-4]
+    power[:, 9:] += .019 * direct[:, :-9]
+    room = np.zeros(513)
+    for n in range(7, 2501):
+        room = .946 * room + .054 * direct[:, n - 7]
+        power[:, n] += .039 * room
+    fade = np.clip((9.935 - time) / .236, 0., 1.)
+    fade = fade * np.clip((time - .043) / .025, 0., 1.)
+    power *= fade[None, :] ** 2
+    grid[:, :] = np.clip(10. * np.log10(np.maximum(power, 1.e-8)), -80., 0.)
+    return grid

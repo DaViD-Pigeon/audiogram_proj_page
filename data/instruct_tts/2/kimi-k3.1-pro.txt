@@ -1,0 +1,146 @@
+def draw():
+    n_fft = 1024
+    sample_rate = 16000
+    hop = 64
+    bin_hz = sample_rate / n_fft
+    n_bins = n_fft // 2 + 1
+    window = np.hanning(400)
+    scale = np.sum(window) / 2.0
+    freqs = np.arange(n_bins) * bin_hz
+    bins = np.arange(n_bins)
+    spec = np.zeros((n_bins, 1300), dtype=np.float64)
+    t = 35
+
+    def voiced(a, b, p0, p1, fa, fb, level, nasal):
+        for i in range(a, b):
+            u = (i - a + 0.5) / (b - a)
+            f0 = p0 + (p1 - p0) * u
+            f0 *= 1.0 + 0.009 * np.sin(i * 0.117) + 0.004 * np.sin(i * 0.039)
+            f1 = fa[0] + (fb[0] - fa[0]) * u
+            f2 = fa[1] + (fb[1] - fa[1]) * u
+            f3 = fa[2] + (fb[2] - fa[2]) * u
+            gain = level * (0.94 + 0.06 * np.sin(np.pi * u))
+            hmax = int(6200.0 / f0)
+            for h in range(1, hmax + 1):
+                fh = h * f0
+                bw1 = 75.0 + 0.07 * f1
+                bw2 = 105.0 + 0.035 * f2
+                bw3 = 170.0
+                response = 0.022
+                response += np.exp(-0.5 * ((fh - f1) / bw1) ** 2)
+                response += 0.62 * np.exp(-0.5 * ((fh - f2) / bw2) ** 2)
+                response += 0.32 * np.exp(-0.5 * ((fh - f3) / bw3) ** 2)
+                response += 0.10 * np.exp(-0.5 * ((fh - 3500.0) / 500.0) ** 2)
+                if nasal:
+                    response *= 0.72
+                    if fh > 1800.0:
+                        response *= 0.52
+                harmonic = (h ** -0.62) * np.exp(-fh / 12000.0)
+                amplitude = gain * scale * harmonic * response
+                center = fh / bin_hz
+                lo = int(max(0.0, np.floor(center - 5.0)))
+                hi = int(min(float(n_bins), np.ceil(center + 6.0)))
+                d = np.arange(lo, hi) - center
+                line = np.exp(-0.5 * (d / 1.08) ** 2)
+                line += 0.012 * np.exp(-0.5 * (d / 2.8) ** 2)
+                spec[lo:hi, i] += amplitude * line
+
+    def noisy(a, b, kind, level):
+        for i in range(a, b):
+            u = (i - a + 0.5) / (b - a)
+            texture = 0.79 + 0.17 * np.sin(bins * 1.731 + i * 0.913)
+            texture += 0.11 * np.cos(bins * 0.377 - i * 1.137)
+            if kind == 0:
+                envelope = 0.12 + 0.58 * np.exp(-0.5 * ((freqs - 5200.0) / 2600.0) ** 2)
+                envelope += 0.24 * np.exp(-0.5 * ((freqs - 2600.0) / 1700.0) ** 2)
+                envelope *= 1.0 - np.exp(-(freqs / 1200.0) ** 4)
+            elif kind == 1:
+                envelope = np.exp(-0.5 * ((freqs - 3600.0) / 1650.0) ** 2)
+                envelope += 0.28 * np.exp(-0.5 * ((freqs - 6100.0) / 1300.0) ** 2)
+                envelope *= 1.0 - np.exp(-(freqs / 1450.0) ** 4)
+            elif kind == 2:
+                envelope = 0.12 + 0.42 * np.exp(-0.5 * ((freqs - 650.0) / 500.0) ** 2)
+                envelope += 0.34 * np.exp(-0.5 * ((freqs - 1700.0) / 800.0) ** 2)
+                envelope += 0.24 * np.exp(-0.5 * ((freqs - 2900.0) / 1100.0) ** 2)
+                envelope *= np.exp(-freqs / 8500.0)
+            elif kind == 3:
+                envelope = 0.15 + np.exp(-0.5 * ((freqs - 2100.0) / 1250.0) ** 2)
+                envelope += 0.25 * np.exp(-0.5 * ((freqs - 4300.0) / 1600.0) ** 2)
+            elif kind == 4:
+                envelope = 0.12 + np.exp(-0.5 * ((freqs - 3700.0) / 1700.0) ** 2)
+                envelope += 0.35 * np.exp(-0.5 * ((freqs - 6500.0) / 1200.0) ** 2)
+            else:
+                envelope = 0.12 + np.exp(-0.5 * ((freqs - 1450.0) / 1050.0) ** 2)
+                envelope += 0.18 * np.exp(-0.5 * ((freqs - 3200.0) / 1300.0) ** 2)
+            gain = level * scale * (0.90 + 0.10 * np.sin(i * 0.71))
+            if kind >= 3:
+                gain *= np.exp(-2.7 * u)
+            spec[:, i] += gain * envelope * texture
+
+    def V(duration, p0, p1, fa, fb, level, nasal=0):
+        nonlocal t
+        voiced(t, t + duration, p0, p1, fa, fb, level, nasal)
+        t += duration
+
+    def N(duration, kind, level):
+        nonlocal t
+        noisy(t, t + duration, kind, level)
+        t += duration
+
+    def S(duration):
+        nonlocal t
+        t += duration
+
+    V(28, 258.0, 246.0, [320.0, 720.0, 2250.0], [610.0, 1080.0, 2400.0], 0.31)
+    V(60, 246.0, 214.0, [700.0, 1160.0, 2480.0], [720.0, 1090.0, 2420.0], 0.43)
+    V(40, 214.0, 188.0, [700.0, 1100.0, 2400.0], [410.0, 900.0, 2250.0], 0.35)
+    S(26)
+
+    N(18, 0, 0.020)
+    V(45, 188.0, 178.0, [610.0, 1650.0, 2450.0], [675.0, 1730.0, 2420.0], 0.35)
+    V(18, 178.0, 176.0, [260.0, 1370.0, 2350.0], [270.0, 1220.0, 2280.0], 0.16, 1)
+    S(12)
+    N(5, 3, 0.082)
+    N(8, 2, 0.017)
+    V(18, 180.0, 181.0, [290.0, 2050.0, 2700.0], [300.0, 1050.0, 2300.0], 0.28)
+    V(58, 181.0, 170.0, [300.0, 920.0, 2250.0], [300.0, 870.0, 2240.0], 0.32)
+    S(34)
+
+    N(12, 2, 0.019)
+    V(75, 188.0, 232.0, [475.0, 1930.0, 2650.0], [305.0, 2260.0, 2900.0], 0.39)
+    S(10)
+
+    V(62, 190.0, 184.0, [710.0, 1150.0, 2500.0], [325.0, 2190.0, 2900.0], 0.35)
+    V(20, 184.0, 177.0, [250.0, 1080.0, 2200.0], [245.0, 1050.0, 2180.0], 0.15, 1)
+
+    N(28, 1, 0.047)
+    V(75, 177.0, 167.0, [435.0, 1000.0, 2310.0], [475.0, 1240.0, 1620.0], 0.34)
+
+    N(8, 2, 0.014)
+    V(42, 172.0, 174.0, [285.0, 2220.0, 2980.0], [275.0, 2290.0, 3010.0], 0.29)
+
+    V(20, 168.0, 166.0, [320.0, 750.0, 2200.0], [410.0, 970.0, 2260.0], 0.25)
+    V(38, 166.0, 165.0, [430.0, 1000.0, 2280.0], [440.0, 1020.0, 2240.0], 0.27)
+    S(10)
+    N(4, 5, 0.037)
+
+    V(18, 174.0, 176.0, [380.0, 1100.0, 2600.0], [500.0, 1200.0, 2500.0], 0.21)
+    V(65, 176.0, 196.0, [690.0, 1150.0, 2500.0], [320.0, 2160.0, 2900.0], 0.35)
+    S(11)
+    N(4, 3, 0.080)
+    N(6, 2, 0.016)
+
+    V(16, 179.0, 178.0, [290.0, 2050.0, 2700.0], [300.0, 1050.0, 2300.0], 0.27)
+    V(48, 178.0, 172.0, [300.0, 920.0, 2250.0], [300.0, 870.0, 2240.0], 0.30)
+
+    S(10)
+    N(4, 4, 0.072)
+    N(8, 2, 0.018)
+    V(70, 176.0, 145.0, [310.0, 900.0, 2250.0], [295.0, 860.0, 2230.0], 0.35)
+    S(45)
+
+    spec = spec[:, :t]
+    magnitude = np.maximum(spec, 1e-12)
+    db = 20.0 * np.log10(magnitude / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float32)

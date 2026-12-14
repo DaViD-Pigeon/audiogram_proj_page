@@ -1,0 +1,84 @@
+def draw():
+    T = 1171
+    t = np.arange(T) * 0.004
+    fr = np.arange(513) * 15.625
+
+    notes = [(66, 0.0, 1.45), (59, 1.8, 2.777), (71, 2.777, 3.417),
+             (69, 3.417, 4.084), (68, 4.084, 4.75)]
+    midi = np.full(T, 66.0)
+    onset = np.zeros(T)
+    for p, a, b in notes:
+        m = (t >= a) & (t < b)
+        midi[m] = p
+        onset[m] = a
+    g = (t >= 1.45) & (t < 1.8)
+    midi[g] = 59
+    onset[g] = 1.8
+    k = np.ones(15) / 15.0
+    ms = np.convolve(np.pad(midi, 7, mode='edge'), k, mode='valid')
+    since = t - onset
+    depth = 0.25 * np.clip((since - 0.2) / 0.3, 0, 1)
+    ms = ms + depth * np.sin(2 * np.pi * 5.5 * t)
+    f0 = 440.0 * 2 ** ((ms - 69) / 12.0)
+
+    va = [(0, 0), (0.08, 0), (0.14, 1), (1.2, 0.9), (1.42, 0.5), (1.47, 0),
+          (1.8, 0), (1.86, 0.4), (1.92, 1), (2.75, 0.9), (2.8, 1), (3.36, 0.95),
+          (3.39, 0.35), (3.45, 0.35), (3.5, 1), (4.3, 0.9), (4.35, 0.6),
+          (4.42, 1), (4.6, 0.8), (4.65, 0), (5, 0)]
+    vt = np.array([x[0] for x in va])
+    vv = np.array([x[1] for x in va])
+    amp = np.interp(t, vt, vv)
+
+    fk = [(0, 850, 1220, 2810), (1.15, 850, 1220, 2810), (1.42, 500, 1350, 1750),
+          (1.8, 300, 700, 2300), (1.88, 300, 700, 2300), (1.97, 600, 1900, 2850),
+          (2.5, 600, 1900, 2850), (2.65, 480, 1400, 1700), (2.78, 500, 1450, 1750),
+          (2.86, 600, 2000, 2900), (3.34, 600, 2000, 2900), (3.38, 350, 1500, 2500),
+          (3.45, 350, 1500, 2400), (3.53, 500, 1400, 1700), (4.34, 500, 1400, 1700),
+          (4.38, 300, 2500, 3200), (4.44, 350, 1000, 2600), (4.8, 350, 900, 2600)]
+    ft = np.array([x[0] for x in fk])
+    F1 = np.interp(t, ft, np.array([x[1] for x in fk], float))
+    F2 = np.interp(t, ft, np.array([x[2] for x in fk], float))
+    F3 = np.interp(t, ft, np.array([x[3] for x in fk], float))
+    forms = [(F1, 80.0), (F2, 100.0), (F3, 150.0),
+             (np.full(T, 3900.0), 250.0), (np.full(T, 4800.0), 300.0)]
+
+    def filt(x):
+        h = np.ones_like(x)
+        for F, B in forms:
+            h = h * (F ** 2) / np.sqrt((F ** 2 - x ** 2) ** 2 + (B * x) ** 2)
+        return h
+
+    S = np.zeros((513, T))
+    sig = 25.0
+    for h in range(1, 41):
+        hf = f0 * h
+        a = (h ** -0.7) * filt(hf) * (hf < 7600) * amp
+        S += a[None, :] * np.exp(-0.5 * ((fr[:, None] - hf[None, :]) / sig) ** 2)
+    gain = 0.03
+    S = S * gain
+
+    # noise components
+    def env(keys):
+        kt = np.array([x[0] for x in keys])
+        kv = np.array([x[1] for x in keys])
+        return np.interp(t, kt, kv)
+
+    fric = env([(0, 0), (0.03, 0), (0.06, 0.02), (0.12, 0.02), (0.16, 0), (5, 0)])
+    hp = 1.0 / (1.0 + (1500.0 / np.maximum(fr, 1.0)) ** 4)
+    S += fric[None, :] * hp[:, None]
+    vfr = env([(0, 0), (3.36, 0), (3.39, 0.006), (3.45, 0.006), (3.5, 0), (5, 0)])
+    hp2 = 1.0 / (1.0 + (800.0 / np.maximum(fr, 1.0)) ** 2)
+    S += vfr[None, :] * hp2[:, None]
+    wh = env([(0, 0), (1.76, 0), (1.82, 0.004), (1.88, 0), (5, 0)])
+    S += wh[None, :] * hp2[:, None] * filt(np.full(T, 1.0))[None, :] * 0 + wh[None, :] * hp2[:, None]
+    breath = 0.002 * amp
+    bsh = np.zeros((513, T))
+    for F, B in forms[:3]:
+        bsh += np.exp(-0.5 * ((fr[:, None] - F[None, :]) / (B * 3)) ** 2)
+    S += breath[None, :] * bsh
+
+    D = 20 * np.log10(S + 1e-6)
+    D = np.clip(D, -80.0, 0.0)
+    D[:, t < 0.02] = -80.0
+    D[:, t > 4.665] = -80.0
+    return D

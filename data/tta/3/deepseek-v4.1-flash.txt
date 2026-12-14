@@ -1,0 +1,164 @@
+def draw():
+    T = 1210
+    F = 513
+    sr = 16000.0
+    n_fft = 1024.0
+    hop = 64.0
+    grid = np.full((513, 1210), -80.0)
+    f = np.arange(F) * (sr / n_fft)
+    t = np.arange(T) * (hop / sr)
+    frames = np.arange(T)
+    fr = f[:, None]
+    tr = frames[None, :]
+    mag = np.zeros((F, T), dtype=np.float64)
+
+    def smoothstep(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    speck = np.sin(fr * 12.9898 + tr * 78.233) * 43758.5453
+    speck = speck - np.floor(speck)
+    tex = 0.32 + 0.68 * speck
+
+    slow = 0.80 + 0.20 * np.sin(2.0 * np.pi * 2.4 * t + 0.45 * np.sin(2.0 * np.pi * 0.7 * t))
+    flow_env = smoothstep((frames - 78.0) / 30.0) * smoothstep((1135.0 - frames) / 55.0)
+
+    low = np.exp(-f / 950.0)
+    body = np.exp(-0.5 * ((f - 1100.0) / 1300.0) ** 2)
+    hiss = np.exp(-0.5 * ((f - 4200.0) / 2600.0) ** 2)
+    sparkle = np.exp(-0.5 * ((f - 6200.0) / 1800.0) ** 2)
+    base = 0.55 * low + 0.75 * body + 0.30 * hiss + 0.12 * sparkle
+
+    mag += 38.0 * base[:, None] * flow_env[None, :] * tex * slow[None, :]
+
+    gurgle_mod = (0.5 + 0.5 * np.sin(2.0 * np.pi * (2.4 * t + 0.35 * np.sin(2.0 * np.pi * 0.7 * t)))) ** 2
+    gurgle_spec = np.exp(-0.5 * ((f - 360.0) / 220.0) ** 2) + 0.5 * np.exp(-0.5 * ((f - 90.0) / 70.0) ** 2)
+    mag += 24.0 * gurgle_spec[:, None] * flow_env[None, :] * gurgle_mod[None, :] * (0.55 + 0.45 * tex)
+
+    hiss_mod = flow_env * (0.55 + 0.25 * np.sin(2.0 * np.pi * 7.7 * t) + 0.20 * np.sin(2.0 * np.pi * 13.1 * t + 0.7))
+    hiss_mod = np.clip(hiss_mod, 0.0, 1.0)
+    hiss_spec = np.exp(-0.5 * ((f - 5600.0) / 2300.0) ** 2)
+    mag += 11.0 * hiss_spec[:, None] * hiss_mod[None, :] * (0.40 + 0.60 * tex)
+
+    events = []
+
+    e = dict()
+    e["start"] = 66.0
+    e["amp"] = 46.0
+    e["cf"] = 120.0
+    e["bw"] = 170.0
+    e["tau"] = 34.0
+    e["click"] = 0.90
+    events.append(e)
+
+    e = dict()
+    e["start"] = 82.0
+    e["amp"] = 34.0
+    e["cf"] = 1500.0
+    e["bw"] = 950.0
+    e["tau"] = 24.0
+    e["click"] = 0.70
+    events.append(e)
+
+    e = dict()
+    e["start"] = 148.0
+    e["amp"] = 39.0
+    e["cf"] = 2350.0
+    e["bw"] = 420.0
+    e["tau"] = 26.0
+    e["click"] = 0.45
+    events.append(e)
+
+    e = dict()
+    e["start"] = 246.0
+    e["amp"] = 46.0
+    e["cf"] = 1250.0
+    e["bw"] = 380.0
+    e["tau"] = 31.0
+    e["click"] = 0.55
+    events.append(e)
+
+    e = dict()
+    e["start"] = 388.0
+    e["amp"] = 32.0
+    e["cf"] = 3150.0
+    e["bw"] = 520.0
+    e["tau"] = 22.0
+    e["click"] = 0.35
+    events.append(e)
+
+    e = dict()
+    e["start"] = 527.0
+    e["amp"] = 42.0
+    e["cf"] = 1750.0
+    e["bw"] = 440.0
+    e["tau"] = 28.0
+    e["click"] = 0.50
+    events.append(e)
+
+    e = dict()
+    e["start"] = 703.0
+    e["amp"] = 35.0
+    e["cf"] = 3850.0
+    e["bw"] = 650.0
+    e["tau"] = 20.0
+    e["click"] = 0.30
+    events.append(e)
+
+    e = dict()
+    e["start"] = 842.0
+    e["amp"] = 48.0
+    e["cf"] = 980.0
+    e["bw"] = 320.0
+    e["tau"] = 34.0
+    e["click"] = 0.55
+    events.append(e)
+
+    e = dict()
+    e["start"] = 974.0
+    e["amp"] = 31.0
+    e["cf"] = 2700.0
+    e["bw"] = 500.0
+    e["tau"] = 24.0
+    e["click"] = 0.35
+    events.append(e)
+
+    e = dict()
+    e["start"] = 1082.0
+    e["amp"] = 41.0
+    e["cf"] = 1450.0
+    e["bw"] = 390.0
+    e["tau"] = 30.0
+    e["click"] = 0.45
+    events.append(e)
+
+    e = dict()
+    e["start"] = 1122.0
+    e["amp"] = 27.0
+    e["cf"] = 2100.0
+    e["bw"] = 600.0
+    e["tau"] = 36.0
+    e["click"] = 0.30
+    events.append(e)
+
+    for e in events:
+        s = e["start"]
+        amp = e["amp"]
+        cf = e["cf"]
+        bw = e["bw"]
+        tau = e["tau"]
+        click = e["click"]
+        dt = frames - s
+        atk = smoothstep(dt / 2.0)
+        dec = np.exp(-np.maximum(dt, 0.0) / tau)
+        env = np.where(dt >= 0.0, atk * dec, 0.0)
+        spec = np.exp(-0.5 * ((f - cf) / bw) ** 2)
+        spec += 0.55 * np.exp(-0.5 * ((f - cf * 1.53) / (bw * 1.3)) ** 2)
+        spec += click * np.exp(-f / 3000.0)
+        mag += amp * spec[:, None] * env[None, :] * (0.88 + 0.12 * tex)
+
+    db = 20.0 * np.log10(np.maximum(mag, 1.0e-4) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    grid[:, :] = db
+    grid = np.nan_to_num(grid, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return grid

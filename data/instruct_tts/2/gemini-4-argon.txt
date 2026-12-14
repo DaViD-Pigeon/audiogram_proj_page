@@ -1,0 +1,470 @@
+```python
+def draw():
+    T = 960
+    K = 513
+    t_ms = np.arange(T, dtype=np.float64) * 4.0
+    f_hz = np.arange(K, dtype=np.float64) * 15.625
+
+    def smooth1d(x, sigma):
+        if sigma <= 0.0:
+            return x
+        rad = int(np.ceil(3.5 * sigma))
+        n = np.arange(-rad, rad + 1, dtype=np.float64)
+        w = np.exp(-0.5 * (n / sigma) ** 2)
+        w /= np.sum(w)
+        xp = np.pad(x, (rad, rad), mode="edge")
+        return np.convolve(xp, w, mode="valid")
+
+    def track(pts, sigma=2.5):
+        ts = np.array([p[0] for p in pts], dtype=np.float64)
+        vs = np.array([p[1] for p in pts], dtype=np.float64)
+        raw = np.interp(t_ms, ts, vs)
+        return smooth1d(raw, sigma)
+
+    def db_to_mag(db_val):
+        return 100.0 * (10.0 ** (db_val / 20.0))
+
+    # Fundamental frequency F0(t) in Hz:
+    # Male pitch, initially high and exclamatory on "Wow,"
+    # then modulating to a slightly elevated range with upward inflections on "Hey".
+    f0 = track([
+        (0, 185.0), (100, 185.0), (165, 208.0), (242, 248.0),
+        (325, 202.0), (410, 152.0), (480, 130.0), (550, 148.0),
+        # "thank you."
+        (610, 166.0), (695, 168.0), (770, 176.0), (850, 164.0),
+        (905, 156.0), (990, 154.0), (1065, 147.0), (1155, 135.0),
+        (1225, 126.0), (1350, 140.0),
+        # "Hey," (upward inflection)
+        (1465, 150.0), (1545, 154.0), (1635, 168.0), (1725, 196.0),
+        (1815, 226.0), (1850, 224.0), (1895, 175.0),
+        # "I'm sure he would like you too." (slightly elevated male range)
+        (1925, 158.0), (2025, 166.0), (2140, 162.0),
+        (2275, 172.0), (2340, 180.0), (2450, 162.0),
+        (2545, 156.0), (2625, 153.0),
+        (2700, 150.0), (2795, 148.0), (2845, 150.0),
+        (2920, 158.0), (2985, 174.0), (3090, 160.0),
+        (3185, 156.0), (3280, 152.0), (3365, 148.0),
+        (3485, 164.0), (3555, 160.0), (3640, 140.0),
+        (3715, 126.0), (3840, 126.0)
+    ], sigma=3.0)
+
+    # Formant 1 trajectory (Hz)
+    f1 = track([
+        # "Wow," (/w aʊ/)
+        (0, 300.0), (100, 300.0), (155, 330.0), (235, 760.0),
+        (300, 735.0), (360, 560.0), (425, 380.0), (480, 330.0),
+        # "thank you." (/θ æ ŋ k j u/)
+        (600, 420.0), (695, 580.0), (755, 680.0), (805, 620.0),
+        (840, 290.0), (905, 280.0), (950, 290.0), (990, 290.0),
+        (1060, 320.0), (1150, 310.0), (1225, 300.0),
+        # "Hey," (/h eɪ/)
+        (1450, 520.0), (1545, 520.0), (1635, 465.0), (1720, 370.0),
+        (1790, 310.0), (1840, 300.0),
+        # "I'm" (/aɪ m/)
+        (1915, 650.0), (1975, 715.0), (2030, 580.0), (2070, 390.0),
+        (2085, 260.0), (2145, 260.0),
+        # "sure" (/ʃ ʊ r/)
+        (2160, 380.0), (2275, 410.0), (2335, 435.0), (2445, 410.0),
+        # "he" (/h i/)
+        (2505, 320.0), (2555, 285.0), (2610, 290.0),
+        # "would" (/w ʊ d/)
+        (2645, 300.0), (2690, 320.0), (2740, 435.0), (2785, 370.0),
+        (2805, 235.0), (2840, 260.0),
+        # "like" (/l aɪ k/)
+        (2855, 355.0), (2912, 360.0), (2935, 685.0), (2985, 715.0),
+        (3035, 540.0), (3085, 370.0), (3110, 300.0), (3180, 290.0),
+        # "you" (/j u/)
+        (3210, 295.0), (3265, 325.0), (3325, 330.0), (3365, 305.0),
+        # "too." (/t u/)
+        (3425, 360.0), (3490, 340.0), (3565, 315.0), (3660, 300.0),
+        (3720, 295.0), (3840, 295.0)
+    ], sigma=2.2)
+
+    # Formant 2 trajectory (Hz)
+    f2 = track([
+        # "Wow," (/w aʊ/)
+        (0, 660.0), (100, 660.0), (155, 720.0), (235, 1280.0),
+        (300, 1230.0), (365, 980.0), (425, 760.0), (480, 680.0),
+        # "thank you." (/θ æ ŋ k j u/)
+        (600, 1520.0), (695, 1740.0), (765, 1830.0), (825, 1960.0),
+        (855, 2000.0), (905, 2040.0), (955, 2220.0), (995, 2220.0),
+        (1045, 1980.0), (1105, 1480.0), (1170, 1080.0), (1225, 980.0),
+        # "Hey," (/h eɪ/)
+        (1450, 1920.0), (1545, 1960.0), (1640, 2120.0), (1735, 2260.0),
+        (1810, 2300.0), (1845, 2280.0),
+        # "I'm" (/aɪ m/)
+        (1915, 1260.0), (1975, 1340.0), (2035, 1780.0), (2070, 1520.0),
+        (2090, 1260.0), (2145, 1360.0),
+        # "sure" (/ʃ ʊ r/)
+        (2165, 1680.0), (2275, 1580.0), (2340, 1290.0), (2445, 1240.0),
+        # "he" (/h i/)
+        (2485, 1780.0), (2520, 2180.0), (2575, 2270.0), (2610, 2050.0),
+        # "would" (/w ʊ d/)
+        (2645, 700.0), (2690, 690.0), (2740, 1060.0), (2785, 1460.0),
+        (2815, 1480.0), (2840, 1280.0),
+        # "like" (/l aɪ k/)
+        (2855, 1040.0), (2912, 1070.0), (2935, 1310.0), (2990, 1460.0),
+        (3045, 1940.0), (3088, 2120.0), (3145, 2220.0), (3185, 2220.0),
+        # "you" (/j u/)
+        (3225, 2040.0), (3275, 1650.0), (3325, 1280.0), (3362, 1580.0),
+        # "too." (/t u/)
+        (3425, 1780.0), (3485, 1520.0), (3555, 1120.0), (3635, 920.0),
+        (3715, 880.0), (3840, 880.0)
+    ], sigma=2.2)
+
+    # Formant 3 trajectory (Hz)
+    f3 = track([
+        # "Wow,"
+        (0, 2320.0), (100, 2320.0), (235, 2520.0), (330, 2460.0),
+        (430, 2350.0), (480, 2320.0),
+        # "thank you." (with velar pinch at 830 ms)
+        (600, 2520.0), (700, 2500.0), (780, 2420.0), (835, 2190.0),
+        (905, 2180.0), (960, 2800.0), (1010, 2780.0), (1080, 2440.0),
+        (1170, 2340.0), (1225, 2320.0),
+        # "Hey,"
+        (1450, 2580.0), (1550, 2620.0), (1680, 2760.0), (1800, 2880.0),
+        # "I'm"
+        (1920, 2500.0), (2020, 2540.0), (2080, 2380.0), (2145, 2360.0),
+        # "sure" (strong rhotic F3 dip to 1650 Hz)
+        (2165, 2250.0), (2275, 2140.0), (2345, 1720.0), (2445, 1650.0),
+        # "he"
+        (2485, 2250.0), (2525, 2760.0), (2585, 2860.0), (2615, 2650.0),
+        # "would"
+        (2650, 2310.0), (2700, 2320.0), (2765, 2440.0), (2820, 2540.0),
+        # "like" (high F3 on /l/, velar pinch on /k/)
+        (2855, 2590.0), (2915, 2580.0), (2985, 2520.0), (3050, 2440.0),
+        (3092, 2310.0), (3150, 2780.0), (3190, 2780.0),
+        # "you"
+        (3250, 2500.0), (3320, 2380.0), (3365, 2480.0),
+        # "too."
+        (3430, 2520.0), (3495, 2400.0), (3580, 2320.0), (3715, 2300.0),
+        (3840, 2300.0)
+    ], sigma=2.2)
+
+    f4 = 3260.0 + 0.12 * (f2 - 1200.0)
+    f5 = 4150.0 + 0.08 * (f2 - 1200.0)
+
+    # Voiced envelope amplitude (linear magnitude target for strongest harmonic)
+    a_voice = track([
+        # Silence
+        (0, 0.0), (96, 0.0),
+        # "Wow," (exclamatory, loud & expressive)
+        (118, db_to_mag(-12.0)), (155, db_to_mag(-5.5)),
+        (205, db_to_mag(-1.2)), (265, db_to_mag(-1.0)),
+        (335, db_to_mag(-2.5)), (415, db_to_mag(-6.5)),
+        (465, db_to_mag(-18.0)), (485, 0.0),
+        # Pause + /θ/
+        (688, 0.0),
+        # "thank" (/æ ŋ/)
+        (705, db_to_mag(-5.0)), (755, db_to_mag(-3.2)),
+        (820, db_to_mag(-4.2)), (850, db_to_mag(-7.8)),
+        (895, db_to_mag(-9.5)), (912, 0.0),
+        # /k/ closure & burst
+        (984, 0.0),
+        # "you." (/j u/)
+        (1002, db_to_mag(-6.5)), (1060, db_to_mag(-4.8)),
+        (1140, db_to_mag(-5.5)), (1200, db_to_mag(-13.0)),
+        (1228, 0.0),
+        # Pause + /h/
+        (1536, 0.0),
+        # "Hey," (/eɪ/)
+        (1555, db_to_mag(-3.5)), (1620, db_to_mag(-1.6)),
+        (1715, db_to_mag(-1.8)), (1785, db_to_mag(-4.5)),
+        (1825, db_to_mag(-14.0)), (1842, 0.0),
+        # Short pause
+        (1918, 0.0),
+        # "I'm" (/aɪ m/)
+        (1938, db_to_mag(-5.0)), (1985, db_to_mag(-3.5)),
+        (2055, db_to_mag(-4.5)), (2085, db_to_mag(-8.0)),
+        (2138, db_to_mag(-9.5)), (2154, 0.0),
+        # /ʃ/ in "sure"
+        (2272, 0.0),
+        # "sure" (/ʊ r/)
+        (2290, db_to_mag(-4.8)), (2345, db_to_mag(-2.8)),
+        (2425, db_to_mag(-4.0)),
+        # "he" (/h i/ - breathy voiced /h/ into /i/)
+        (2465, db_to_mag(-10.5)), (2495, db_to_mag(-9.5)),
+        (2525, db_to_mag(-4.8)), (2585, db_to_mag(-4.8)),
+        # "would" (/w ʊ d/)
+        (2635, db_to_mag(-7.8)), (2680, db_to_mag(-7.5)),
+        (2720, db_to_mag(-4.8)), (2775, db_to_mag(-5.2)),
+        (2802, db_to_mag(-14.5)), (2832, db_to_mag(-15.5)),
+        # "like" (/l aɪ k/)
+        (2852, db_to_mag(-7.5)), (2910, db_to_mag(-7.2)),
+        (2932, db_to_mag(-3.5)), (2995, db_to_mag(-3.0)),
+        (3065, db_to_mag(-4.8)), (3095, 0.0),
+        # /k/ closure & burst
+        (3178, 0.0),
+        # "you" (/j u/)
+        (3195, db_to_mag(-6.5)), (3255, db_to_mag(-4.8)),
+        (3335, db_to_mag(-5.5)), (3365, 0.0),
+        # /t/ closure & burst/aspiration
+        (3482, 0.0),
+        # "too." (/u/)
+        (3500, db_to_mag(-4.2)), (3560, db_to_mag(-3.2)),
+        (3635, db_to_mag(-4.8)), (3690, db_to_mag(-13.0)),
+        (3716, 0.0), (3840, 0.0)
+    ], sigma=1.4)
+
+    # Spectral tilt corner frequency (higher = brighter/louder vocal effort)
+    f_tilt = track([
+        (0, 750.0), (100, 600.0), (240, 1200.0), (420, 650.0),
+        (695, 920.0), (830, 850.0), (855, 380.0), (905, 380.0),
+        (995, 820.0), (1100, 750.0), (1220, 600.0),
+        (1545, 1150.0), (1750, 1150.0), (1835, 800.0),
+        (1930, 900.0), (2060, 850.0), (2085, 360.0), (2145, 360.0),
+        (2285, 980.0), (2440, 920.0), (2485, 600.0), (2550, 880.0),
+        (2650, 520.0), (2740, 800.0), (2805, 260.0), (2838, 260.0),
+        (2855, 680.0), (2915, 680.0), (2940, 960.0), (3080, 880.0),
+        (3190, 840.0), (3350, 760.0),
+        (3495, 920.0), (3620, 800.0), (3715, 550.0), (3840, 550.0)
+    ], sigma=2.0)
+
+    # Nasal / lateral anti-formant weights (0 to 1)
+    w_nasal_m = track([
+        (0, 0.0), (2060, 0.0), (2080, 1.0), (2142, 1.0), (2158, 0.0), (3840, 0.0)
+    ], sigma=1.2)
+
+    w_nasal_ng = track([
+        (0, 0.0), (815, 0.0), (840, 1.0), (902, 1.0), (918, 0.0), (3840, 0.0)
+    ], sigma=1.2)
+
+    w_lat_l = track([
+        (0, 0.0), (2838, 0.0), (2852, 1.0), (2912, 1.0), (2926, 0.0), (3840, 0.0)
+    ], sigma=1.0)
+
+    w_closure_d = track([
+        (0, 0.0), (2790, 0.0), (2802, 1.0), (2832, 1.0), (2844, 0.0), (3840, 0.0)
+    ], sigma=1.0)
+
+    # Compute Vocal Tract Transfer Envelope VT(k, t) of shape (513, T)
+    ff = f_hz[:, None]
+    f1_2d = f1[None, :]
+    f2_2d = f2[None, :]
+    f3_2d = f3[None, :]
+    f4_2d = f4[None, :]
+    f5_2d = f5[None, :]
+
+    b1_2d = np.maximum(65.0 + 35.0 * (w_nasal_m + w_nasal_ng), 0.42 * f0)[None, :]
+    b2_2d = (95.0 + 40.0 * (w_nasal_m + w_nasal_ng))[None, :]
+    b3_2d = (135.0 + 50.0 * (w_nasal_m + w_nasal_ng))[None, :]
+    b4_2d = 190.0
+    b5_2d = 250.0
+
+    def resonator(f_c, b_w):
+        hb = 0.5 * b_w
+        num = f_c ** 2 + hb ** 2
+        den = np.sqrt(((ff - f_c) ** 2 + hb ** 2) * ((ff + f_c) ** 2 + hb ** 2))
+        return num / (den + 1e-6)
+
+    r1 = resonator(f1_2d, b1_2d)
+    # Soften extreme R1 roll-off when F1 is low so F2/F3 stay clear in high vowels
+    df1_pos = np.maximum(0.0, ff - f1_2d)
+    r1_corr = (1.0 + (df1_pos ** 2) / (520.0 ** 2 + f1_2d ** 2)) ** 0.35
+    r1 = r1 * r1_corr
+
+    r2 = resonator(f2_2d, b2_2d)
+    r3 = resonator(f3_2d, b3_2d)
+    r4 = resonator(f4_2d, b4_2d)
+    r5 = resonator(f5_2d, b5_2d)
+
+    v_casc = r1 * r2 * r3 * r4 * r5
+
+    # Parallel formant reinforcement for crisp F1-F4 peaks
+    def peak_lor(f_c, b_w):
+        hb = 0.55 * b_w
+        return (hb ** 2) / ((ff - f_c) ** 2 + hb ** 2)
+
+    damp_upper = (1.0 - 0.72 * np.clip(w_nasal_m + w_nasal_ng, 0.0, 1.0)
+                  - 0.88 * np.clip(w_closure_d, 0.0, 1.0))[None, :]
+
+    v_par = (3.4 * peak_lor(f1_2d, b1_2d)
+             + 2.8 * damp_upper * peak_lor(f2_2d, b2_2d)
+             + 1.7 * damp_upper * peak_lor(f3_2d, b3_2d)
+             + 0.75 * damp_upper * peak_lor(f4_2d, b4_2d))
+
+    vt = 0.62 * v_casc + 0.38 * v_par
+
+    # Anti-formant zeros for /m/ (1000 Hz), /ŋ/ (1350 Hz), /l/ (1850 Hz)
+    def notch_zero(f_z, b_z, weight_1d):
+        w2d = weight_1d[None, :]
+        z = ((ff - f_z) ** 2 + (0.4 * b_z) ** 2) / ((ff - f_z) ** 2 + (2.2 * b_z) ** 2)
+        return 1.0 - w2d * (1.0 - z)
+
+    vt *= notch_zero(1000.0, 220.0, w_nasal_m)
+    vt *= notch_zero(1350.0, 260.0, w_nasal_ng)
+    vt *= notch_zero(1850.0, 240.0, w_lat_l)
+
+    # Glottal source boost near F0 + spectral tilt
+    f0_2d = f0[None, :]
+    g_boost = 1.0 + 0.65 * np.exp(-0.5 * ((ff - f0_2d) / (0.6 * f0_2d)) ** 2)
+    tilt_2d = 1.0 / ((1.0 + (ff / f_tilt[None, :]) ** 2) ** 0.55)
+    vt_voiced = vt * g_boost * tilt_2d
+
+    # Synthesize resolved harmonics with Hann-window main lobe + FM broadening
+    k0 = f0 / 15.625
+    dk0 = np.gradient(k0)
+    k_bins = np.arange(K, dtype=np.float64)[:, None]
+    t_idx = np.arange(T)
+
+    s_voiced_sq = np.zeros((K, T), dtype=np.float64)
+    max_harm = int(np.floor(8000.0 / np.min(f0))) + 1
+
+    for m in range(1, max_harm + 1):
+        km = m * k0
+        k_min = int(max(0, np.floor(np.min(km)) - 14))
+        k_max = int(min(K, np.ceil(np.max(km)) + 15))
+        if k_min >= k_max:
+            continue
+
+        # Sample vocal tract envelope at harmonic center frequency m * F0
+        k_cl = np.clip(km, 0.0, K - 1.0001)
+        k_fl = np.floor(k_cl).astype(int)
+        frac = k_cl - k_fl
+        amp_m = vt_voiced[k_fl, t_idx] * (1.0 - frac) + vt_voiced[k_fl + 1, t_idx] * frac
+
+        # FM broadening width factor
+        w_m = np.sqrt(1.0 + (1.05 * m * dk0) ** 2 + (0.014 * m) ** 2)
+        inv_wm = 1.0 / (2.56 * w_m)
+
+        x = (k_bins[k_min:k_max, :] - km[None, :]) * inv_wm[None, :]
+        # Exact analytical match to 400-sample Hann window main lobe in 1024-FFT bins
+        lobe = np.exp(-0.60 * (x ** 2) - 0.093 * (x ** 4)) / np.sqrt(w_m[None, :])
+
+        s_voiced_sq[k_min:k_max, :] += (amp_m[None, :] * lobe) ** 2
+
+    s_voiced = np.sqrt(s_voiced_sq)
+    peak_v = np.max(s_voiced, axis=0) + 1e-9
+    s_voiced = s_voiced * (a_voice / peak_v)[None, :]
+
+    # Deterministic Rayleigh STFT speckle texture for noise/fricatives/aspiration
+    kk = np.arange(K, dtype=np.float64)[:, None]
+    tt = np.arange(T, dtype=np.float64)[None, :]
+    h1 = np.sin(kk * 12.9898 + tt * 78.233 + 0.1234) * 43758.5453
+    u1 = h1 - np.floor(h1)
+    h2 = np.sin(kk * 93.9898 + tt * 67.345 + 0.5678) * 24634.6345
+    u2 = h2 - np.floor(h2)
+
+    rad_r = np.sqrt(-2.0 * np.log(np.clip(u1, 1e-6, 1.0)))
+    z_re = rad_r * np.cos(2.0 * np.pi * u2)
+    z_im = rad_r * np.sin(2.0 * np.pi * u2)
+
+    # Smooth complex field along frequency (sigma=1.4 bins) and time (sigma=2.0 frames)
+    kf = np.arange(-5, 6, dtype=np.float64)
+    wf = np.exp(-0.5 * (kf / 1.4) ** 2)
+    wf /= np.sum(wf)
+
+    kt = np.arange(-7, 8, dtype=np.float64)
+    wt = np.exp(-0.5 * (kt / 2.0) ** 2)
+    wt /= np.sum(wt)
+
+    def smooth2d(arr):
+        p_k = np.pad(arr, ((5, 5), (0, 0)), mode="edge")
+        out_k = np.zeros_like(arr)
+        for i in range(11):
+            out_k += wf[i] * p_k[i:i + K, :]
+        p_t = np.pad(out_k, ((0, 0), (7, 7)), mode="edge")
+        out_t = np.zeros_like(arr)
+        for j in range(15):
+            out_t += wt[j] * p_t[:, j:j + T]
+        return out_t
+
+    z_re_s = smooth2d(z_re)
+    z_im_s = smooth2d(z_im)
+    speckle = np.hypot(z_re_s, z_im_s)
+    speckle /= (np.mean(speckle) + 1e-9)
+    tex_fric = 0.22 + 0.78 * speckle
+    tex_burst = 0.52 + 0.48 * speckle
+
+    # Normalized formant envelope for aspiration and breathy high-frequency texture
+    vt_norm = vt / (np.max(vt, axis=0)[None, :] + 1e-9)
+    high_shelf = (ff / np.sqrt(ff ** 2 + 2200.0 ** 2)) ** 2
+    s_breathy = 0.055 * a_voice[None, :] * vt_norm * high_shelf * tex_fric
+
+    # Unvoiced / consonant amplitude tracks
+    # 1. Aspiration: /k/ ("thank you"), /h/ ("Hey"), /h/ ("he"), /k/ ("like you"), /t/ ("too")
+    a_asp = track([
+        (0, 0.0),
+        # /k/ aspiration in "thank you"
+        (948, 0.0), (962, db_to_mag(-20.0)), (985, db_to_mag(-21.0)), (1002, 0.0),
+        # /h/ in "Hey"
+        (1455, 0.0), (1480, db_to_mag(-15.5)), (1525, db_to_mag(-14.5)),
+        (1552, db_to_mag(-19.0)), (1570, 0.0),
+        # /h/ in "he"
+        (2445, 0.0), (2468, db_to_mag(-18.5)), (2502, db_to_mag(-18.5)), (2525, 0.0),
+        # /k/ aspiration in "like you"
+        (3142, 0.0), (3158, db_to_mag(-20.0)), (3180, db_to_mag(-21.0)), (3196, 0.0),
+        # /t/ aspiration in "too"
+        (3428, 0.0), (3445, db_to_mag(-17.5)), (3478, db_to_mag(-18.5)),
+        (3498, db_to_mag(-24.0)), (3512, 0.0),
+        (3840, 0.0)
+    ], sigma=1.0)
+
+    env_asp = vt_norm * (ff / np.sqrt(ff ** 2 + 600.0 ** 2)) * np.exp(-0.5 * (ff / 5800.0) ** 2)
+    env_asp /= (np.max(env_asp, axis=0)[None, :] + 1e-9)
+    s_asp = a_asp[None, :] * env_asp * tex_fric
+
+    # 2. Dental fricative /θ/ in "thank" (610 - 695 ms)
+    a_th = track([
+        (0, 0.0), (602, 0.0), (625, db_to_mag(-23.5)),
+        (678, db_to_mag(-22.5)), (698, db_to_mag(-28.0)), (708, 0.0), (3840, 0.0)
+    ], sigma=1.2)
+    env_th = (np.exp(-0.5 * ((ff - 4800.0) / 2100.0) ** 2)
+              / (1.0 + (1450.0 / (ff + 10.0)) ** 4) + 0.22 * vt_norm)
+    env_th /= (np.max(env_th, axis=0)[None, :] + 1e-9)
+    s_th = a_th[None, :] * env_th * tex_fric
+
+    # 3. Palato-alveolar sibilant /ʃ/ in "sure" (2150 - 2280 ms)
+    a_sh = track([
+        (0, 0.0), (2142, 0.0), (2168, db_to_mag(-14.5)),
+        (2252, db_to_mag(-13.8)), (2278, db_to_mag(-20.0)), (2292, 0.0), (3840, 0.0)
+    ], sigma=1.2)
+    env_sh = ((1.0 * np.exp(-0.5 * ((ff - 2550.0) / 420.0) ** 2)
+               + 0.85 * np.exp(-0.5 * ((ff - 3350.0) / 520.0) ** 2)
+               + 0.35 * np.exp(-0.5 * ((ff - 4850.0) / 850.0) ** 2))
+              / (1.0 + (1850.0 / (ff + 10.0)) ** 6))
+    env_sh /= (np.max(env_sh) + 1e-9)
+    s_sh = a_sh[None, :] * env_sh * tex_fric
+
+    # 4. Palatalized velar bursts /k/ ("thank you" at 954 ms, "like you" at 3150 ms)
+    a_burst_k = (db_to_mag(-15.0) * np.exp(-0.5 * ((t_ms - 954.0) / 6.5) ** 2)
+                 + db_to_mag(-15.0) * np.exp(-0.5 * ((t_ms - 3150.0) / 6.5) ** 2))
+    env_k = (1.0 * np.exp(-0.5 * ((ff - 2450.0) / 520.0) ** 2)
+             + 0.65 * np.exp(-0.5 * ((ff - 4600.0) / 900.0) ** 2)
+             + 0.18 * np.exp(-0.5 * ((ff - 3500.0) / 2200.0) ** 2))
+    env_k /= (np.max(env_k) + 1e-9)
+    s_k = a_burst_k[None, :] * env_k * tex_burst
+
+    # 5. Alveolar burst /t/ ("too" at 3432 ms + frication tail)
+    a_burst_t = (db_to_mag(-13.5) * np.exp(-0.5 * ((t_ms - 3432.0) / 6.0) ** 2)
+                 + db_to_mag(-19.5) * np.exp(-0.5 * ((t_ms - 3452.0) / 14.0) ** 2))
+    env_t = ((1.0 * np.exp(-0.5 * ((ff - 4300.0) / 850.0) ** 2)
+              + 0.85 * np.exp(-0.5 * ((ff - 5900.0) / 1000.0) ** 2)
+              + 0.30 * np.exp(-0.5 * ((ff - 1850.0) / 450.0) ** 2))
+             / (1.0 + (1100.0 / (ff + 10.0)) ** 3))
+    env_t /= (np.max(env_t) + 1e-9)
+    s_t = a_burst_t[None, :] * env_t * tex_burst
+
+    # 6. Alveolar-lateral release /d/ ("would like" at 2836 ms)
+    a_burst_d = db_to_mag(-21.0) * np.exp(-0.5 * ((t_ms - 2836.0) / 6.0) ** 2)
+    env_d = (0.8 * np.exp(-0.5 * ((ff - 2400.0) / 600.0) ** 2)
+             + 0.6 * np.exp(-0.5 * ((ff - 3800.0) / 800.0) ** 2))
+    env_d /= (np.max(env_d) + 1e-9)
+    s_d = a_burst_d[None, :] * env_d * tex_burst
+
+    # Combine all spectral components in energy and convert to dB
+    mag_total = np.sqrt(
+        s_voiced ** 2
+        + s_breathy ** 2
+        + s_asp ** 2
+        + s_th ** 2
+        + s_sh ** 2
+        + s_k ** 2
+        + s_t ** 2
+        + s_d ** 2
+    )
+
+    spec_db = 20.0 * np.log10(np.maximum(mag_total, 1e-6) / 100.0)
+    spec_db = np.clip(spec_db, -80.0, 0.0)
+    return spec_db
+```

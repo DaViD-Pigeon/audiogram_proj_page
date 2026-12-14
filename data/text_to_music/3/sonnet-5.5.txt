@@ -1,0 +1,298 @@
+def draw():
+    NBIN = 513
+    NFRAMES = 2501
+    SR = 16000.0
+    BIN_HZ = SR / 1024.0
+    FR = SR / 64.0
+    FLOOR = -80.0
+
+    P = np.zeros((NBIN, NFRAMES), dtype=np.float64)
+
+    def hz(m):
+        return 440.0 * (2.0 ** ((float(m) - 69.0) / 12.0))
+
+    def blit(t0, freqs, amps, sigma=1.2):
+        a = np.asarray(amps, dtype=np.float64).ravel()
+        f = np.asarray(freqs, dtype=np.float64).ravel()
+        if f.size == 1 and a.size > 1:
+            f = np.full(a.size, f[0])
+        if a.size == 1 and f.size > 1:
+            a = np.full(f.size, a[0])
+        n = min(f.size, a.size)
+        i0 = int(round(float(t0)))
+        if i0 >= NFRAMES:
+            return
+        if i0 < 0:
+            cut = -i0
+            i0 = 0
+            f = f[cut:]
+            a = a[cut:]
+            n = min(f.size, a.size)
+        n = min(n, NFRAMES - i0)
+        if n <= 0:
+            return
+        f = f[:n]
+        a = a[:n]
+        c = f / BIN_HZ
+        lo = int(np.floor(c.min() - 4.0 * sigma))
+        hi = int(np.ceil(c.max() + 4.0 * sigma))
+        if lo < 0:
+            lo = 0
+        if hi > NBIN - 1:
+            hi = NBIN - 1
+        if hi < lo:
+            return
+        k = np.arange(lo, hi + 1, dtype=np.float64)[:, None]
+        g = np.exp(-0.5 * ((k - c[None, :]) / sigma) ** 2)
+        P[lo:hi + 1, i0:i0 + n] += (a[None, :] ** 2) * g
+
+    def noise_band(t0, dur, f_lo, f_hi, amp, tau=None, tilt=0.6, seed=0.0, att=0.005):
+        n = int(round(float(dur) * FR))
+        if n < 2:
+            n = 2
+        i0 = int(round(float(t0)))
+        if i0 >= NFRAMES or i0 < 0:
+            return
+        n = min(n, NFRAMES - i0)
+        lo = int(np.floor(f_lo / BIN_HZ))
+        hi = int(np.ceil(f_hi / BIN_HZ))
+        if lo < 1:
+            lo = 1
+        if hi > NBIN - 1:
+            hi = NBIN - 1
+        if hi <= lo:
+            return
+        kk = np.arange(lo, hi + 1, dtype=np.float64)[:, None]
+        t = np.arange(n, dtype=np.float64)[None, :]
+        u = np.sin(0.83 * kk + 2.17 * t + seed)
+        v = np.sin(2.39 * kk - 0.61 * t + 1.7 + 0.5 * seed)
+        w = np.sin(4.71 * t + 0.53 * kk + 2.3)
+        tex = 0.62 + 0.27 * u + 0.17 * v + 0.11 * w
+        tex = np.clip(tex, 0.06, None)
+        fk = kk * BIN_HZ
+        ref = np.sqrt(f_lo * f_hi)
+        tiltk = (fk / ref) ** (-tilt)
+        env = 1.0 - np.exp(-t / max(att * FR, 0.7))
+        if tau is not None:
+            env = env * np.exp(-t / (tau * FR))
+        P[lo:hi + 1, i0:i0 + n] += (amp ** 2) * (tex ** 2) * (tiltk ** 2) * (env ** 2)
+
+    def bass_drum(t0, amp):
+        n = int(FR * 0.55)
+        t = np.arange(n, dtype=np.float64)
+        env = (1.0 - np.exp(-t / 2.5)) * np.exp(-t / (FR * 0.19))
+        f = 44.0 + 28.0 * np.exp(-t / (FR * 0.05))
+        blit(t0, f, amp * env, 1.1)
+        blit(t0, f * 1.55, amp * 0.32 * (env ** 1.4), 1.2)
+        blit(t0, f * 2.25, amp * 0.12 * (env ** 1.8), 1.3)
+        noise_band(t0, 0.10, 140.0, 1600.0, amp * 0.26, tau=0.030, tilt=1.1)
+        noise_band(t0, 0.42, 55.0, 300.0, amp * 0.40, tau=0.15, tilt=0.55)
+
+    def timp(t0, midi, amp, dur=1.1):
+        f0 = hz(midi)
+        n = int(FR * dur)
+        t = np.arange(n, dtype=np.float64)
+        for r, a, dec in ((1.0, 1.0, 1.0), (1.48, 0.50, 0.60),
+                          (1.97, 0.38, 0.45), (2.43, 0.22, 0.35),
+                          (3.02, 0.13, 0.25)):
+            e = (1.0 - np.exp(-t / 2.0)) * np.exp(-t / (FR * 0.55 * dec))
+            blit(t0, np.full(n, f0 * r), amp * a * e, 1.4)
+        noise_band(t0, 0.30, f0 * 2.0, f0 * 8.0, amp * 0.35, tau=0.09, tilt=0.7)
+
+    def snare(t0, amp, dur=0.16, tone=196.0):
+        n = int(FR * dur)
+        t = np.arange(n, dtype=np.float64)
+        e = (1.0 - np.exp(-t / 1.3)) * np.exp(-t / (FR * 0.045))
+        blit(t0, np.full(n, tone), amp * 0.50 * e, 1.6)
+        blit(t0, np.full(n, tone * 1.63), amp * 0.30 * e, 1.7)
+        noise_band(t0, dur, 500.0, 5600.0, amp * 1.0, tau=0.05, tilt=0.45)
+
+    def crash(t0, amp, dur=1.6):
+        noise_band(t0, dur, 3000.0, 7800.0, amp * 0.85, tau=0.55, tilt=0.30)
+        noise_band(t0, dur * 0.5, 1200.0, 4200.0, amp * 0.65, tau=0.16, tilt=0.35)
+
+    def brass_note(t0, dur, midi, amp, bright=1.0, detune=1.0,
+                   attack=0.02, tau=0.85, vib=0.0035):
+        n = int(round(float(dur)))
+        if n < 5:
+            return
+        f0 = hz(midi)
+        t = np.arange(n, dtype=np.float64)
+        env = (1.0 - np.exp(-t / (attack * FR))) * (0.40 + 0.60 * np.exp(-t / (tau * FR)))
+        rel = int(min(n * 0.5, 0.15 * FR))
+        if rel > 3:
+            m = n - rel
+            env = env * np.where(t > m,
+                                 0.5 + 0.5 * np.cos(np.pi * np.clip((t - m) / rel, 0.0, 1.0)),
+                                 1.0)
+        fmod = 1.0 + vib * np.sin(2.0 * np.pi * t / (0.27 * FR) + 0.9 * midi)
+        nh = int(min(20.0, max(7.0, 4200.0 / f0)))
+        for h in range(1, nh + 1):
+            fh = f0 * h * detune * fmod
+            if fh[0] > 6800.0:
+                break
+            a = amp / (h ** 0.9)
+            a = a * (1.0 + 0.80 * bright * np.exp(-0.5 * ((fh[0] - 1250.0) / 950.0) ** 2))
+            if h % 2 == 0:
+                a = a * 0.72
+            blit(t0, fh, a * env, 1.0 + fh[0] / 7000.0)
+
+    def brass_chord(t0, dur, notes, amp, bright=1.0, spread=False):
+        m = len(notes)
+        for i in range(m):
+            a = amp * (1.0 if i == 0 else 0.94)
+            dt = 1.0 + 0.004 * (i - m * 0.5)
+            brass_note(t0, dur, notes[i], a, bright=bright, detune=dt)
+            if spread:
+                brass_note(t0, dur, notes[i], a * 0.55, bright=bright, detune=dt * 1.0035)
+
+    def string_note(t0, dur, midi, amp, nh=9, attack=0.05, bright=0.35,
+                    vib=0.004, detune=1.0):
+        n = int(round(float(dur)))
+        if n < 5:
+            return
+        f0 = hz(midi)
+        t = np.arange(n, dtype=np.float64)
+        env = 1.0 - np.exp(-t / (attack * FR))
+        rel = int(min(n * 0.5, 0.18 * FR))
+        if rel > 3:
+            m = n - rel
+            env = env * np.where(t > m,
+                                 0.5 + 0.5 * np.cos(np.pi * np.clip((t - m) / rel, 0.0, 1.0)),
+                                 1.0)
+        fmod = 1.0 + vib * np.sin(2.0 * np.pi * t / (0.31 * FR) + 0.6 * midi)
+        for h in range(1, nh + 1):
+            fh = f0 * h * detune * fmod
+            if fh[0] > 5200.0:
+                break
+            a = amp / (h ** 1.15) * (1.0 + 0.60 * bright)
+            blit(t0, fh, a * env, 1.1 + fh[0] / 6500.0)
+
+    def low_brass(t0, dur, midi, amp):
+        string_note(t0, dur, midi, amp, nh=10, attack=0.03, bright=0.55, vib=0.002)
+
+    B = 152.0
+    S = B * 0.25
+    b0 = 52.0
+    b1 = 660.0
+    b2 = 1268.0
+    b3 = 1876.0
+
+    # ---------- intro bar : approach ----------
+    string_note(b0, 560.0, 38, 8.0, nh=8, attack=0.30, vib=0.002)
+    string_note(b0, 540.0, 45, 5.0, nh=7, attack=0.45, vib=0.002)
+    string_note(b0 + 300.0, 300.0, 50, 4.0, nh=7, attack=0.30, vib=0.003)
+
+    tt = 60.0
+    while tt < 420.0:
+        g = (tt - 60.0) / 360.0
+        timp(tt, 38, 6.0 + 12.0 * g, 0.5)
+        tt = tt + S
+
+    brass_note(356.0, 190.0, 50, 8.0, bright=0.45, detune=1.0,
+               attack=0.06, tau=1.30, vib=0.004)
+    brass_note(356.0, 190.0, 57, 6.0, bright=0.45, detune=1.004,
+               attack=0.07, tau=1.30, vib=0.004)
+    brass_note(356.0, 190.0, 62, 5.0, bright=0.45, detune=0.997,
+               attack=0.08, tau=1.30, vib=0.004)
+
+    bass_drum(52.0, 34.0)
+    bass_drum(356.0, 40.0)
+    bass_drum(584.0, 28.0)
+    bass_drum(616.0, 33.0)
+
+    tt = 470.0
+    while tt < 656.0:
+        g = (tt - 470.0) / 186.0
+        snare(tt, 4.0 + 9.0 * g, 0.10, 190.0)
+        tt = tt + S * 0.6
+
+    # ---------- bar 1 : main theme ----------
+    crash(b1, 16.0, 1.6)
+    bass_drum(b1, 48.0)
+    bass_drum(b1 + 1.5 * B, 34.0)
+    bass_drum(b1 + 2.0 * B, 44.0)
+    bass_drum(b1 + 3.0 * B, 40.0)
+    bass_drum(b1 + 3.5 * B, 30.0)
+
+    for i in range(8):
+        tt = b1 + i * (B * 0.5)
+        a = 11.0 if (i == 2 or i == 6) else 5.5
+        snare(tt, a, 0.14, 196.0)
+
+    for i in range(8):
+        tt = b1 + i * (B * 0.5)
+        string_note(tt, B * 0.44, 38, 5.5, nh=7, attack=0.012, bright=0.50)
+
+    brass_chord(b1, 1.50 * B, (50, 57, 62, 65), 12.0, bright=1.05, spread=True)
+    brass_chord(b1 + 1.5 * B, 0.45 * B, (50, 53, 57, 62), 10.0, bright=0.95)
+    brass_chord(b1 + 2.0 * B, 0.90 * B, (46, 53, 58, 62), 12.0, bright=1.00, spread=True)
+    brass_chord(b1 + 3.0 * B, 0.65 * B, (45, 52, 57, 61), 12.5, bright=1.05, spread=True)
+
+    timp(b1, 38, 24.0, 1.0)
+    timp(b1 + 2.0 * B, 38, 19.0, 0.9)
+    timp(b1 + 3.0 * B, 33, 21.0, 0.9)
+
+    # ---------- bar 2 : escalation ----------
+    crash(b2, 17.0, 1.7)
+    for off, a in ((0.0, 48.0), (1.0, 38.0), (1.5, 32.0), (2.0, 44.0),
+                   (2.5, 32.0), (3.0, 42.0), (3.5, 36.0)):
+        bass_drum(b2 + off * B, a)
+
+    for i in range(16):
+        g = i / 15.0
+        snare(b2 + i * S, 6.0 + 7.0 * g, 0.10, 200.0)
+
+    for i in range(16):
+        string_note(b2 + i * S, S * 0.85, 50, 5.0, nh=6, attack=0.008, bright=0.60)
+
+    brass_chord(b2, 0.55 * B, (62, 65, 69, 72), 11.0, bright=1.15, spread=True)
+    brass_chord(b2 + 0.75 * B, 0.32 * B, (62, 65, 69, 72), 9.0, bright=1.10)
+    brass_chord(b2 + 1.00 * B, 0.50 * B, (55, 58, 62, 67), 11.0, bright=1.10, spread=True)
+    brass_chord(b2 + 1.75 * B, 0.30 * B, (55, 58, 62, 67), 9.0, bright=1.10)
+    brass_chord(b2 + 2.00 * B, 0.55 * B, (58, 62, 65, 70), 11.5, bright=1.10, spread=True)
+    brass_chord(b2 + 2.75 * B, 0.40 * B, (57, 61, 64, 69), 11.0, bright=1.15)
+    brass_chord(b2 + 3.00 * B, 0.85 * B, (57, 61, 64, 69), 12.0, bright=1.20, spread=True)
+
+    timp(b2, 38, 26.0, 1.1)
+    timp(b2 + 2.0 * B, 38, 22.0, 1.0)
+    timp(b2 + 3.0 * B, 33, 24.0, 1.0)
+
+    low_brass(b2, 1.0 * B, 38, 7.0)
+    low_brass(b2 + 2.0 * B, 1.0 * B, 34, 7.0)
+
+    tt = b2 + 3.40 * B
+    tt_end = b3 - 4.0
+    while tt < tt_end:
+        g = (tt - (b2 + 3.40 * B)) / (tt_end - (b2 + 3.40 * B))
+        bass_drum(tt, 18.0 + 22.0 * g)
+        tt = tt + S * 0.5
+
+    # ---------- bar 3 : climax and final hit ----------
+    crash(b3, 24.0, 1.9)
+    bass_drum(b3, 56.0)
+    timp(b3, 38, 30.0, 1.3)
+    timp(b3, 45, 20.0, 1.2)
+    low_brass(b3, 300.0, 38, 9.0)
+    brass_chord(b3, 0.70 * B, (50, 57, 62, 65, 69), 13.0, bright=1.20, spread=True)
+    for i in range(4):
+        string_note(b3 + i * S, S * 0.90, 50, 6.0, nh=7, attack=0.008, bright=0.70)
+
+    bass_drum(b3 + 1.0 * B, 44.0)
+    timp(b3 + 1.0 * B, 38, 22.0, 1.0)
+    brass_chord(b3 + 1.0 * B, 0.50 * B, (46, 53, 58, 62), 11.5, bright=1.15, spread=True)
+    brass_chord(b3 + 1.5 * B, 0.40 * B, (55, 58, 62, 67), 11.0, bright=1.15)
+
+    crash(2180.0, 22.0, 1.3)
+    bass_drum(2180.0, 54.0)
+    timp(2180.0, 38, 32.0, 1.2)
+    timp(2180.0, 45, 18.0, 1.0)
+    low_brass(2180.0, 205.0, 38, 10.0)
+    low_brass(2180.0, 205.0, 45, 7.0)
+    brass_chord(2180.0, 205.0, (50, 57, 62, 65, 69), 12.5, bright=1.05, spread=True)
+    string_note(2180.0, 205.0, 38, 9.0, nh=9, attack=0.02, bright=0.50)
+
+    P *= 3.0
+    D = 10.0 * np.log10(np.maximum(P, 1e-8)) - 40.0
+    D = np.clip(D, FLOOR, 0.0)
+    return D.astype(np.float64)

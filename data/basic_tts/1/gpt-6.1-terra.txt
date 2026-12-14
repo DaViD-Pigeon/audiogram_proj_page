@@ -1,0 +1,74 @@
+def draw():
+    n = 390
+    dt = 0.004
+    t = np.arange(n) * dt
+    f = np.arange(513) * (16000.0 / 1024.0)
+    mag = np.zeros((513, n), dtype=float)
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def envelope(start, end, attack, release):
+        return smooth((t - start) / attack) * smooth((end - t) / release)
+
+    def voiced(start, end, f_start, f_end, pitch_start, pitch_end, level,
+               attack=0.035, release=0.045):
+        env = envelope(start, end, attack, release)
+        q = smooth((t - start) / (end - start))
+        f1 = f_start[0] + (f_end[0] - f_start[0]) * q
+        f2 = f_start[1] + (f_end[1] - f_start[1]) * q
+        f3 = f_start[2] + (f_end[2] - f_start[2]) * q
+        pitch = pitch_start + (pitch_end - pitch_start) * q
+        pitch += 1.8 * np.sin(2.0 * np.pi * 4.3 * (t - start))
+        for j in np.where(env > 0.0)[0]:
+            spectral = (
+                0.035
+                + 1.00 * np.exp(-0.5 * ((f - f1[j]) / 90.0) ** 2)
+                + 0.72 * np.exp(-0.5 * ((f - f2[j]) / 135.0) ** 2)
+                + 0.34 * np.exp(-0.5 * ((f - f3[j]) / 190.0) ** 2)
+            )
+            spectral *= 1.0 / (1.0 + (f / 4200.0) ** 2)
+            harmonic = np.zeros_like(f)
+            for h in range(1, 65):
+                center = h * pitch[j]
+                if center > 7900.0:
+                    break
+                harmonic += np.exp(-0.5 * ((f - center) / 11.0) ** 2)
+            mag[:, j] += level * env[j] * spectral * harmonic
+
+    def noise(start, end, low, high, level, attack=0.012, release=0.018):
+        env = envelope(start, end, attack, release)
+        band = smooth((f - low) / 500.0) * smooth((high - f) / 800.0)
+        for j in np.where(env > 0.0)[0]:
+            texture = 0.65 + 0.20 * np.sin(f * 0.029 + j * 1.71)
+            texture += 0.15 * np.sin(f * 0.073 - j * 2.37)
+            mag[:, j] += level * env[j] * band * np.maximum(texture, 0.0)
+
+    # "what"
+    voiced(0.16, 0.28, (300, 800, 2300), (520, 1350, 2450),
+           133, 130, 10.0, 0.035, 0.025)
+    voiced(0.265, 0.405, (620, 1320, 2450), (600, 1450, 2450),
+           130, 123, 13.0, 0.025, 0.035)
+    noise(0.405, 0.435, 2500, 7500, 1.5, 0.005, 0.016)
+
+    # "is"
+    voiced(0.445, 0.56, (420, 1850, 2600), (390, 1950, 2650),
+           124, 128, 8.5, 0.022, 0.025)
+    voiced(0.55, 0.635, (360, 1700, 2550), (350, 1700, 2500),
+           128, 126, 3.0, 0.015, 0.025)
+    noise(0.555, 0.655, 3500, 7800, 1.3, 0.015, 0.020)
+
+    # "it"
+    voiced(0.66, 0.77, (410, 1850, 2600), (390, 1950, 2650),
+           127, 123, 8.5, 0.020, 0.030)
+    noise(0.785, 0.815, 2500, 7600, 1.8, 0.004, 0.018)
+
+    # "like"
+    voiced(0.825, 0.925, (330, 1050, 2450), (430, 1350, 2500),
+           121, 125, 8.0, 0.025, 0.022)
+    voiced(0.905, 1.205, (730, 1250, 2450), (350, 2150, 2750),
+           125, 150, 14.0, 0.035, 0.055)
+    noise(1.235, 1.285, 1800, 7200, 2.0, 0.004, 0.028)
+
+    return np.clip(20.0 * np.log10(np.maximum(mag, 0.01) / 100.0), -80.0, 0.0)

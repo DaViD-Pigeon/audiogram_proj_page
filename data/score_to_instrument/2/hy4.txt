@@ -1,0 +1,107 @@
+def draw():
+    fs = 16000.0
+    nfft = 1024.0
+    win = 400.0
+    hop = 64.0
+    T = 1375
+    F = 513
+    bin_hz = fs / nfft
+    wb = fs / win
+    times = np.arange(T, dtype=float) * hop / fs
+    freqs = np.arange(F, dtype=float) * bin_hz
+    power = np.zeros((F, T), dtype=float)
+
+    notes = (
+        (71, 0.025, 0.177),
+        (72, 0.176, 0.315),
+        (74, 0.379, 0.571),
+        (71, 0.634, 0.930),
+        (69, 0.983, 1.825),
+        (67, 1.865, 1.975),
+        (71, 1.987, 2.167),
+        (69, 2.173, 3.067),
+        (67, 3.125, 3.241),
+        (71, 3.275, 3.420),
+        (69, 3.426, 3.815),
+        (74, 4.373, 4.623),
+        (74, 4.663, 4.936),
+        (76, 4.976, 5.098),
+        (78, 5.104, 5.238),
+        (79, 5.238, 5.469),
+    )
+
+    def smooth01(x):
+        y = np.clip(x, 0.0, 1.0)
+        return y * y * (3.0 - 2.0 * y)
+
+    def hann_leak(x):
+        return np.abs(np.sinc(x) + 0.5 * np.sinc(x - 1.0) + 0.5 * np.sinc(x + 1.0))
+
+    def sax_amp(h, f0):
+        f = h * f0
+        base = 0.20 / (h ** 0.83)
+        form = 0.82
+        form += 0.55 * np.exp(-((f - 950.0) / 430.0) ** 2)
+        form += 0.34 * np.exp(-((f - 1900.0) / 700.0) ** 2)
+        form += 0.18 * np.exp(-((f - 3200.0) / 1000.0) ** 2)
+        roll = np.exp(-np.maximum(0.0, f - 4200.0) / 2600.0)
+        ripple = 1.0 + 0.07 * np.sin(1.37 * h + 0.0017 * f)
+        return base * form * roll * ripple
+
+    half = win / (2.0 * fs)
+    kvec = np.arange(F, dtype=float)[:, None]
+
+    for ni, note in enumerate(notes):
+        pitch, onset, offset = note
+        f0 = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
+        active = (times >= onset - half - 0.004) & (times <= offset + half + 0.004)
+        idx = np.nonzero(active)[0]
+        if idx.size == 0:
+            continue
+        tt = times[idx]
+        rise = smooth01((tt - (onset - half)) / (2.0 * half))
+        fall = smooth01((offset + half - tt) / (2.0 * half))
+        overlap = rise * fall
+        age = np.maximum(tt - onset, 0.0)
+        phase = 0.71 * ni + 0.017 * pitch
+        vib_on = smooth01(age / 0.09)
+        vib = 0.0024 * vib_on * np.sin(2.0 * np.pi * 5.15 * age + phase)
+        scoop = -0.0028 * np.exp(-age / 0.030)
+        attack = 0.86 + 0.14 * (1.0 - np.exp(-age / 0.018))
+        tremolo = 0.96 + 0.04 * np.sin(2.0 * np.pi * 4.7 * age + phase) * vib_on
+        dyn = 0.94 + 0.06 * np.sin(1.13 * ni + 0.4)
+        amp_t = overlap * attack * tremolo * dyn
+
+        hmax = int(np.floor(7900.0 / f0))
+        for h in range(1, hmax + 1):
+            fh_nom = h * f0
+            if fh_nom >= 8100.0:
+                continue
+            fh = fh_nom * (1.0 + vib + scoop)
+            cmin = float(np.min(fh) - 220.0)
+            cmax = float(np.max(fh) + 220.0)
+            k0 = max(0, int(np.floor(cmin / bin_hz)) - 1)
+            k1 = min(F - 1, int(np.ceil(cmax / bin_hz)) + 1)
+            if k1 < k0:
+                continue
+            bf = freqs[k0:k1 + 1]
+            x = (fh[:, None] - bf[None, :]) / wb
+            leak = hann_leak(x)
+            amp = sax_amp(h, f0) * amp_t[:, None] * leak
+            power[k0:k1 + 1, idx] += (amp * amp).T
+
+        fgrid = freqs[:, None]
+        jvec = idx.astype(float)[None, :]
+        shape = 0.18 + 0.82 / (1.0 + np.exp(-(fgrid - 500.0) / 450.0))
+        shape *= np.exp(-((fgrid - 2700.0) / 2700.0) ** 2)
+        shape *= np.exp(-np.maximum(0.0, fgrid - 7200.0) / 900.0)
+        texture = 0.5 + 0.5 * np.sin(0.71 * kvec + 0.37 * jvec + 0.013 * kvec * jvec + 0.83 * ni)
+        noise_level = (0.0016 + 0.0030 * np.exp(-age / 0.032)) * overlap * dyn
+        noise_rel = noise_level[None, :] * shape * (0.35 + 0.65 * texture)
+        power[:, idx] += noise_rel ** 2
+
+    mag = np.sqrt(np.maximum(power, 0.0))
+    mag = np.maximum(mag, 1e-4)
+    mag = np.minimum(mag, 1.0)
+    out = 20.0 * np.log10(mag)
+    return np.clip(out, -80.0, 0.0)

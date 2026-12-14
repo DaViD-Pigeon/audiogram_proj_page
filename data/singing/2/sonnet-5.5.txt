@@ -1,0 +1,80 @@
+def draw():
+    T = 1433
+    hop = 0.004
+    notes = [(69, 0.06, 0.762, 0), (67, 0.762, 1.25, 1), (67, 1.25, 1.51, 2),
+             (64, 1.51, 1.76, 3), (65, 1.76, 2.249, 4), (64, 2.249, 2.97, 5),
+             (62, 3.33, 3.844, 6), (65, 3.844, 4.254, 6), (67, 4.254, 4.644, 6),
+             (69, 4.644, 4.905, 6), (62, 4.905, 5.63, 6)]
+    vowels = {
+        0: (320, 2400, 3100),
+        1: (650, 1900, 2800),
+        2: (550, 1600, 2800),
+        3: (360, 1000, 2800),
+        4: (450, 2100, 3000),
+        5: (450, 2000, 3000),
+        6: (700, 1100, 2800),
+    }
+    freqs = np.arange(513) * 15.625
+    F = np.tile(np.array(vowels[0], dtype=float), (T, 1))
+    f0s = np.zeros(T)
+    act = np.zeros(T)
+    onsets = np.zeros(T)
+    for i in range(T):
+        t = i * hop
+        for (p, on, off, v) in notes:
+            if on <= t < off:
+                f0s[i] = 440.0 * 2 ** ((p - 69) / 12.0)
+                F[i] = vowels[v]
+                act[i] = 1.0
+                onsets[i] = t - on
+                break
+    # fill formants in gaps with previous values
+    last = F[0].copy()
+    for i in range(T):
+        if act[i] > 0:
+            last = F[i].copy()
+        else:
+            F[i] = last
+    k = np.ones(13) / 13.0
+    for j in range(3):
+        F[:, j] = np.convolve(np.pad(F[:, j], 6, mode='edge'), k, mode='valid')
+    ka = np.ones(9) / 9.0
+    amp = np.convolve(np.pad(act, 4, mode='edge'), ka, mode='valid')
+    # small level dip with phrase-start emphasis
+    spec = np.zeros((513, T))
+    bws = (90.0, 120.0, 180.0)
+    gains = (1.0, 0.6, 0.35)
+    for i in range(T):
+        t = i * hop
+        mag = np.zeros(513)
+        if act[i] > 0 and amp[i] > 0.001:
+            f0 = f0s[i]
+            vib = 1.0 + 0.008 * min(1.0, onsets[i] / 0.3) * np.sin(2 * np.pi * 5.5 * t)
+            f0v = f0 * vib
+            h = 1
+            while h * f0v < 7800:
+                fc = h * f0v
+                env = 0.0
+                for j in range(3):
+                    env += gains[j] / (1.0 + ((fc - F[i, j]) / bws[j]) ** 2)
+                env += 0.08 / (1.0 + ((fc - 3200.0) / 500.0) ** 2)
+                env += 0.05
+                tilt = 1.0 / (1.0 + fc / 1500.0)
+                A = 0.5 * amp[i] * env * tilt
+                df = freqs - fc
+                m = np.abs(df) < 60
+                mag[m] += A * np.exp(-0.5 * (df[m] / 14.0) ** 2)
+                h += 1
+        # fricative "s" at end of "music's"
+        if 2.80 < t < 2.97:
+            x = (t - 2.80) / 0.17
+            e = np.sin(np.pi * min(1.0, x)) ** 0.5
+            band = 1.0 / (1.0 + np.exp(-(freqs - 4500) / 400.0))
+            mag += 0.012 * e * band * (1.0 + 0.3 * np.sin(freqs / 90.0))
+        # nasal at end of "gone": reduce highs
+        if t > 5.35 and act[i] > 0:
+            mag *= 1.0 / (1.0 + (freqs / 1500.0) ** 2) ** 0.5 * 1.3
+        spec[:, i] = mag
+    db = 20 * np.log10(np.maximum(spec, 1e-6))
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)

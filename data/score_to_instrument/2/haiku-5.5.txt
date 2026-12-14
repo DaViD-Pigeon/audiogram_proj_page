@@ -1,0 +1,72 @@
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    hop = 64
+    T = 1375
+    K = n_fft // 2 + 1
+    bin_hz = sr / n_fft
+
+    bins = np.arange(K, dtype=float)
+    t = np.arange(T, dtype=float) * hop / sr
+
+    score = [
+        {"pitch": 71, "onset": 0.025, "offset": 0.177, "instrument": "saxophone"},
+        {"pitch": 72, "onset": 0.176, "offset": 0.315, "instrument": "saxophone"},
+        {"pitch": 74, "onset": 0.379, "offset": 0.571, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 0.634, "offset": 0.930, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 0.983, "offset": 1.825, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 1.865, "offset": 1.975, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 1.987, "offset": 2.167, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 2.173, "offset": 3.067, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 3.125, "offset": 3.241, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 3.275, "offset": 3.420, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 3.426, "offset": 3.815, "instrument": "saxophone"},
+        {"pitch": 74, "onset": 4.373, "offset": 4.623, "instrument": "saxophone"},
+        {"pitch": 74, "onset": 4.663, "offset": 4.936, "instrument": "saxophone"},
+        {"pitch": 76, "onset": 4.976, "offset": 5.098, "instrument": "saxophone"},
+        {"pitch": 78, "onset": 5.104, "offset": 5.238, "instrument": "saxophone"},
+        {"pitch": 79, "onset": 5.238, "offset": 5.469, "instrument": "saxophone"},
+    ]
+
+    S = np.zeros((K, T), dtype=float)
+
+    for note in score:
+        p = note["pitch"]
+        on = note["onset"]
+        off = note["offset"]
+        f0 = 440.0 * 2.0 ** ((p - 69) / 12.0)
+
+        ta = t - on
+        tr = off - t
+        env = np.clip(ta / 0.02, 0.0, 1.0) * np.clip(tr / 0.04, 0.0, 1.0)
+        env = env * np.exp(-0.6 * np.maximum(ta, 0.0))
+
+        idx = np.nonzero(env > 1e-4)[0]
+        if idx.size == 0:
+            continue
+
+        e = env[idx]
+        ta_i = ta[idx]
+        t_i = t[idx]
+
+        # gentle vibrato that starts after the attack
+        vib = 1.0 + 0.006 * np.sin(2.0 * np.pi * 5.5 * t_i) * np.clip(ta_i - 0.15, 0.0, 1.0)
+
+        for h in range(1, 60):
+            if h * f0 * 1.006 > 7800.0:
+                break
+            fh = h * f0 * vib
+            # saxophone-like spectral tilt with a broad formant around 1 kHz
+            ah = (h ** -0.9) * (0.2 + 1.0 / (1.0 + ((fh - 1000.0) / 900.0) ** 2))
+            kh = fh / bin_hz
+            amp = 45.0 * e * ah
+            g = np.exp(-0.5 * ((bins[:, None] - kh[None, :]) / 0.9) ** 2)
+            S[:, idx] += g * amp[None, :]
+
+        # light breath noise with high-frequency tilt
+        S[:, idx] += 0.3 * e[None, :] * (bins[:, None] / 512.0)
+
+    S = np.maximum(S, 0.0)
+    db = 20.0 * np.log10(np.maximum(S, 1e-12) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)

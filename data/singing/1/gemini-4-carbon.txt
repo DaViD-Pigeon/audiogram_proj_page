@@ -1,0 +1,414 @@
+def draw():
+    T = 1021
+    N_BINS = 513
+    t = np.arange(T, dtype=np.float64) * 0.004
+    bins = np.arange(N_BINS, dtype=np.float64)
+    freqs = bins * 15.625
+
+    def cos_interp_1d(tg, knots):
+        arr = np.array(knots, dtype=np.float64)
+        kt = arr[:, 0]
+        kv = arr[:, 1]
+        idx = np.clip(np.searchsorted(kt, tg, side="right") - 1, 0, len(kt) - 2)
+        t0 = kt[idx]
+        t1 = kt[idx + 1]
+        dt = np.maximum(t1 - t0, 1e-6)
+        u = np.clip((tg - t0) / dt, 0.0, 1.0)
+        w = 0.5 - 0.5 * np.cos(np.pi * u)
+        return kv[idx] + (kv[idx + 1] - kv[idx]) * w
+
+    def cos_interp_multi(tg, table):
+        arr = np.array(table, dtype=np.float64)
+        kt = arr[:, 0]
+        kv = arr[:, 1:]
+        idx = np.clip(np.searchsorted(kt, tg, side="right") - 1, 0, len(kt) - 2)
+        t0 = kt[idx]
+        t1 = kt[idx + 1]
+        dt = np.maximum(t1 - t0, 1e-6)
+        u = np.clip((tg - t0) / dt, 0.0, 1.0)
+        w = (0.5 - 0.5 * np.cos(np.pi * u))[:, None]
+        return kv[idx] + (kv[idx + 1] - kv[idx]) * w
+
+    def smooth_time_1d(x):
+        p = np.pad(x, (2, 2), mode="edge")
+        return 0.09 * p[:-4] + 0.24 * p[1:-3] + 0.34 * p[2:-2] + 0.24 * p[3:-1] + 0.09 * p[4:]
+
+    def raised_cos_gate(tg, t_on, t_off, rise, fall):
+        g = np.zeros_like(tg)
+        active = (tg >= t_on) & (tg <= t_off)
+        if not np.any(active):
+            return g
+        ta = tg[active]
+        val = np.ones_like(ta)
+        if rise > 1e-6:
+            r_mask = ta < (t_on + rise)
+            u = np.clip((ta[r_mask] - t_on) / rise, 0.0, 1.0)
+            val[r_mask] *= 0.5 - 0.5 * np.cos(np.pi * u)
+        if fall > 1e-6:
+            f_mask = ta > (t_off - fall)
+            u = np.clip((t_off - ta[f_mask]) / fall, 0.0, 1.0)
+            val[f_mask] *= 0.5 - 0.5 * np.cos(np.pi * u)
+        g[active] = val
+        return g
+
+    # Pitch trajectory in MIDI following exact score alignment + subtle onset settle & vibrato
+    pitch_knots = [
+        (0.000, 58.12),
+        (0.038, 58.12),
+        (0.060, 58.00),
+        (0.214, 58.00),
+        (0.238, 60.12),
+        (0.260, 60.00),
+        (0.456, 60.00),
+        (0.518, 62.12),
+        (0.542, 62.00),
+        (0.760, 62.00),
+        (0.802, 63.00),
+        (0.974, 63.00),
+        (1.000, 62.10),
+        (1.022, 62.00),
+        (1.224, 62.00),
+        (1.290, 63.10),
+        (1.312, 63.00),
+        (1.470, 63.00),
+        (1.512, 64.00),
+        (1.740, 64.00),
+        (1.782, 63.00),
+        (2.014, 63.00),
+        (2.038, 63.10),
+        (2.060, 63.00),
+        (2.238, 63.00),
+        (2.284, 58.00),
+        (2.978, 58.00),
+        (3.030, 60.00),
+        (3.480, 60.00),
+        (3.825, 62.86),
+        (3.856, 63.00),
+        (4.084, 63.00),
+    ]
+    midi_p = cos_interp_1d(t, pitch_knots)
+
+    vib_env = (
+        0.12 * raised_cos_gate(t, 0.56, 0.75, 0.08, 0.05)
+        + 0.10 * raised_cos_gate(t, 1.56, 1.73, 0.07, 0.04)
+        + 0.20 * raised_cos_gate(t, 2.37, 2.63, 0.10, 0.05)
+        + 0.14 * raised_cos_gate(t, 2.75, 2.97, 0.09, 0.05)
+        + 0.22 * raised_cos_gate(t, 3.07, 3.45, 0.11, 0.07)
+        + 0.14 * raised_cos_gate(t, 3.89, 4.03, 0.07, 0.04)
+    )
+    vibrato = vib_env * np.sin(2.0 * np.pi * 5.45 * t - 0.4)
+    micro_drift = 0.025 * np.sin(2.0 * np.pi * 1.65 * t + 0.7)
+    f0 = 440.0 * (2.0 ** ((midi_p + vibrato + micro_drift - 69.0) / 12.0))
+
+    # Voiced RMS envelope across the 12 Mandarin syllables (13 score notes with melisma on 们)
+    v_env_knots = [
+        (0.000, 0.000),
+        (0.036, 0.000),
+        (0.055, 0.275),  # 不 [u]
+        (0.194, 0.270),
+        (0.214, 0.000),  # d closure
+        (0.240, 0.000),
+        (0.258, 0.285),  # 懂 [ʊ/o]
+        (0.355, 0.280),
+        (0.386, 0.160),  # [ŋ]
+        (0.440, 0.150),
+        (0.456, 0.000),  # z closure + frication
+        (0.518, 0.000),
+        (0.538, 0.285),  # 怎 [ə]
+        (0.662, 0.280),
+        (0.694, 0.160),  # [n]
+        (0.774, 0.150),
+        (0.784, 0.138),  # 么 [m]
+        (0.832, 0.138),
+        (0.848, 0.278),  # [ə]
+        (0.952, 0.270),
+        (0.974, 0.000),  # b closure
+        (1.000, 0.000),
+        (1.018, 0.255),  # 表 [j]
+        (1.075, 0.298),  # [a]
+        (1.148, 0.292),
+        (1.204, 0.255),  # [ʊ]
+        (1.226, 0.000),  # 现 [ɕ] voiceless frication
+        (1.290, 0.000),
+        (1.310, 0.268),  # [j]
+        (1.348, 0.285),  # [ɛ]
+        (1.408, 0.278),
+        (1.436, 0.160),  # [n]
+        (1.484, 0.150),
+        (1.506, 0.165),  # 温 [w]
+        (1.536, 0.175),
+        (1.572, 0.286),  # [ə]
+        (1.662, 0.280),
+        (1.694, 0.160),  # [n]
+        (1.752, 0.155),
+        (1.774, 0.185),  # 柔 [ɻ]
+        (1.816, 0.192),
+        (1.852, 0.286),  # [o]
+        (1.945, 0.272),
+        (1.994, 0.245),  # [ʊ]
+        (2.014, 0.000),  # d closure
+        (2.038, 0.000),
+        (2.056, 0.276),  # 的 [ə]
+        (2.235, 0.268),
+        (2.275, 0.165),  # 我 [w]
+        (2.315, 0.175),
+        (2.356, 0.292),  # [ɔ/o]
+        (2.625, 0.282),
+        (2.654, 0.140),  # 们 [m]
+        (2.712, 0.140),
+        (2.732, 0.286),  # [ə] note 1 (MIDI 58)
+        (2.982, 0.272),
+        (3.004, 0.262),  # melisma slur
+        (3.045, 0.294),  # [ə] note 2 (MIDI 60)
+        (3.292, 0.282),
+        (3.334, 0.165),  # [n] coda
+        (3.432, 0.150),
+        (3.478, 0.000),  # rest [3.48, 3.77]
+        (3.826, 0.000),  # 还 [x/h] onset
+        (3.852, 0.295),  # [a]
+        (3.938, 0.288),
+        (3.998, 0.258),  # [ɪ/i]
+        (4.046, 0.000),  # trailing silence
+        (4.084, 0.000),
+    ]
+    sigma_voiced = smooth_time_1d(cos_interp_1d(t, v_env_knots))
+
+    # Articulatory keyframes: (time, F1, F2, F3, nasal_mix, nasal_fz, lip_round)
+    # Adult male singing vocal tract scale throughout
+    art_table = [
+        (0.000, 270.0,  660.0, 2260.0, 0.00,  900.0, 0.90),
+        (0.036, 270.0,  660.0, 2260.0, 0.00,  900.0, 0.90),  # 不 [p] -> [u]
+        (0.068, 330.0,  760.0, 2360.0, 0.00,  900.0, 0.85),
+        (0.185, 335.0,  780.0, 2380.0, 0.00,  900.0, 0.80),
+        (0.214, 310.0, 1180.0, 2480.0, 0.00,  900.0, 0.35),
+        (0.240, 340.0, 1680.0, 2620.0, 0.00,  820.0, 0.20),  # 懂 [t] alveolar locus
+        (0.278, 445.0,  850.0, 2420.0, 0.00,  820.0, 0.75),  # [ʊ/o]
+        (0.350, 440.0,  870.0, 2380.0, 0.20,  820.0, 0.65),
+        (0.388, 295.0, 1040.0, 2120.0, 0.95,  820.0, 0.35),  # [ŋ] velar pinch
+        (0.452, 285.0, 1080.0, 2160.0, 0.95,  820.0, 0.20),
+        (0.520, 370.0, 1560.0, 2580.0, 0.00, 1350.0, 0.00),  # 怎 [ts] -> [ə]
+        (0.558, 515.0, 1380.0, 2500.0, 0.00, 1350.0, 0.00),
+        (0.655, 505.0, 1420.0, 2510.0, 0.20, 1350.0, 0.00),
+        (0.695, 285.0, 1580.0, 2530.0, 0.95, 1350.0, 0.00),  # [n]
+        (0.775, 280.0, 1420.0, 2460.0, 0.95, 1150.0, 0.10),
+        (0.782, 260.0, 1060.0, 2380.0, 1.00,  900.0, 0.20),  # 么 [m]
+        (0.832, 265.0, 1060.0, 2380.0, 0.95,  900.0, 0.20),
+        (0.862, 515.0, 1380.0, 2490.0, 0.00,  900.0, 0.00),  # [ə]
+        (0.950, 500.0, 1350.0, 2480.0, 0.00,  900.0, 0.10),
+        (0.974, 340.0, 1180.0, 2440.0, 0.00,  900.0, 0.20),
+        (1.002, 295.0, 1920.0, 2720.0, 0.00,  900.0, 0.00),  # 表 [pʲ] -> [j]
+        (1.032, 310.0, 2120.0, 2800.0, 0.00,  900.0, 0.00),
+        (1.105, 725.0, 1240.0, 2520.0, 0.00,  900.0, 0.00),  # [a]
+        (1.150, 675.0, 1110.0, 2480.0, 0.00,  900.0, 0.25),
+        (1.205, 420.0,  810.0, 2400.0, 0.00,  900.0, 0.75),  # [ʊ]
+        (1.228, 350.0, 1450.0, 2580.0, 0.00, 1350.0, 0.20),
+        (1.292, 300.0, 2180.0, 2840.0, 0.00, 1350.0, 0.00),  # 现 [ɕ] -> [j]
+        (1.325, 345.0, 2080.0, 2780.0, 0.00, 1350.0, 0.00),
+        (1.370, 555.0, 1780.0, 2620.0, 0.00, 1350.0, 0.00),  # [ɛ]
+        (1.410, 505.0, 1720.0, 2580.0, 0.25, 1350.0, 0.00),
+        (1.440, 285.0, 1640.0, 2540.0, 0.95, 1350.0, 0.00),  # [n]
+        (1.486, 285.0, 1320.0, 2440.0, 0.80, 1350.0, 0.35),
+        (1.505, 295.0,  650.0, 2300.0, 0.00, 1350.0, 0.95),  # 温 [w]
+        (1.535, 315.0,  720.0, 2330.0, 0.00, 1350.0, 0.85),
+        (1.585, 495.0, 1360.0, 2490.0, 0.00, 1350.0, 0.15),  # [ə]
+        (1.660, 485.0, 1420.0, 2500.0, 0.20, 1350.0, 0.00),
+        (1.695, 285.0, 1580.0, 2520.0, 0.95, 1350.0, 0.00),  # [n]
+        (1.755, 295.0, 1460.0, 2220.0, 0.75, 1350.0, 0.10),
+        (1.775, 355.0, 1280.0, 1690.0, 0.00, 1350.0, 0.35),  # 柔 [ɻ] low F3 retroflex
+        (1.815, 370.0, 1240.0, 1740.0, 0.00, 1350.0, 0.45),
+        (1.865, 475.0,  900.0, 2420.0, 0.00, 1350.0, 0.65),  # [o]
+        (1.935, 440.0,  830.0, 2400.0, 0.00, 1350.0, 0.75),
+        (1.990, 350.0,  740.0, 2370.0, 0.00, 1350.0, 0.85),  # [ʊ]
+        (2.014, 320.0, 1180.0, 2480.0, 0.00, 1350.0, 0.30),
+        (2.040, 350.0, 1680.0, 2620.0, 0.00, 1350.0, 0.00),  # 的 [t] -> [ə]
+        (2.075, 510.0, 1380.0, 2500.0, 0.00, 1350.0, 0.00),
+        (2.225, 500.0, 1320.0, 2470.0, 0.00, 1350.0, 0.15),
+        (2.275, 295.0,  640.0, 2300.0, 0.00,  900.0, 0.95),  # 我 [w]
+        (2.315, 320.0,  680.0, 2330.0, 0.00,  900.0, 0.90),
+        (2.375, 530.0,  880.0, 2450.0, 0.00,  900.0, 0.65),  # [ɔ/o]
+        (2.615, 515.0,  895.0, 2440.0, 0.15,  900.0, 0.60),
+        (2.655, 260.0, 1040.0, 2380.0, 1.00,  900.0, 0.20),  # 们 [m]
+        (2.712, 265.0, 1060.0, 2380.0, 0.95,  900.0, 0.20),
+        (2.748, 515.0, 1380.0, 2490.0, 0.00,  900.0, 0.00),  # [ə] note 1
+        (3.004, 525.0, 1390.0, 2500.0, 0.00, 1350.0, 0.00),  # [ə] melisma -> note 2
+        (3.285, 505.0, 1420.0, 2500.0, 0.20, 1350.0, 0.00),
+        (3.335, 285.0, 1580.0, 2520.0, 0.95, 1350.0, 0.00),  # [n] coda
+        (3.478, 280.0, 1580.0, 2520.0, 1.00, 1350.0, 0.00),
+        (3.775, 680.0, 1320.0, 2520.0, 0.00, 1350.0, 0.00),  # 还 [x/h] -> [a]
+        (3.855, 735.0, 1280.0, 2520.0, 0.00, 1350.0, 0.00),
+        (3.925, 700.0, 1380.0, 2540.0, 0.00, 1350.0, 0.00),
+        (3.985, 420.0, 1920.0, 2650.0, 0.00, 1350.0, 0.00),  # -> [ɪ/i]
+        (4.035, 330.0, 2060.0, 2700.0, 0.00, 1350.0, 0.00),
+        (4.084, 330.0, 2060.0, 2700.0, 0.00, 1350.0, 0.00),
+    ]
+    art = cos_interp_multi(t, art_table)
+    F1 = art[:, 0][None, :]
+    F2 = art[:, 1][None, :]
+    F3 = art[:, 2][None, :]
+    nm = art[:, 3][None, :]
+    fnz = art[:, 4][None, :]
+    lr = art[:, 5][None, :]
+
+    F4 = 3200.0 - 140.0 * lr + 90.0 * np.clip((F2 - 1600.0) / 600.0, 0.0, 1.0)
+    F5 = 4150.0 - 150.0 * lr
+    B1 = 80.0 + 0.045 * np.maximum(F1 - 300.0, 0.0)
+    B2 = 95.0 + 0.015 * F2
+    B3 = np.full_like(F1, 135.0)
+    B4 = np.full_like(F1, 145.0)
+    B5 = np.full_like(F1, 210.0)
+
+    def vocal_tract_gain(f_grid):
+        b1 = B1 * (1.0 + 0.85 * nm)
+        b2 = B2 * (1.0 + 0.65 * nm)
+        b3 = B3 * (1.0 + 0.35 * nm)
+        vt = np.ones_like(f_grid * F1)
+        for Fi, Bi in ((F1, b1), (F2, b2), (F3, b3), (F4, B4), (F5, B5)):
+            hb = 0.5 * Bi
+            num = Fi * Fi + hb * hb
+            den = np.sqrt(((f_grid - Fi) ** 2 + hb * hb) * ((f_grid + Fi) ** 2 + hb * hb))
+            vt = vt * (num / np.maximum(den, 1.0))
+
+        # Fant higher-pole correction + upper rolloff
+        hpc = np.exp(0.32 * ((np.minimum(f_grid, 5200.0) / 2500.0) ** 2)) / (1.0 + (f_grid / 5800.0) ** 4)
+        vt = vt * hpc
+
+        # Lip rounding spectral tilt
+        vt = vt * ((1.0 + (f_grid / 1400.0) ** 2) ** (-0.45 * lr))
+
+        # Nasal pole-zero acoustic coupling
+        p_nasal = 1.0 + nm * 2.8 / np.sqrt(((f_grid - 270.0) / 45.0) ** 2 + 1.0)
+        z_raw = np.sqrt(((f_grid - fnz) ** 2 + 110.0 ** 2) * ((f_grid + fnz) ** 2 + 110.0 ** 2)) / (
+            fnz ** 2 + 110.0 ** 2
+        )
+        z_nasal = (1.0 - nm) + nm * np.clip(z_raw, 0.15, 1.25)
+        return vt * p_nasal * z_nasal
+
+    # Voiced harmonic synthesis using exact continuous-frequency 400-sample Hann kernel
+    M_HARM = 35
+    m_idx = np.arange(1, M_HARM + 1, dtype=np.float64)[:, None]
+    f0_row = f0[None, :]
+    f_harm = m_idx * f0_row
+    valid_harm = (f_harm < 7920.0).astype(np.float64)
+
+    # LF-like male modal glottal source + lip radiation
+    rel_f = f_harm / f0_row
+    glottal_src = (rel_f / np.sqrt(1.0 + (rel_f / 1.35) ** 4)) / np.sqrt(1.0 + (f_harm / 2300.0) ** 2)
+    vt_harm = vocal_tract_gain(f_harm)
+    w_harm = glottal_src * vt_harm * valid_harm
+
+    raw_rms = np.sqrt(np.sum(w_harm * w_harm, axis=0, keepdims=True) + 1e-12)
+    ref_rms = 3.2
+    norm_denom = (raw_rms ** 0.82) * (ref_rms ** 0.18)
+    harm_amp = w_harm * (np.sqrt(2.0) * sigma_voiced[None, :] / np.maximum(norm_denom, 1e-6))
+    harm_stft_mag = 100.0 * harm_amp
+
+    f0_pad = np.pad(f0, (3, 3), mode="edge")
+    df0_win = np.abs(f0_pad[6:] - f0_pad[:-6])[None, :]
+
+    voiced_mag_sq = np.zeros((N_BINS, T), dtype=np.float64)
+    bins_col = bins[:, None]
+    win_ratio = 400.0 / 1024.0
+
+    for m in range(M_HARM):
+        am = harm_stft_mag[m : m + 1, :]
+        if np.max(am) < 1e-4:
+            continue
+        fm = f_harm[m : m + 1, :]
+        broad = np.sqrt(1.0 + (0.55 * (m + 1) * df0_win / 40.0) ** 2)
+        delta = (bins_col - (fm / 15.625)) * win_ratio / broad
+        kern = np.abs(np.sinc(delta) + 0.5 * np.sinc(delta - 1.0) + 0.5 * np.sinc(delta + 1.0)) / np.sqrt(broad)
+        voiced_mag_sq += (am * kern) ** 2
+
+    # Deterministic Jakes sum-of-sinusoids Rayleigh spectro-temporal texture for natural turbulence
+    U = np.zeros((N_BINS, T), dtype=np.float64)
+    V = np.zeros((N_BINS, T), dtype=np.float64)
+    t_idx_row = np.arange(T, dtype=np.float64)[None, :]
+    N_WAVES = 20
+    for w_i in range(N_WAVES):
+        th1 = np.pi * (w_i + 0.5) / N_WAVES + 0.14 * np.sin(w_i * 1.9)
+        r1 = 0.52 + 0.45 * (((w_i * 7 + 3) % 11) / 10.0)
+        a1 = 1.15 * r1 * np.sin(th1)
+        b1 = 0.88 * r1 * np.cos(th1)
+        p1 = w_i * 2.39996323 + 0.7
+        U += np.cos(a1 * bins_col + b1 * t_idx_row + p1)
+
+        th2 = np.pi * (w_i + 0.25) / N_WAVES - 0.13 * np.cos(w_i * 2.3)
+        r2 = 0.50 + 0.46 * (((w_i * 5 + 6) % 11) / 10.0)
+        a2 = 1.15 * r2 * np.sin(th2)
+        b2 = 0.88 * r2 * np.cos(th2)
+        p2 = w_i * 3.88322207 + 1.9
+        V += np.sin(a2 * bins_col + b2 * t_idx_row + p2)
+
+    scale_uv = np.sqrt(2.0 / N_WAVES)
+    U *= scale_uv
+    V *= scale_uv
+    rayleigh_sq = 0.14 + 0.86 * (0.5 * (U * U + V * V))
+
+    # Supraglottal frication & plosive release bursts calibrated via Parseval's theorem
+    unvoiced_pow = np.zeros((N_BINS, T), dtype=np.float64)
+    cons_events = [
+        # 不 [p] unaspirated bilabial burst
+        (0.028, 0.044, 0.004, 0.008, 0.068, [(720.0, 550.0, 1.0), (1550.0, 850.0, 0.55)], 180.0),
+        # 懂 [t] unaspirated alveolar burst
+        (0.228, 0.246, 0.004, 0.008, 0.090, [(3700.0, 1650.0, 1.0), (1700.0, 750.0, 0.45)], 700.0),
+        # 怎 [ts] unaspirated alveolar affricate (sharp onset + high sibilance)
+        (0.466, 0.528, 0.008, 0.010, 0.108, [(5500.0, 2200.0, 1.0), (3900.0, 1300.0, 0.55)], 2200.0),
+        # 么 [m] subtle bilabial release transient
+        (0.832, 0.846, 0.004, 0.006, 0.024, [(950.0, 600.0, 1.0)], 200.0),
+        # 表 [pʲ] palatalized bilabial burst
+        (0.990, 1.008, 0.004, 0.008, 0.070, [(920.0, 600.0, 0.85), (2350.0, 1100.0, 1.0)], 220.0),
+        # 现 [ɕ] alveolo-palatal fricative (smooth gradual attack without stop closure)
+        (1.220, 1.298, 0.024, 0.014, 0.096, [(3850.0, 1500.0, 1.0), (5400.0, 1800.0, 0.70), (2300.0, 650.0, 0.30)], 1600.0),
+        # 柔 [ɻ] gentle voiced retroflex friction
+        (1.760, 1.826, 0.016, 0.018, 0.032, [(2450.0, 1050.0, 1.0), (1720.0, 550.0, 0.60)], 900.0),
+        # 的 [t] unaspirated alveolar burst
+        (2.028, 2.046, 0.004, 0.008, 0.086, [(3700.0, 1650.0, 1.0), (1700.0, 750.0, 0.45)], 700.0),
+        # 们 [m] subtle bilabial release transient
+        (2.710, 2.724, 0.004, 0.006, 0.022, [(950.0, 600.0, 1.0)], 200.0),
+        # 还 [x/h] velar/cavity frication (smooth attack)
+        (3.770, 3.842, 0.022, 0.016, 0.066, [(1320.0, 550.0, 1.0), (2550.0, 950.0, 0.65)], 450.0),
+    ]
+
+    for t_on, t_off, rise_s, fall_s, sig_rms, poles, hp_f in cons_events:
+        env_t = smooth_time_1d(raised_cos_gate(t, t_on, t_off, rise_s, fall_s))
+        spec_k = np.zeros(N_BINS, dtype=np.float64)
+        for fc, bw, wt in poles:
+            spec_k += wt / (1.0 + ((freqs - fc) / (0.5 * bw)) ** 2)
+        spec_k *= (freqs * freqs) / (freqs * freqs + hp_f * hp_f)
+        spec_k *= 1.0 / (1.0 + (freqs / 7500.0) ** 8)
+        spec_k /= np.maximum(np.sum(spec_k), 1e-12)
+        unvoiced_pow += (76800.0 * ((sig_rms * env_t[None, :]) ** 2)) * spec_k[:, None]
+
+    # Formant-filtered glottal aspiration (VOT transitions + 还 [h] + subtle natural breathiness)
+    breath_sigma = (
+        0.0055 * (sigma_voiced / 0.28)
+        + 0.022 * raised_cos_gate(t, 0.036, 0.052, 0.004, 0.008)
+        + 0.024 * raised_cos_gate(t, 0.238, 0.254, 0.004, 0.008)
+        + 0.022 * raised_cos_gate(t, 0.518, 0.536, 0.004, 0.008)
+        + 0.022 * raised_cos_gate(t, 1.000, 1.016, 0.004, 0.008)
+        + 0.028 * raised_cos_gate(t, 1.286, 1.308, 0.006, 0.010)
+        + 0.024 * raised_cos_gate(t, 2.038, 2.054, 0.004, 0.008)
+        + 0.052 * raised_cos_gate(t, 3.782, 3.852, 0.018, 0.018)
+    )
+    breath_sigma = smooth_time_1d(breath_sigma)
+
+    vt_grid = vocal_tract_gain(freqs[:, None])
+    asp_tilt = ((freqs * freqs) / (freqs * freqs + 1150.0 * 1150.0)) / (1.0 + (freqs / 6800.0) ** 6)
+    asp_spec = (vt_grid * vt_grid) * asp_tilt[:, None]
+    asp_spec /= np.maximum(np.sum(asp_spec, axis=0, keepdims=True), 1e-12)
+    unvoiced_pow += (76800.0 * (breath_sigma[None, :] ** 2)) * asp_spec
+
+    noise_mag_sq = unvoiced_pow * rayleigh_sq
+
+    # Clean leading silence, mid-phrase rest, and trailing silence
+    silent_frames = (t < 0.026) | ((t >= 3.484) & (t <= 3.764)) | (t >= 4.048)
+    voiced_mag_sq[:, silent_frames] = 0.0
+    noise_mag_sq[:, silent_frames] = 0.0
+
+    total_mag = np.sqrt(voiced_mag_sq + noise_mag_sq)
+    band_guard = (1.0 - np.exp(-((freqs / 65.0) ** 4))) * (1.0 - 0.85 * np.exp(-(((8000.0 - freqs) / 45.0) ** 2)))
+    total_mag *= band_guard[:, None]
+
+    spec_db = 20.0 * np.log10(np.maximum(total_mag, 0.01) / 100.0)
+    spec_db = np.clip(spec_db, -80.0, 0.0).astype(np.float32)
+    return spec_db

@@ -1,0 +1,460 @@
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    win_len = 400
+    n_bins = n_fft // 2 + 1
+    df = sr / n_fft
+    win_ratio = win_len / n_fft
+
+    freqs = np.arange(n_bins, dtype=np.float64) * df
+    bins_idx = np.arange(n_bins, dtype=np.float64)
+
+    def bp_res(f, fi, bi):
+        r = 1.0 / np.sqrt((1.0 - (f / fi) ** 2) ** 2 + (f * bi / (fi ** 2)) ** 2)
+        return (f / fi) * r
+
+    def vt_envelope(f, f1, f2, f3, nasal_mix=0.0, notch_f=1100.0):
+        b1 = 72.0 + 0.05 * f1
+        b2 = 95.0 + 0.06 * f2
+        b3 = 135.0 + 0.06 * f3
+        b4 = 260.0
+        tilt = 1.0 / (1.0 + (f / 460.0) ** 1.1)
+        env = tilt * (
+            0.8
+            + 3.2 * bp_res(f, f1, b1)
+            + 2.6 * bp_res(f, f2, b2)
+            + 1.8 * bp_res(f, f3, b3)
+            + 0.8 * bp_res(f, 3550.0, b4)
+        )
+        if nasal_mix > 0.0:
+            fn = 260.0
+            bn = 75.0
+            nasal_hum = 4.2 * bp_res(f, fn, bn) / (1.0 + (f / 550.0) ** 2.0)
+            notch = 1.0 - 0.72 * np.exp(-0.5 * ((f - notch_f) / 240.0) ** 2)
+            oral_att = 1.0 / (1.0 + (f / 800.0) ** 0.7)
+            env = (1.0 - nasal_mix) * env + nasal_mix * (nasal_hum + 0.42 * env * notch * oral_att)
+        return env
+
+    def add_voiced_frame(mag_sq, frame_idx, f0, f1, f2, f3, gain, nasal_mix=0.0, notch_f=1100.0, breath=0.0):
+        env = vt_envelope(freqs, f1, f2, f3, nasal_mix=nasal_mix, notch_f=notch_f)
+        max_h = int(7600.0 // f0)
+        for h in range(1, max_h + 1):
+            fh = h * f0
+            kb = fh / df
+            k0 = int(np.round(kb))
+            lo = max(0, k0 - 7)
+            hi = min(n_bins, k0 + 8)
+            if lo >= hi:
+                continue
+            idx = np.arange(lo, hi)
+            a = (idx - kb) * win_ratio
+            kern = 2.0 * np.abs(0.5 * np.sinc(a) + 0.25 * np.sinc(a - 1.0) + 0.25 * np.sinc(a + 1.0))
+            amp_h = gain * np.interp(fh, freqs, env) / (1.0 + 0.08 * h)
+            mag_sq[lo:hi] += (amp_h * kern) ** 2
+        if breath > 0.0:
+            tex = 0.72 + 0.28 * np.sin(0.79 * bins_idx + 1.83 * frame_idx) * np.cos(1.31 * bins_idx - 2.37 * frame_idx)
+            hf_mask = np.exp(-0.5 * ((freqs - 2600.0) / 1400.0) ** 2)
+            mag_sq += (breath * tex * hf_mask) ** 2
+
+    def add_noise_frame(mag_sq, frame_idx, center_f, sigma_f, amp, f_tilt=1.0, low_cut=400.0):
+        tex = (
+            0.70
+            + 0.18 * np.sin(0.73 * bins_idx + 1.91 * frame_idx) * np.cos(1.37 * bins_idx - 2.43 * frame_idx)
+            + 0.12 * np.cos(1.13 * bins_idx + 2.71 * frame_idx)
+        )
+        hp = (freqs ** 2) / (freqs ** 2 + low_cut ** 2)
+        band = np.exp(-0.5 * ((freqs - center_f) / sigma_f) ** 2)
+        tilt = 1.0 / (1.0 + (freqs / 5500.0) ** (2.0 * f_tilt))
+        noise_mag = amp * np.maximum(tex, 0.2) * hp * band * tilt
+        mag_sq += noise_mag ** 2
+
+    def interp_points(pts, u):
+        if len(pts) == 1:
+            return pts[0][1]
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        return float(np.interp(u, xs, ys))
+
+    def hann_fade(u, rise=0.14, fall=0.16):
+        g = 1.0
+        if u < rise and rise > 0.0:
+            g *= 0.5 * (1.0 - np.cos(np.pi * u / rise))
+        if u > 1.0 - fall and fall > 0.0:
+            g *= 0.5 * (1.0 - np.cos(np.pi * (1.0 - u) / fall))
+        return g
+
+    # Syllable specs: list of segments per syllable, stitched sequentially
+    # Each syllable is a dict with:
+    #   cons: None or tuple describing pre-vowel consonant
+    #   v_frames: int, vowel/rhyme duration in frames
+    #   f0: list of (u, hz)
+    #   f1, f2, f3: list of (u, hz)
+    #   gain: float
+    #   nasal_coda: float (final nasal mix at u=1)
+    #   notch_f: float
+    #   pause_after: int (frames of silence after syllable)
+    syllables = [
+        # 1. 等 deng (T3->T2)
+        {
+            "cons": ("stop_burst", 7, 2, 3000.0, 1100.0, 7.5),
+            "v_frames": 43,
+            "f0": [(0.0, 105.0), (0.35, 112.0), (1.0, 132.0)],
+            "f1": [(0.0, 420.0), (0.38, 520.0), (1.0, 280.0)],
+            "f2": [(0.0, 1550.0), (0.38, 1220.0), (1.0, 1100.0)],
+            "f3": [(0.0, 2500.0), (0.38, 2450.0), (1.0, 2300.0)],
+            "gain": 4.4,
+            "nasal_coda": 0.72,
+            "notch_f": 1200.0,
+            "pause_after": 0,
+        },
+        # 2. 你 ni (half-T3)
+        {
+            "cons": ("nasal", 10, 260.0, 1550.0, 2550.0, 1300.0, 112.0, 110.0),
+            "v_frames": 30,
+            "f0": [(0.0, 110.0), (1.0, 95.0)],
+            "f1": [(0.0, 280.0), (0.3, 300.0), (1.0, 300.0)],
+            "f2": [(0.0, 1950.0), (0.5, 2220.0), (1.0, 2250.0)],
+            "f3": [(0.0, 2700.0), (0.5, 2920.0), (1.0, 2950.0)],
+            "gain": 4.0,
+            "nasal_coda": 0.0,
+            "notch_f": 1300.0,
+            "pause_after": 0,
+        },
+        # 3. 真 zhen (T1)
+        {
+            "cons": ("affricate", 5, 12, 2900.0, 850.0, 9.5, 500.0),
+            "v_frames": 35,
+            "f0": [(0.0, 138.0), (1.0, 136.0)],
+            "f1": [(0.0, 460.0), (0.45, 510.0), (1.0, 270.0)],
+            "f2": [(0.0, 1550.0), (0.45, 1350.0), (1.0, 1480.0)],
+            "f3": [(0.0, 2220.0), (0.45, 2450.0), (1.0, 2500.0)],
+            "gain": 4.5,
+            "nasal_coda": 0.70,
+            "notch_f": 1350.0,
+            "pause_after": 0,
+        },
+        # 4. 觉 jue (T2)
+        {
+            "cons": ("affricate", 5, 11, 4300.0, 1100.0, 9.0, 1200.0),
+            "v_frames": 32,
+            "f0": [(0.0, 108.0), (0.3, 112.0), (1.0, 138.0)],
+            "f1": [(0.0, 300.0), (0.32, 320.0), (0.75, 520.0), (1.0, 520.0)],
+            "f2": [(0.0, 1920.0), (0.32, 1900.0), (0.75, 1820.0), (1.0, 1800.0)],
+            "f3": [(0.0, 2350.0), (0.32, 2380.0), (0.75, 2550.0), (1.0, 2550.0)],
+            "gain": 4.3,
+            "nasal_coda": 0.0,
+            "notch_f": 1200.0,
+            "pause_after": 0,
+        },
+        # 5. 得 de (T0)
+        {
+            "cons": ("stop_burst", 5, 2, 2800.0, 1000.0, 6.5),
+            "v_frames": 21,
+            "f0": [(0.0, 120.0), (1.0, 106.0)],
+            "f1": [(0.0, 420.0), (0.4, 500.0), (1.0, 500.0)],
+            "f2": [(0.0, 1500.0), (0.4, 1350.0), (1.0, 1330.0)],
+            "f3": [(0.0, 2450.0), (1.0, 2450.0)],
+            "gain": 3.3,
+            "nasal_coda": 0.0,
+            "notch_f": 1200.0,
+            "pause_after": 0,
+        },
+        # 6. 累 lei (T4)
+        {
+            "cons": ("lateral", 9, 340.0, 1150.0, 2600.0, 146.0, 148.0),
+            "v_frames": 41,
+            "f0": [(0.0, 148.0), (0.25, 138.0), (1.0, 96.0)],
+            "f1": [(0.0, 480.0), (0.3, 470.0), (1.0, 340.0)],
+            "f2": [(0.0, 1620.0), (0.3, 1780.0), (1.0, 2200.0)],
+            "f3": [(0.0, 2500.0), (1.0, 2750.0)],
+            "gain": 4.5,
+            "nasal_coda": 0.0,
+            "notch_f": 1200.0,
+            "pause_after": 0,
+        },
+        # 7. 了 le (T0) + comma pause
+        {
+            "cons": ("lateral", 7, 340.0, 1200.0, 2550.0, 98.0, 97.0),
+            "v_frames": 25,
+            "f0": [(0.0, 97.0), (1.0, 92.0)],
+            "f1": [(0.0, 500.0), (1.0, 500.0)],
+            "f2": [(0.0, 1350.0), (1.0, 1320.0)],
+            "f3": [(0.0, 2450.0), (1.0, 2450.0)],
+            "gain": 3.0,
+            "nasal_coda": 0.0,
+            "notch_f": 1200.0,
+            "pause_after": 32,
+        },
+        # 8. 你 ni (half-T3)
+        {
+            "cons": ("nasal", 9, 260.0, 1550.0, 2550.0, 110.0, 108.0),
+            "v_frames": 29,
+            "f0": [(0.0, 108.0), (1.0, 95.0)],
+            "f1": [(0.0, 280.0), (0.3, 300.0), (1.0, 300.0)],
+            "f2": [(0.0, 1950.0), (0.5, 2220.0), (1.0, 2250.0)],
+            "f3": [(0.0, 2750.0), (1.0, 2950.0)],
+            "gain": 4.0,
+            "nasal_coda": 0.0,
+            "notch_f": 1300.0,
+            "pause_after": 0,
+        },
+        # 9. 就 jiu (T4)
+        {
+            "cons": ("affricate", 5, 11, 4300.0, 1100.0, 9.0, 1200.0),
+            "v_frames": 32,
+            "f0": [(0.0, 146.0), (0.25, 136.0), (1.0, 98.0)],
+            "f1": [(0.0, 300.0), (0.2, 330.0), (0.55, 480.0), (1.0, 330.0)],
+            "f2": [(0.0, 2200.0), (0.2, 1900.0), (0.55, 950.0), (1.0, 750.0)],
+            "f3": [(0.0, 2800.0), (0.55, 2400.0), (1.0, 2250.0)],
+            "gain": 4.4,
+            "nasal_coda": 0.0,
+            "notch_f": 1200.0,
+            "pause_after": 0,
+        },
+        # 10. 身 shen (T1)
+        {
+            "cons": ("fricative", 19, 3100.0, 950.0, 11.5, 650.0),
+            "v_frames": 33,
+            "f0": [(0.0, 136.0), (1.0, 135.0)],
+            "f1": [(0.0, 470.0), (0.45, 510.0), (1.0, 270.0)],
+            "f2": [(0.0, 1500.0), (0.45, 1350.0), (1.0, 1480.0)],
+            "f3": [(0.0, 2250.0), (0.45, 2450.0), (1.0, 2500.0)],
+            "gain": 4.4,
+            "nasal_coda": 0.70,
+            "notch_f": 1350.0,
+            "pause_after": 0,
+        },
+        # 11. 体 ti (half-T3)
+        {
+            "cons": ("asp_stop", 7, 12, 3000.0, 1200.0, 7.5),
+            "v_frames": 25,
+            "f0": [(0.0, 112.0), (1.0, 95.0)],
+            "f1": [(0.0, 300.0), (1.0, 300.0)],
+            "f2": [(0.0, 2050.0), (0.4, 2230.0), (1.0, 2250.0)],
+            "f3": [(0.0, 2800.0), (1.0, 2950.0)],
+            "gain": 4.1,
+            "nasal_coda": 0.0,
+            "notch_f": 1200.0,
+            "pause_after": 0,
+        },
+        # 12. 会 hui (T4)
+        {
+            "cons": ("fricative", 14, 1500.0, 850.0, 7.0, 350.0),
+            "v_frames": 36,
+            "f0": [(0.0, 144.0), (0.25, 135.0), (1.0, 98.0)],
+            "f1": [(0.0, 330.0), (0.45, 490.0), (1.0, 340.0)],
+            "f2": [(0.0, 780.0), (0.45, 1700.0), (1.0, 2200.0)],
+            "f3": [(0.0, 2250.0), (0.45, 2500.0), (1.0, 2750.0)],
+            "gain": 4.4,
+            "nasal_coda": 0.0,
+            "notch_f": 1200.0,
+            "pause_after": 0,
+        },
+        # 13. 出 chu (T1)
+        {
+            "cons": ("affricate", 6, 18, 2700.0, 950.0, 11.0, 500.0),
+            "v_frames": 26,
+            "f0": [(0.0, 138.0), (1.0, 136.0)],
+            "f1": [(0.0, 330.0), (0.4, 320.0), (1.0, 320.0)],
+            "f2": [(0.0, 1100.0), (0.5, 780.0), (1.0, 750.0)],
+            "f3": [(0.0, 2250.0), (1.0, 2250.0)],
+            "gain": 4.3,
+            "nasal_coda": 0.0,
+            "notch_f": 1200.0,
+            "pause_after": 0,
+        },
+        # 14. 问 wen (T4)
+        {
+            "cons": ("glide", 10, 320.0, 700.0, 2250.0, 140.0, 142.0),
+            "v_frames": 36,
+            "f0": [(0.0, 142.0), (0.25, 134.0), (1.0, 96.0)],
+            "f1": [(0.0, 360.0), (0.45, 510.0), (1.0, 270.0)],
+            "f2": [(0.0, 850.0), (0.45, 1350.0), (1.0, 1480.0)],
+            "f3": [(0.0, 2300.0), (0.45, 2450.0), (1.0, 2500.0)],
+            "gain": 4.4,
+            "nasal_coda": 0.70,
+            "notch_f": 1350.0,
+            "pause_after": 0,
+        },
+        # 15. 题 ti (T2) + comma pause
+        {
+            "cons": ("asp_stop", 7, 12, 3000.0, 1200.0, 7.5),
+            "v_frames": 29,
+            "f0": [(0.0, 106.0), (0.35, 112.0), (1.0, 136.0)],
+            "f1": [(0.0, 300.0), (1.0, 300.0)],
+            "f2": [(0.0, 2050.0), (0.4, 2220.0), (1.0, 2250.0)],
+            "f3": [(0.0, 2800.0), (1.0, 2950.0)],
+            "gain": 4.2,
+            "nasal_coda": 0.0,
+            "notch_f": 1200.0,
+            "pause_after": 30,
+        },
+        # 16. 你 ni (half-T3)
+        {
+            "cons": ("nasal", 9, 260.0, 1550.0, 2550.0, 108.0, 106.0),
+            "v_frames": 27,
+            "f0": [(0.0, 106.0), (1.0, 96.0)],
+            "f1": [(0.0, 280.0), (0.3, 300.0), (1.0, 300.0)],
+            "f2": [(0.0, 1950.0), (0.5, 2220.0), (1.0, 2250.0)],
+            "f3": [(0.0, 2750.0), (1.0, 2950.0)],
+            "gain": 4.0,
+            "nasal_coda": 0.0,
+            "notch_f": 1300.0,
+            "pause_after": 0,
+        },
+        # 17. 明 ming (T2)
+        {
+            "cons": ("nasal", 10, 250.0, 1000.0, 2300.0, 106.0, 108.0),
+            "v_frames": 36,
+            "f0": [(0.0, 108.0), (0.3, 114.0), (1.0, 138.0)],
+            "f1": [(0.0, 300.0), (0.55, 300.0), (1.0, 280.0)],
+            "f2": [(0.0, 2050.0), (0.45, 2200.0), (1.0, 1800.0)],
+            "f3": [(0.0, 2750.0), (0.45, 2900.0), (1.0, 2550.0)],
+            "gain": 4.3,
+            "nasal_coda": 0.72,
+            "notch_f": 1000.0,
+            "pause_after": 0,
+        },
+        # 18. 白 bai (T0/light rising into question)
+        {
+            "cons": ("stop_burst", 6, 2, 1200.0, 600.0, 6.8),
+            "v_frames": 32,
+            "f0": [(0.0, 122.0), (0.4, 126.0), (1.0, 136.0)],
+            "f1": [(0.0, 680.0), (0.25, 700.0), (1.0, 420.0)],
+            "f2": [(0.0, 1180.0), (0.25, 1220.0), (1.0, 2050.0)],
+            "f3": [(0.0, 2450.0), (1.0, 2650.0)],
+            "gain": 4.2,
+            "nasal_coda": 0.0,
+            "notch_f": 1100.0,
+            "pause_after": 0,
+        },
+        # 19. 吗 ma (question-final rising pitch!)
+        {
+            "cons": ("nasal", 10, 250.0, 1000.0, 2300.0, 136.0, 138.0),
+            "v_frames": 44,
+            "f0": [(0.0, 138.0), (0.35, 148.0), (0.75, 166.0), (1.0, 178.0)],
+            "f1": [(0.0, 620.0), (0.25, 720.0), (1.0, 720.0)],
+            "f2": [(0.0, 1120.0), (0.25, 1180.0), (1.0, 1180.0)],
+            "f3": [(0.0, 2450.0), (0.25, 2500.0), (1.0, 2500.0)],
+            "gain": 4.4,
+            "nasal_coda": 0.0,
+            "notch_f": 950.0,
+            "pause_after": 0,
+        },
+    ]
+
+    lead_sil = 30
+    trail_sil = 40
+    total_frames = lead_sil + trail_sil
+    for s in syllables:
+        c = s["cons"]
+        if c is not None:
+            kind = c[0]
+            if kind in ("stop_burst", "affricate", "asp_stop"):
+                total_frames += c[1] + c[2]
+            else:
+                total_frames += c[1]
+        total_frames += s["v_frames"] + s["pause_after"]
+
+    mag_sq = np.zeros((n_bins, total_frames), dtype=np.float64)
+    t = lead_sil
+
+    for s in syllables:
+        c = s["cons"]
+        has_voiced_cons = False
+        if c is not None:
+            kind = c[0]
+            if kind == "stop_burst":
+                clos, burst, cf, sf, amp = c[1], c[2], c[3], c[4], c[5]
+                t += clos
+                for i in range(burst):
+                    col = mag_sq[:, t]
+                    add_noise_frame(col, t, cf, sf, amp * (1.0 - 0.3 * i / max(1, burst)), f_tilt=0.8, low_cut=350.0)
+                    t += 1
+            elif kind == "asp_stop":
+                clos, asp, cf, sf, amp = c[1], c[2], c[3], c[4], c[5]
+                t += clos
+                for i in range(asp):
+                    u = i / max(1, asp - 1)
+                    col = mag_sq[:, t]
+                    a_scale = 1.25 if i < 2 else (1.0 - 0.35 * u)
+                    add_noise_frame(col, t, cf - 600.0 * u, sf, amp * a_scale, f_tilt=0.8, low_cut=450.0)
+                    t += 1
+            elif kind == "affricate":
+                clos, fric, cf, sf, amp, lc = c[1], c[2], c[3], c[4], c[5], c[6]
+                t += clos
+                for i in range(fric):
+                    u = i / max(1, fric - 1)
+                    env_f = np.sin(np.pi * (0.15 + 0.7 * u))
+                    col = mag_sq[:, t]
+                    add_noise_frame(col, t, cf, sf, amp * env_f, f_tilt=0.7, low_cut=lc)
+                    t += 1
+            elif kind == "fricative":
+                fric, cf, sf, amp, lc = c[1], c[2], c[3], c[4], c[5]
+                for i in range(fric):
+                    u = i / max(1, fric - 1)
+                    env_f = np.sin(np.pi * (0.1 + 0.8 * u))
+                    col = mag_sq[:, t]
+                    add_noise_frame(col, t, cf, sf, amp * env_f, f_tilt=0.7, low_cut=lc)
+                    t += 1
+            elif kind == "nasal":
+                has_voiced_cons = True
+                dur, nf1, nf2, nf3, n_notch, f0a, f0b = c[1], c[2], c[3], c[4], c[5], c[6], c[7]
+                for i in range(dur):
+                    u = i / max(1, dur - 1)
+                    f0_cur = f0a + (f0b - f0a) * u
+                    g = 2.6 * hann_fade(u, rise=0.25, fall=0.0)
+                    add_voiced_frame(mag_sq[:, t], t, f0_cur, nf1, nf2, nf3, g, nasal_mix=0.88, notch_f=n_notch)
+                    t += 1
+            elif kind == "lateral":
+                has_voiced_cons = True
+                dur, lf1, lf2, lf3, f0a, f0b = c[1], c[2], c[3], c[4], c[5], c[6]
+                for i in range(dur):
+                    u = i / max(1, dur - 1)
+                    f0_cur = f0a + (f0b - f0a) * u
+                    g = 2.8 * hann_fade(u, rise=0.25, fall=0.0)
+                    add_voiced_frame(mag_sq[:, t], t, f0_cur, lf1, lf2, lf3, g, nasal_mix=0.15, notch_f=1200.0)
+                    t += 1
+            elif kind == "glide":
+                has_voiced_cons = True
+                dur, gf1, gf2, gf3, f0a, f0b = c[1], c[2], c[3], c[4], c[5], c[6]
+                for i in range(dur):
+                    u = i / max(1, dur - 1)
+                    f0_cur = f0a + (f0b - f0a) * u
+                    g = 3.2 * hann_fade(u, rise=0.30, fall=0.0)
+                    add_voiced_frame(mag_sq[:, t], t, f0_cur, gf1, gf2, gf3, g, nasal_mix=0.0)
+                    t += 1
+
+        vf = s["v_frames"]
+        rise_frac = 0.0 if has_voiced_cons else 0.14
+        fall_frac = 0.18 if s["pause_after"] > 0 else 0.14
+        for i in range(vf):
+            u = i / max(1, vf - 1)
+            f0_cur = interp_points(s["f0"], u)
+            f1_cur = interp_points(s["f1"], u)
+            f2_cur = interp_points(s["f2"], u)
+            f3_cur = interp_points(s["f3"], u)
+            nasal_cur = s["nasal_coda"] * (max(0.0, (u - 0.45) / 0.55) ** 1.2) if s["nasal_coda"] > 0.0 else 0.0
+            fade = hann_fade(u, rise=rise_frac, fall=fall_frac)
+            if has_voiced_cons and i < 3:
+                fade = 0.72 + 0.28 * (i / 3.0)
+            g = s["gain"] * fade
+            add_voiced_frame(
+                mag_sq[:, t],
+                t,
+                f0_cur,
+                f1_cur,
+                f2_cur,
+                f3_cur,
+                g,
+                nasal_mix=nasal_cur,
+                notch_f=s["notch_f"],
+                breath=0.35 * fade,
+            )
+            t += 1
+
+        t += s["pause_after"]
+
+    mag = np.sqrt(mag_sq)
+    db = 20.0 * np.log10(np.maximum(mag, 1e-4) / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(np.float32)

@@ -1,0 +1,543 @@
+def draw():
+    T = 2501
+    F = 513
+    df = 15.625
+    dt = 0.004
+    win_ratio = 400.0 / 1024.0
+
+    power = np.zeros((F, T), dtype=np.float64)
+    freqs = np.arange(F, dtype=np.float64) * df
+
+    start_frame = 64
+    frames_per_beat = 132.0
+
+    def beat_to_frame(b):
+        return int(round(start_frame + b * frames_per_beat))
+
+    def midi_to_hz(m):
+        return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
+
+    def hann_kernel(u):
+        out = np.zeros_like(u, dtype=np.float64)
+        mask = np.abs(u) < 2.0
+        um = u[mask]
+        out[mask] = np.sinc(um) + 0.5 * np.sinc(um - 1.0) + 0.5 * np.sinc(um + 1.0)
+        return out
+
+    def add_partial(t0, f_hz, amp):
+        L = len(amp)
+        if L <= 0:
+            return
+        s0 = max(0, -t0)
+        s1 = min(L, T - t0)
+        if s1 <= s0:
+            return
+        amp_s = amp[s0:s1]
+        p0 = t0 + s0
+        p1 = t0 + s1
+
+        if np.ndim(f_hz) == 0:
+            if f_hz < 28.0 or f_hz > 7650.0:
+                return
+            kf = f_hz / df
+            k_min = max(1, int(np.floor(kf - 5.2)))
+            k_max = min(F - 1, int(np.ceil(kf + 5.2)))
+            k_idx = np.arange(k_min, k_max + 1, dtype=np.float64)
+            w = hann_kernel((k_idx - kf) * win_ratio)
+            contrib = w[:, None] * amp_s[None, :]
+            power[k_min:k_max + 1, p0:p1] += contrib * contrib
+        else:
+            f_s = f_hz[s0:s1]
+            f_lo = float(np.min(f_s))
+            f_hi = float(np.max(f_s))
+            if f_hi < 28.0 or f_lo > 7650.0:
+                return
+            kf = f_s / df
+            k_min = max(1, int(np.floor(np.min(kf) - 5.2)))
+            k_max = min(F - 1, int(np.ceil(np.max(kf) + 5.2)))
+            k_idx = np.arange(k_min, k_max + 1, dtype=np.float64)
+            w = hann_kernel((k_idx[:, None] - kf[None, :]) * win_ratio)
+            valid = (f_s >= 28.0) & (f_s <= 7650.0)
+            contrib = w * (amp_s * valid)[None, :]
+            power[k_min:k_max + 1, p0:p1] += contrib * contrib
+
+    def add_noise_band(t0, f_center, oct_bw, amp_env, seed=0.0, f_min=35.0, f_max=7400.0):
+        L = len(amp_env)
+        if L <= 0:
+            return
+        s0 = max(0, -t0)
+        s1 = min(L, T - t0)
+        if s1 <= s0:
+            return
+        amp_s = amp_env[s0:s1]
+        p0 = t0 + s0
+        p1 = t0 + s1
+
+        k_min = max(1, int(np.floor(f_min / df)))
+        k_max = min(F - 1, int(np.ceil(f_max / df)))
+        f_slice = freqs[k_min:k_max + 1]
+        shape = np.exp(-0.5 * (np.log2(f_slice / f_center) / oct_bw) ** 2)
+        nz = np.where(shape > 0.015)[0]
+        if len(nz) == 0:
+            return
+        i0 = int(nz[0])
+        i1 = int(nz[-1]) + 1
+        k0 = k_min + i0
+        k1 = k_min + i1
+        shape = shape[i0:i1]
+
+        k_idx = np.arange(k0, k1, dtype=np.float64)[:, None]
+        t_idx = np.arange(p0, p1, dtype=np.float64)[None, :]
+        tex = 1.0 + 0.16 * np.sin(0.83 * k_idx + 1.71 * t_idx + seed) * np.cos(0.37 * k_idx - 2.13 * t_idx - 0.6 * seed)
+        contrib = (shape[:, None] * tex) * amp_s[None, :]
+        power[k0:k1, p0:p1] += contrib * contrib
+
+    def smooth_tail(env, fade_frames):
+        n = len(env)
+        ff = min(fade_frames, n)
+        if ff > 1:
+            ramp = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, ff)))
+            env[-ff:] *= ramp
+        return env
+
+    def add_bass_drum(beat_pos, vel=1.0, decay_ms=260.0, pitch_scale=1.0):
+        t0 = beat_to_frame(beat_pos)
+        dur_s = min(0.84, (decay_ms / 1000.0) * 3.1)
+        L = max(24, int(round(dur_s / dt)))
+        t = np.arange(L, dtype=np.float64) * dt
+
+        atk = np.minimum(1.0, t / 0.010)
+        atk = 0.5 - 0.5 * np.cos(np.pi * atk)
+
+        f_start = 94.0 * pitch_scale
+        f_end = 53.0 * pitch_scale
+        f0 = f_end + (f_start - f_end) * np.exp(-t / 0.042)
+        tau0 = decay_ms / 1000.0
+        env0 = atk * np.exp(-t / tau0) * (1.0 + 0.18 * np.exp(-t / 0.025))
+        env0 = smooth_tail(env0, max(12, L // 5))
+        add_partial(t0, f0, 0.31 * vel * env0)
+
+        modes = [
+            (1.58, 0.44, 0.52, 0.032),
+            (2.14, 0.27, 0.34, 0.026),
+            (2.68, 0.16, 0.22, 0.020),
+            (3.26, 0.09, 0.14, 0.016),
+        ]
+        for ratio, r_amp, r_dec, p_tau in modes:
+            fm = (f_end * ratio) + ((f_start - f_end) * ratio * 0.65) * np.exp(-t / p_tau)
+            em = atk * np.exp(-t / (tau0 * r_dec))
+            em = smooth_tail(em, max(8, L // 6))
+            add_partial(t0, fm, 0.31 * vel * r_amp * em)
+
+        L_sub = min(L, 42)
+        ts = t[:L_sub]
+        atk_s = 0.5 - 0.5 * np.cos(np.pi * np.minimum(1.0, ts / 0.008))
+        env_sub = smooth_tail(atk_s * np.exp(-ts / 0.055), 10)
+        add_noise_band(t0, 76.0 * pitch_scale, 0.55, 0.052 * vel * env_sub, seed=beat_pos * 3.1, f_min=36.0, f_max=280.0)
+
+        L_thud = min(L, 26)
+        tt = t[:L_thud]
+        atk_t = 0.5 - 0.5 * np.cos(np.pi * np.minimum(1.0, tt / 0.006))
+        env_thud = smooth_tail(atk_t * np.exp(-tt / 0.024), 6)
+        add_noise_band(t0, 235.0, 0.72, 0.044 * vel * env_thud, seed=beat_pos * 5.7, f_min=70.0, f_max=1400.0)
+
+        L_slap = min(L, 14)
+        tp = t[:L_slap]
+        atk_p = 0.5 - 0.5 * np.cos(np.pi * np.minimum(1.0, tp / 0.005))
+        env_slap = smooth_tail(atk_p * np.exp(-tp / 0.012), 4)
+        add_noise_band(t0, 920.0, 0.85, 0.017 * vel * env_slap, seed=beat_pos * 7.3, f_min=260.0, f_max=3400.0)
+
+    def add_timpani(beat_pos, midi_note, vel=0.75, decay_ms=220.0):
+        t0 = beat_to_frame(beat_pos)
+        f_base = midi_to_hz(midi_note)
+        dur_s = min(0.72, (decay_ms / 1000.0) * 3.0)
+        L = max(20, int(round(dur_s / dt)))
+        t = np.arange(L, dtype=np.float64) * dt
+        atk = 0.5 - 0.5 * np.cos(np.pi * np.minimum(1.0, t / 0.010))
+        tau = decay_ms / 1000.0
+        f0 = f_base * (1.0 + 0.075 * np.exp(-t / 0.026))
+        ratios = [(1.0, 1.0, 1.0), (1.50, 0.42, 0.62), (1.98, 0.28, 0.44), (2.44, 0.15, 0.30), (2.92, 0.08, 0.20)]
+        for r, ra, rd in ratios:
+            env = smooth_tail(atk * np.exp(-t / (tau * rd)), max(8, L // 6))
+            add_partial(t0, f0 * r, 0.19 * vel * ra * env)
+        L_hit = min(L, 18)
+        th = t[:L_hit]
+        eh = smooth_tail(np.exp(-th / 0.018), 5)
+        add_noise_band(t0, 290.0, 0.65, 0.024 * vel * eh, seed=beat_pos * 4.3, f_min=100.0, f_max=1600.0)
+
+    def add_military_snare(beat_pos, vel=0.45):
+        t0 = beat_to_frame(beat_pos)
+        L = 28
+        t = np.arange(L, dtype=np.float64) * dt
+        atk = 0.5 - 0.5 * np.cos(np.pi * np.minimum(1.0, t / 0.005))
+
+        f_shell = 192.0 + 34.0 * np.exp(-t / 0.014)
+        e_shell = smooth_tail(atk * np.exp(-t / 0.028), 6)
+        add_partial(t0, f_shell, 0.085 * vel * e_shell)
+        add_partial(t0, 338.0 + 25.0 * np.exp(-t / 0.012), 0.042 * vel * smooth_tail(atk * np.exp(-t / 0.020), 6))
+
+        e_snap = smooth_tail(atk * np.exp(-t / 0.014), 5)
+        add_noise_band(t0, 1150.0, 0.68, 0.019 * vel * e_snap, seed=beat_pos * 9.1, f_min=400.0, f_max=3600.0)
+
+        e_wire = smooth_tail(atk * np.exp(-t / 0.036), 8)
+        add_noise_band(t0, 2750.0, 0.72, 0.015 * vel * e_wire, seed=beat_pos * 11.3, f_min=1000.0, f_max=6600.0)
+
+    def add_brass_note(start_beat, dur_beats, midi_note, role="horn", vel=1.0, accent=False):
+        t0 = beat_to_frame(start_beat)
+        hold_frames = max(10, int(round(dur_beats * frames_per_beat)))
+
+        if role == "tuba":
+            base_amp = 0.070
+            rolloff = 1.04
+            f_form = 330.0
+            bw_form = 0.90
+            g_form = 1.75
+            f_edge = 780.0
+            g_edge = 0.25
+            f_cut = 1750.0
+            atk_ms = 24.0
+            rel_ms = 44.0
+        elif role == "trombone":
+            base_amp = 0.056
+            rolloff = 0.87
+            f_form = 760.0
+            bw_form = 0.82
+            g_form = 2.05
+            f_edge = 1650.0
+            g_edge = 0.45
+            f_cut = 3700.0
+            atk_ms = 20.0
+            rel_ms = 38.0
+        elif role == "horn":
+            base_amp = 0.060
+            rolloff = 0.96
+            f_form = 590.0
+            bw_form = 0.78
+            g_form = 2.15
+            f_edge = 1350.0
+            g_edge = 0.30
+            f_cut = 2900.0
+            atk_ms = 22.0
+            rel_ms = 42.0
+        else:
+            base_amp = 0.066
+            rolloff = 0.78
+            f_form = 1320.0
+            bw_form = 0.84
+            g_form = 2.25
+            f_edge = 2550.0
+            g_edge = 0.55
+            f_cut = 5400.0
+            atk_ms = 17.0
+            rel_ms = 36.0
+
+        rel_frames = max(7, int(round(rel_ms / 4.0)))
+        L = hold_frames + rel_frames
+        t = np.arange(L, dtype=np.float64) * dt
+        hold_s = hold_frames * dt
+        atk_s = atk_ms / 1000.0
+        rel_s = rel_frames * dt
+
+        f0 = midi_to_hz(midi_note)
+        max_h = min(22, int(7400.0 / f0))
+
+        use_pitch_curve = (role == "trumpet") or (role == "horn" and dur_beats >= 0.65)
+        if use_pitch_curve:
+            scoop = 1.0 - (0.0042 if role == "trumpet" else 0.0025) * np.exp(-t / 0.022)
+            if dur_beats >= 0.75:
+                vib_depth = 0.0022 if role == "trumpet" else 0.0014
+                vib_env = np.clip((t - 0.14) / 0.16, 0.0, 1.0)
+                vib = 1.0 + vib_depth * vib_env * np.sin(2.0 * np.pi * 5.3 * t)
+            else:
+                vib = 1.0
+            f0_curve = f0 * scoop * vib
+        else:
+            f0_curve = f0
+
+        sus_shape = 1.0 + (0.16 * np.exp(-((t - 0.045) / 0.035) ** 2) if accent else 0.0)
+        if dur_beats >= 0.75:
+            sus_shape = sus_shape * (0.90 + 0.12 * np.minimum(1.0, t / (0.65 * hold_s)))
+
+        for h in range(1, max_h + 1):
+            fh = f0 * h
+            if fh > 7500.0:
+                break
+            w_h = 1.0 / (h ** rolloff)
+            form1 = 1.0 + (g_form - 1.0) * np.exp(-0.5 * (np.log2(fh / f_form) / bw_form) ** 2)
+            form2 = 1.0 + g_edge * np.exp(-0.5 * (np.log2(fh / f_edge) / 0.55) ** 2)
+            lp = 1.0 / (1.0 + (fh / f_cut) ** 3.2)
+            h_gain = base_amp * vel * w_h * form1 * form2 * lp
+            if h_gain < 0.0007:
+                continue
+
+            delay_s = min(0.024, 0.0016 * (h - 1))
+            t_shift = np.maximum(0.0, t - delay_s)
+            atk_h = 0.5 - 0.5 * np.cos(np.pi * np.minimum(1.0, t_shift / atk_s))
+
+            if h >= 3:
+                blat = 1.0 + (0.28 if accent else 0.14) * np.exp(-((t - (delay_s + 0.036)) / 0.028) ** 2)
+            else:
+                blat = 1.0
+
+            rel_h_s = max(0.016, rel_s / (1.0 + 0.065 * (h - 1)))
+            rel_env = np.ones(L, dtype=np.float64)
+            rel_mask = t > hold_s
+            if np.any(rel_mask):
+                u_rel = np.minimum(1.0, (t[rel_mask] - hold_s) / rel_h_s)
+                rel_env[rel_mask] = 0.5 * (1.0 + np.cos(np.pi * u_rel))
+
+            if (not use_pitch_curve) and h >= 3 and dur_beats >= 0.55:
+                shimmer = 1.0 + 0.07 * np.sin(2.0 * np.pi * (3.7 + 0.43 * h) * t + 0.9 * midi_note)
+            else:
+                shimmer = 1.0
+
+            env = h_gain * atk_h * sus_shape * blat * rel_env * shimmer
+            if use_pitch_curve:
+                add_partial(t0, f0_curve * h, env)
+            else:
+                add_partial(t0, fh, env)
+
+        if accent and role in ("trumpet", "trombone"):
+            L_ch = min(L, 9)
+            tc = t[:L_ch]
+            ec = smooth_tail(np.exp(-tc / 0.012), 3)
+            add_noise_band(t0, 1750.0 if role == "trumpet" else 1100.0, 0.65, 0.0055 * vel * ec, seed=start_beat * 6.1 + midi_note, f_min=600.0, f_max=4500.0)
+
+    def add_brass_chord(start_beat, dur_beats, notes_roles, vel=1.0, accent=False):
+        for midi_note, role, r_vel in notes_roles:
+            add_brass_note(start_beat, dur_beats, midi_note, role=role, vel=vel * r_vel, accent=accent)
+
+    def add_string_pulse(start_beat, dur_beats, midi_note, vel=0.5):
+        t0 = beat_to_frame(start_beat)
+        L = max(12, int(round((dur_beats * frames_per_beat) + 7)))
+        t = np.arange(L, dtype=np.float64) * dt
+        atk = 0.5 - 0.5 * np.cos(np.pi * np.minimum(1.0, t / 0.012))
+        tau = max(0.055, dur_beats * frames_per_beat * dt * 0.72)
+        env_base = smooth_tail(atk * np.exp(-t / tau), 6)
+
+        f0 = midi_to_hz(midi_note)
+        max_h = min(14, int(3800.0 / f0))
+        for h in range(1, max_h + 1):
+            fh = f0 * h
+            if fh > 3800.0:
+                break
+            body = 1.0 + 0.85 * np.exp(-0.5 * (np.log2(fh / 420.0) / 0.75) ** 2) + 0.45 * np.exp(-0.5 * (np.log2(fh / 1150.0) / 0.65) ** 2)
+            lp = 1.0 / (1.0 + (fh / 2400.0) ** 3.0)
+            amp = 0.025 * vel * (1.0 / (h ** 0.94)) * body * lp
+            if amp < 0.0006:
+                continue
+            add_partial(t0, fh, amp * env_base)
+
+    # ------------------------------------------------------------------
+    # 1. PROMINENT BASS DRUMS & SUPPORTING WAR PERCUSSION
+    # ------------------------------------------------------------------
+    bass_drum_hits = [
+        # Bar 1: Heavy martial march
+        (0.00, 1.05, 290.0, 1.00),
+        (1.00, 0.76, 220.0, 1.03),
+        (1.50, 0.64, 175.0, 1.06),
+        (2.00, 0.94, 260.0, 1.00),
+        (2.75, 0.58, 150.0, 1.07),
+        (3.00, 0.98, 265.0, 0.99),
+        (3.50, 0.74, 185.0, 1.04),
+
+        # Bar 2: Intensifying drive + surging turnaround
+        (4.00, 1.08, 295.0, 0.99),
+        (4.50, 0.66, 170.0, 1.05),
+        (5.00, 0.84, 230.0, 1.01),
+        (5.75, 0.62, 155.0, 1.06),
+        (6.00, 0.96, 255.0, 1.00),
+        (6.50, 0.74, 185.0, 1.04),
+        (7.00, 0.96, 220.0, 1.00),
+        (7.25, 0.60, 145.0, 1.07),
+        (7.50, 0.84, 185.0, 1.03),
+        (7.75, 0.70, 155.0, 1.05),
+
+        # Bar 3: Climax battle pounding
+        (8.00, 1.12, 300.0, 0.98),
+        (8.50, 0.76, 185.0, 1.04),
+        (9.00, 0.96, 240.0, 1.00),
+        (9.50, 0.82, 195.0, 1.03),
+        (10.00, 1.06, 270.0, 0.99),
+        (10.50, 0.82, 195.0, 1.03),
+        (10.75, 0.66, 155.0, 1.06),
+        (11.00, 1.02, 245.0, 1.00),
+        (11.50, 0.86, 190.0, 1.03),
+
+        # Bar 4: Relentless dominant charge locked with brass stabs
+        (12.00, 1.12, 285.0, 0.98),
+        (12.50, 0.78, 185.0, 1.04),
+        (13.00, 1.08, 275.0, 0.99),
+        (13.50, 0.80, 185.0, 1.04),
+        (14.00, 1.04, 210.0, 1.00),
+        (14.25, 0.62, 145.0, 1.07),
+        (14.50, 1.04, 210.0, 1.00),
+        (14.75, 0.66, 145.0, 1.06),
+        (15.00, 1.02, 175.0, 1.01),
+        (15.25, 0.96, 165.0, 1.03),
+        (15.50, 1.10, 215.0, 0.99),
+        (15.75, 0.84, 165.0, 1.04),
+
+        # Bar 5 Downbeat: Massive decisive resolution boom
+        (16.00, 1.20, 275.0, 0.96),
+    ]
+    for bp, vel, dec, ps in bass_drum_hits:
+        add_bass_drum(bp, vel=vel, decay_ms=dec, pitch_scale=ps)
+
+    # Timpani pitched battle accents
+    timpani_hits = [
+        (0.00, 38, 0.55, 210.0),
+        (3.50, 36, 0.58, 170.0),
+        (3.75, 38, 0.62, 160.0),
+        (7.00, 36, 0.62, 170.0),
+        (7.50, 38, 0.68, 175.0),
+        (7.75, 43, 0.70, 160.0),
+        (8.00, 43, 0.68, 220.0),
+        (11.50, 34, 0.65, 175.0),
+        (12.00, 33, 0.72, 230.0),
+        (14.00, 33, 0.68, 165.0),
+        (14.50, 33, 0.70, 165.0),
+        (15.00, 33, 0.68, 145.0),
+        (15.25, 33, 0.72, 145.0),
+        (15.50, 33, 0.78, 175.0),
+        (16.00, 38, 0.88, 260.0),
+    ]
+    for bp, mn, vel, dec in timpani_hits:
+        add_timpani(bp, mn, vel=vel, decay_ms=dec)
+
+    # Dry military field-snare accents (subtle, crisp, militaristic)
+    snare_hits = [
+        (1.00, 0.34), (3.00, 0.38), (3.75, 0.30), (3.875, 0.36),
+        (5.00, 0.38), (6.50, 0.30), (7.00, 0.42), (7.75, 0.34), (7.875, 0.42),
+        (9.00, 0.44), (10.00, 0.36), (11.00, 0.46), (11.75, 0.36), (11.875, 0.44),
+        (12.50, 0.32), (13.00, 0.46), (14.00, 0.44), (14.50, 0.46),
+        (15.00, 0.44), (15.25, 0.46), (15.50, 0.52), (15.75, 0.44), (15.875, 0.50),
+        (16.00, 0.54),
+    ]
+    for bp, vel in snare_hits:
+        add_military_snare(bp, vel=vel)
+
+    # ------------------------------------------------------------------
+    # 2. DRY BRASS SECTION HARMONIES (Tuba, Trombones, Horns)
+    # ------------------------------------------------------------------
+    Dm_low = [(38, "tuba", 1.0), (45, "trombone", 0.92), (50, "trombone", 0.95), (53, "horn", 0.95), (57, "horn", 0.98)]
+    C_mid = [(36, "tuba", 1.0), (43, "trombone", 0.90), (48, "trombone", 0.95), (52, "horn", 0.95), (55, "horn", 0.98)]
+    Bb_big = [(34, "tuba", 1.05), (41, "trombone", 0.92), (46, "trombone", 0.98), (50, "horn", 0.96), (53, "horn", 1.00), (58, "horn", 0.92)]
+    C_big = [(36, "tuba", 1.02), (43, "trombone", 0.94), (48, "trombone", 0.98), (52, "horn", 0.96), (55, "horn", 1.00), (60, "horn", 0.94)]
+    Gm_climax = [(43, "tuba", 1.02), (50, "trombone", 0.95), (55, "trombone", 0.98), (58, "horn", 1.00), (62, "horn", 0.96)]
+    GmF_shift = [(41, "tuba", 1.02), (50, "trombone", 0.95), (55, "trombone", 0.96), (58, "horn", 1.00), (62, "horn", 0.96)]
+    A7sus4 = [(33, "tuba", 1.06), (40, "trombone", 0.94), (45, "trombone", 0.98), (50, "horn", 0.98), (52, "horn", 0.98), (57, "horn", 0.96)]
+    A7_fierce = [(33, "tuba", 1.08), (40, "trombone", 0.95), (45, "trombone", 0.98), (49, "trombone", 0.92), (52, "horn", 0.98), (55, "horn", 0.96), (57, "horn", 0.98)]
+    Dm_final = [
+        (38, "tuba", 1.15), (45, "trombone", 1.00), (50, "trombone", 1.02),
+        (53, "horn", 1.02), (57, "horn", 1.04), (62, "horn", 0.98),
+        (65, "trumpet", 0.92), (69, "trumpet", 0.96), (74, "trumpet", 1.05),
+    ]
+
+    # Bar 1: Dm -> C dry martial harmonies with clean rests
+    add_brass_chord(0.00, 1.32, Dm_low, vel=0.90, accent=True)
+    add_brass_chord(1.50, 0.78, Dm_low, vel=0.86, accent=True)
+    add_brass_chord(2.50, 0.78, C_mid, vel=0.90, accent=True)
+    add_brass_chord(3.50, 0.34, Dm_low, vel=0.84, accent=True)
+
+    # Bar 2: Bb -> C epic lift & dry staccato drive
+    add_brass_chord(4.00, 1.32, Bb_big, vel=0.96, accent=True)
+    add_brass_chord(5.50, 0.36, Bb_big, vel=0.88, accent=True)
+    add_brass_chord(6.00, 0.80, C_big, vel=0.96, accent=True)
+    add_brass_chord(7.00, 0.34, C_big, vel=0.92, accent=True)
+    add_brass_chord(7.50, 0.36, C_big, vel=0.96, accent=True)
+
+    # Bar 3: Gm -> Gm/F -> Bb intense battle clash
+    add_brass_chord(8.00, 1.28, Gm_climax, vel=1.02, accent=True)
+    add_brass_chord(9.50, 0.78, GmF_shift, vel=0.98, accent=True)
+    add_brass_chord(10.50, 0.80, Bb_big, vel=1.04, accent=True)
+    add_brass_chord(11.50, 0.35, Bb_big, vel=0.98, accent=True)
+
+    # Bar 4: A7sus4 -> A7 urgent dominant charge (tight dry stabs)
+    add_brass_chord(12.00, 0.78, A7sus4, vel=1.05, accent=True)
+    add_brass_chord(13.00, 0.78, A7_fierce, vel=1.06, accent=True)
+    add_brass_chord(14.00, 0.34, A7_fierce, vel=1.02, accent=True)
+    add_brass_chord(14.50, 0.34, A7_fierce, vel=1.04, accent=True)
+    add_brass_chord(15.00, 0.19, A7_fierce, vel=1.00, accent=True)
+    add_brass_chord(15.25, 0.19, A7_fierce, vel=1.04, accent=True)
+    add_brass_chord(15.50, 0.36, A7_fierce, vel=1.10, accent=True)
+
+    # Bar 5: Decisive dry Dm resolution slam
+    add_brass_chord(16.00, 0.98, Dm_final, vel=1.12, accent=True)
+
+    # ------------------------------------------------------------------
+    # 3. HEROIC LEAD TRUMPET & HIGH HORN MELODY (War Fanfare)
+    # ------------------------------------------------------------------
+    lead_notes = [
+        # Bar 1: D4 - D4 - F4 - E4 - C4
+        (0.00, 0.82, 62, 50, 0.92, True),
+        (1.00, 0.36, 62, 50, 0.84, True),
+        (1.50, 0.80, 65, 57, 0.94, True),
+        (2.50, 0.78, 64, 55, 0.94, True),
+        (3.50, 0.34, 60, 52, 0.86, True),
+
+        # Bar 2: D4 - F4 - G4 - A4 - G4
+        (4.00, 1.30, 62, 58, 0.98, True),
+        (5.50, 0.36, 65, 58, 0.94, True),
+        (6.00, 0.80, 67, 60, 1.00, True),
+        (7.00, 0.35, 69, 64, 1.02, True),
+        (7.50, 0.36, 67, 60, 1.00, True),
+
+        # Bar 3: Bb4 - A4 - F4 - G4 (harmonized battle peak)
+        (8.00, 1.28, 70, 67, 1.06, True),
+        (9.50, 0.78, 69, 65, 1.02, True),
+        (10.50, 0.80, 65, 62, 1.04, True),
+        (11.50, 0.35, 67, 62, 1.02, True),
+
+        # Bar 4: A4 - G4 - A4 - A4 - G4 - A4 - C#5!
+        (12.00, 0.78, 69, 62, 1.06, True),
+        (13.00, 0.78, 67, 61, 1.08, True),
+        (14.00, 0.34, 69, 61, 1.05, True),
+        (14.50, 0.34, 69, 64, 1.08, True),
+        (15.00, 0.19, 67, 61, 1.04, True),
+        (15.25, 0.19, 69, 64, 1.08, True),
+        (15.50, 0.36, 73, 69, 1.14, True),
+    ]
+    for sb, db_len, m_hi, m_harm, vel, acc in lead_notes:
+        add_brass_note(sb, db_len, m_hi, role="trumpet", vel=vel, accent=acc)
+        add_brass_note(sb, db_len, m_harm, role="horn", vel=vel * 0.78, accent=acc)
+
+    # ------------------------------------------------------------------
+    # 4. 90s SYNTH-ORCHESTRAL SPICCATO STRING OSTINATO (Driving Glue)
+    # ------------------------------------------------------------------
+    ostinato_bars = [
+        (0.0, 2.5, [50, 45, 50, 53], 0.68),
+        (2.5, 4.0, [48, 43, 48, 52], 0.72),
+        (4.0, 6.0, [46, 41, 46, 50], 0.78),
+        (6.0, 8.0, [48, 43, 48, 52], 0.82),
+        (8.0, 10.5, [55, 50, 55, 58], 0.86),
+        (10.5, 12.0, [46, 41, 46, 53], 0.88),
+        (12.0, 16.0, [45, 40, 45, 49], 0.92),
+    ]
+    for b_start, b_end, pattern, vel in ostinato_bars:
+        step = 0.25
+        idx = 0
+        b = b_start
+        while b < b_end - 1e-6:
+            mn = pattern[idx % len(pattern)]
+            beat_acc = 1.15 if (idx % 4 == 0) else (0.95 if (idx % 2 == 0) else 0.78)
+            add_string_pulse(b, 0.18, mn, vel=vel * beat_acc)
+            if b >= 8.0 and (idx % 2 == 0):
+                add_string_pulse(b, 0.16, mn + 12, vel=vel * 0.45 * beat_acc)
+            b += step
+            idx += 1
+
+    # ------------------------------------------------------------------
+    # 5. CLEAN LEADING/TRAILING SILENCE & dB CONVERSION
+    # ------------------------------------------------------------------
+    fade_out_start = 2350
+    fade_out_end = 2405
+    fade_len = fade_out_end - fade_out_start
+    fade_curve = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_len)))
+    power[:, fade_out_start:fade_out_end] *= (fade_curve ** 2)[None, :]
+    power[:, :56] = 0.0
+    power[:, fade_out_end:] = 0.0
+
+    db = 10.0 * np.log10(np.maximum(power, 1e-8))
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float32)

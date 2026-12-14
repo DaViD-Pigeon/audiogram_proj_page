@@ -1,0 +1,154 @@
+def draw():
+    n_bins = 513
+    n_frames = 1140
+    hop_s = 0.004
+    df = 15.625
+    freqs = np.arange(n_bins, dtype=np.float64) * df
+    t_sec = np.arange(n_frames, dtype=np.float64) * hop_s
+
+    def smooth_interp(t_arr, pts):
+        tp = np.array([p[0] for p in pts], dtype=np.float64)
+        yp = np.array([p[1] for p in pts], dtype=np.float64)
+        idx = np.clip(np.searchsorted(tp, t_arr, side="right") - 1, 0, len(tp) - 2)
+        t0 = tp[idx]
+        t1 = tp[idx + 1]
+        y0 = yp[idx]
+        y1 = yp[idx + 1]
+        dt = np.maximum(t1 - t0, 1e-9)
+        u = np.clip((t_arr - t0) / dt, 0.0, 1.0)
+        w = 0.5 - 0.5 * np.cos(np.pi * u)
+        out = y0 + (y1 - y0) * w
+        out = np.where(t_arr <= tp[0], yp[0], out)
+        out = np.where(t_arr >= tp[-1], yp[-1], out)
+        return out
+
+    def gauss_smooth_1d(x, sigma_frames):
+        rad = int(3.0 * sigma_frames) + 1
+        kx = np.arange(-rad, rad + 1, dtype=np.float64)
+        kern = np.exp(-0.5 * (kx / sigma_frames) ** 2)
+        kern /= np.sum(kern)
+        xp = np.pad(x, rad, mode="edge")
+        return np.convolve(xp, kern, mode="valid")
+
+    def env_gate(t_arr, t_on, t_off, rise=0.014, fall=0.018):
+        dur = max(t_off - t_on, 1e-6)
+        r = min(rise, 0.5 * dur)
+        f = min(fall, 0.5 * dur)
+        g = np.zeros_like(t_arr)
+        m_act = (t_arr > t_on) & (t_arr < t_off)
+        ta = t_arr[m_act]
+        ga = np.ones_like(ta)
+        if r > 1e-6:
+            m_r = ta < (t_on + r)
+            ur = (ta[m_r] - t_on) / r
+            ga[m_r] = 0.5 - 0.5 * np.cos(np.pi * ur)
+        if f > 1e-6:
+            m_f = ta > (t_off - f)
+            uf = (ta[m_f] - (t_off - f)) / f
+            ga[m_f] = np.minimum(ga[m_f], 0.5 + 0.5 * np.cos(np.pi * uf))
+        g[m_act] = ga
+        return g
+
+    def hann_mainlobe(delta):
+        ad = np.abs(delta)
+        w = np.zeros_like(ad)
+        m_gen = (ad >= 1e-3) & (np.abs(ad - 1.0) >= 1e-3) & (ad < 2.0)
+        d_gen = ad[m_gen]
+        w[m_gen] = np.abs(np.sin(np.pi * d_gen) / (np.pi * d_gen * (1.0 - d_gen * d_gen)))
+        m_zero = ad < 1e-3
+        d_z = ad[m_zero]
+        w[m_zero] = 1.0 - 0.6449340668 * d_z * d_z
+        m_one = np.abs(ad - 1.0) < 1e-3
+        u_one = ad[m_one] - 1.0
+        w[m_one] = 0.5 - 0.75 * u_one + 0.05253 * u_one * u_one
+        return w
+
+    def resonator_mag_phs(f_col, fn_row, bn_row):
+        num = fn_row * fn_row + 0.25 * bn_row * bn_row
+        den_re = num - f_col * f_col
+        den_im = f_col * bn_row
+        mag = num / np.sqrt(den_re * den_re + den_im * den_im + 1e-12)
+        phs = -np.arctan2(den_im, den_re)
+        return mag, phs
+
+    def pole_zero_mag_phs(f_col, fp_row, bp_row, fz_row, bz_row):
+        num_p = fp_row * fp_row + 0.25 * bp_row * bp_row
+        num_z = fz_row * fz_row + 0.25 * bz_row * bz_row
+        re_p = num_p - f_col * f_col
+        im_p = f_col * bp_row
+        re_z = num_z - f_col * f_col
+        im_z = f_col * bz_row
+        mag_p = num_p / np.sqrt(re_p * re_p + im_p * im_p + 1e-12)
+        mag_z = np.sqrt(re_z * re_z + im_z * im_z + 1e-12) / num_z
+        phs = -np.arctan2(im_p, re_p) + np.arctan2(im_z, re_z)
+        return mag_p * mag_z, phs
+
+    # Pitch contour (Hz): normal male pitch range (95-162 Hz) in Clauses 1 & 2,
+    # clearly elevated and rising at the end for the question "你明白吗？" (up to 222 Hz).
+    f0_pts = [
+        (0.000, 118.0),
+        # Clause 1: 等你真觉得累了，
+        # 等 (děng -> T2 sandhi déng)
+        (0.210, 118.0), (0.245, 116.0), (0.382, 148.0),
+        # 你 (nǐ, half-T3)
+        (0.425, 126.0), (0.500, 101.0), (0.558, 97.0),
+        # 真 (zhēn, T1)
+        (0.640, 154.0), (0.720, 153.0), (0.792, 151.0),
+        # 觉 (jué, T2)
+        (0.870, 118.0), (0.905, 121.0), (0.985, 150.0),
+        # 得 (de, T0)
+        (1.018, 136.0), (1.095, 115.0),
+        # 累 (lèi, T4)
+        (1.135, 142.0), (1.168, 162.0), (1.250, 126.0), (1.325, 102.0),
+        # 了 (le, T0)
+        (1.365, 100.0), (1.465, 95.0),
+        # Comma 1 bridge
+        (1.550, 112.0),
+        # Clause 2: 你就身体会出问题，
+        # 你 (nǐ, half-T3)
+        (1.625, 125.0), (1.700, 104.0), (1.785, 98.0),
+        # 就 (jiù, T4)
+        (1.862, 156.0), (1.930, 132.0), (1.996, 108.0),
+        # 身 (shēn, T1)
+        (2.082, 149.0), (2.160, 148.0), (2.222, 147.0),
+        # 体 (tǐ, half-T3)
+        (2.316, 121.0), (2.375, 102.0), (2.426, 97.0),
+        # 会 (huì, T4)
+        (2.496, 153.0), (2.570, 130.0), (2.636, 110.0),
+        # 出 (chū, T1)
+        (2.760, 150.0), (2.820, 149.0), (2.868, 148.0),
+        # 问 (wèn, T4)
+        (2.905, 151.0), (2.935, 154.0), (3.010, 124.0), (3.076, 105.0),
+        # 题 (tí, T2)
+        (3.176, 108.0), (3.215, 111.0), (3.328, 144.0),
+        # Comma 2 bridge
+        (3.430, 136.0),
+        # Clause 3: 你明白吗？ (Interrogative pitch elevation + strong sentence-final rise)
+        # 你 (nǐ, half-T3 with lifted floor)
+        (3.520, 131.0), (3.595, 111.0), (3.682, 107.0),
+        # 明 (míng, T2 rising into elevated question register)
+        (3.715, 115.0), (3.760, 123.0), (3.845, 148.0), (3.905, 165.0),
+        # 白 (bai, light interrogative upward continuation)
+        (3.942, 155.0), (4.015, 165.0), (4.085, 175.0),
+        # 吗？ (ma?, high-rising interrogative boundary tone)
+        (4.115, 177.0), (4.160, 184.0), (4.245, 203.0), (4.335, 222.0),
+        (4.560, 222.0),
+    ]
+    f0_base = gauss_smooth_1d(smooth_interp(t_sec, f0_pts), 2.5)
+    tremor = 1.0 + 0.004 * np.sin(2.0 * np.pi * 5.3 * t_sec + 0.6) + 0.002 * np.sin(2.0 * np.pi * 8.9 * t_sec + 1.9)
+    f0 = f0_base * tremor
+    df0_dt = np.gradient(f0, hop_s)
+
+    theta = np.zeros(n_frames, dtype=np.float64)
+    theta[1:] = 2.0 * np.pi * np.cumsum(0.5 * (f0[:-1] + f0[1:])) * hop_s
+
+    # Formant trajectories (F1, F2, F3) and bandwidths (B1, B2, B3) for male speaker
+    # Each tuple: (t, F1, F2, F3, B1, B2, B3)
+    formant_pts = [
+        (0.000, 420, 1550, 2520, 70, 100, 140),
+        # 1. 等 děng [t -> ə -> ŋ]
+        (0.212, 390, 1640, 2580, 70, 100, 140),
+        (0.242, 505, 1360, 2470, 65, 95, 135),
+        (0.305, 495, 1270, 2410, 75, 105, 145),
+        (0.338, 325, 1130, 2230, 110, 160, 200),
+        (0.384

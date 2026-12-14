@@ -1,0 +1,149 @@
+def draw():
+    grid = np.full((513, 1433), -80.0)
+    mag = np.zeros_like(grid)
+
+    params = dict()
+    params["sr"] = 16000
+    params["n_fft"] = 1024
+    params["win_len"] = 400
+    params["hop"] = 64
+
+    sr = params["sr"]
+    n_fft = params["n_fft"]
+    win_len = params["win_len"]
+    hop = params["hop"]
+
+    score = dict()
+    score["notes"] = [
+        (69, 0.06, 0.762, "even", 0.42, (380.0, 2100.0, 2900.0), (300.0, 2300.0, 3000.0), 0.12),
+        (67, 0.762, 1.25, "when", 0.41, (300.0, 700.0, 2400.0), (550.0, 1700.0, 2600.0), 0.08),
+        (67, 1.25, 1.51, "the", 0.39, (500.0, 1500.0, 2500.0), (480.0, 1450.0, 2500.0), 0.05),
+        (64, 1.51, 1.76, "music's", 0.40, (280.0, 800.0, 2400.0), (400.0, 1900.0, 2600.0), 0.18),
+        (65, 1.76, 2.249, "music's", 0.42, (400.0, 1900.0, 2600.0), (400.0, 1900.0, 2600.0), 0.05),
+        (64, 2.249, 2.97, "music's", 0.41, (400.0, 1900.0, 2600.0), (400.0, 1900.0, 2600.0), 0.05),
+        (62, 3.33, 3.844, "gone", 0.43, (250.0, 1200.0, 2500.0), (550.0, 900.0, 2400.0), 0.08),
+        (65, 3.844, 4.254, "gone", 0.44, (550.0, 900.0, 2400.0), (550.0, 900.0, 2400.0), 0.05),
+        (67, 4.254, 4.644, "gone", 0.45, (550.0, 900.0, 2400.0), (550.0, 900.0, 2400.0), 0.05),
+        (69, 4.644, 4.905, "gone", 0.46, (550.0, 900.0, 2400.0), (550.0, 900.0, 2400.0), 0.05),
+        (62, 4.905, 5.63, "gone", 0.42, (550.0, 900.0, 2400.0), (600.0, 1000.0, 2400.0), 0.25)
+    ]
+
+    df = sr / float(n_fft)
+    bin_freq = np.arange(513, dtype=np.float64) * df
+    times = (np.arange(1433, dtype=np.float64) * float(hop) + float(n_fft) / 2.0) / sr
+
+    sub_offsets = (np.arange(9, dtype=np.float64) - 4.0) * (0.025 / 8.0)
+    sub_u = (np.arange(9, dtype=np.float64) + 0.5) / 9.0
+    sub_weights = 0.5 - 0.5 * np.cos(2.0 * np.pi * sub_u)
+    sub_weights = sub_weights / np.sum(sub_weights)
+
+    def hann_response(delta):
+        length = float(win_len)
+        inv_len = 1.0 / length
+        s0 = length * np.sinc(length * delta) / np.sinc(delta)
+        sm = length * np.sinc(length * (delta - inv_len)) / np.sinc(delta - inv_len)
+        sp = length * np.sinc(length * (delta + inv_len)) / np.sinc(delta + inv_len)
+        c = np.cos(np.pi * inv_len)
+        s = np.sin(np.pi * inv_len)
+        real = 0.5 * s0 + 0.25 * c * (sm + sp)
+        imag = 0.25 * s * (sp - sm)
+        return np.sqrt(real * real + imag * imag)
+
+    def envelope(ts, onset, offset):
+        attack = 0.015
+        release = 0.045
+        a = np.clip((ts - onset) / attack, 0.0, 1.0)
+        r = np.clip((offset - ts) / release, 0.0, 1.0)
+        ea = 0.5 - 0.5 * np.cos(np.pi * a)
+        er = 0.5 - 0.5 * np.cos(np.pi * r)
+        return np.minimum(ea, er)
+
+    def add_texture(t0, t1, low, high, level, phase):
+        i0 = int(np.searchsorted(times, t0 - 0.02))
+        i1 = int(np.searchsorted(times, t1 + 0.02))
+        if i1 <= i0:
+            return
+        k0 = int(np.maximum(0.0, np.floor(low / df)))
+        k1 = int(np.minimum(512.0, np.ceil(high / df)))
+        if k1 < k0:
+            return
+        nn = np.arange(i0, i1, dtype=np.float64)[:, None]
+        kk = np.arange(k0, k1 + 1, dtype=np.float64)[None, :]
+        u = np.clip((times[i0:i1] - t0) / (t1 - t0), 0.0, 1.0)
+        env = np.sin(np.pi * u) ** 2
+        freq = bin_freq[k0:k1 + 1][None, :]
+        center = 0.5 * (low + high)
+        width = 0.30 * (high - low) + 100.0
+        band = np.exp(-0.5 * ((freq - center) / width) ** 2)
+        texture = (
+            0.55
+            + 0.25 * np.sin(0.61 * kk + 1.37 * nn + phase)
+            + 0.15 * np.sin(1.73 * kk - 0.83 * nn + 1.7 * phase)
+            + 0.05 * np.cos(2.41 * kk + 0.29 * nn)
+        )
+        texture = np.clip(texture, 0.05, 1.0)
+        mag[i0:i1, k0:k1 + 1] += level * env[:, None] * band * texture
+
+    for note in score["notes"]:
+        pitch, onset, offset, lyric, gain, formant_start, formant_end, transition = note
+        base_freq = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+
+        i0 = int(np.searchsorted(times, onset - 0.03))
+        i1 = int(np.searchsorted(times, offset + 0.03))
+        if i1 <= i0:
+            continue
+
+        tt = times[i0:i1]
+        env = np.zeros_like(tt)
+        for j in range(9):
+            env += sub_weights[j] * envelope(tt + sub_offsets[j], onset, offset)
+
+        age = tt - onset
+        positive_age = np.maximum(age, 0.0)
+        depth = 0.30 * (1.0 - np.exp(-positive_age / 0.16))
+        vibrato = depth * np.sin(2.0 * np.pi * 5.2 * tt)
+        scoop = -0.12 * np.exp(-positive_age / 0.035)
+        roughness = 0.008 * np.sin(2.0 * np.pi * 37.0 * tt + 0.7 * np.sin(2.0 * np.pi * 2.1 * tt))
+        f0 = base_freq * np.exp2((vibrato + scoop + roughness) / 12.0)
+
+        max_h = int(np.floor(7900.0 / base_freq))
+        if max_h < 1:
+            continue
+
+        harmonics = np.arange(1, max_h + 1, dtype=np.float64)
+        harmonic_freq = f0[:, None] * harmonics[None, :]
+        u = np.clip(age / transition, 0.0, 1.0)[:, None]
+
+        f1 = formant_start[0] + (formant_end[0] - formant_start[0]) * u
+        f2 = formant_start[1] + (formant_end[1] - formant_start[1]) * u
+        f3 = formant_start[2] + (formant_end[2] - formant_start[2]) * u
+
+        weights = (harmonics[None, :] ** -0.85) * (
+            0.62
+            + 1.35 * np.exp(-0.5 * ((harmonic_freq - f1) / 140.0) ** 2)
+            + 1.05 * np.exp(-0.5 * ((harmonic_freq - f2) / 240.0) ** 2)
+            + 0.50 * np.exp(-0.5 * ((harmonic_freq - f3) / 360.0) ** 2)
+            + 0.32 * np.exp(-0.5 * ((harmonic_freq - 3000.0) / 450.0) ** 2)
+        )
+        weight_max = np.max(weights, axis=1)
+        amplitudes = weights / np.maximum(weight_max[:, None], 1.0e-12)
+
+        for j in range(max_h):
+            freq = f0 * harmonics[j]
+            delta = (bin_freq[None, :] - freq[:, None]) / sr
+            response = hann_response(delta)
+            coeff = 100.0 * gain * env * amplitudes[:, j]
+            mag[i0:i1, :] += coeff[:, None] * response
+
+    add_texture(0.045, 0.090, 1800.0, 7000.0, 1.0, 0.3)
+    add_texture(0.762, 0.822, 250.0, 1000.0, 2.0, 1.1)
+    add_texture(1.25, 1.315, 2500.0, 7000.0, 1.6, 2.2)
+    add_texture(1.51, 1.585, 120.0, 500.0, 3.0, 0.7)
+    add_texture(2.855, 2.995, 3500.0, 8000.0, 5.0, 1.9)
+    add_texture(3.33, 3.40, 600.0, 3000.0, 4.0, 2.8)
+    add_texture(5.455, 5.64, 150.0, 600.0, 3.0, 0.4)
+
+    db = 20.0 * np.log10(np.maximum(mag, 1.0e-12) / 100.0)
+    grid[:] = np.clip(db, -80.0, 0.0)
+    grid = np.where(np.isfinite(grid), grid, -80.0)
+    return grid

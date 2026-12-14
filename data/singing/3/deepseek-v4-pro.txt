@@ -1,0 +1,130 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024.0
+    hop = 64.0
+    bin_hz = sr / nfft
+    nf = 513
+    nt = 1171
+    grid = np.full((nf, nt), -80.0)
+
+    vowels = dict()
+    vowels['ah'] = ((700.0, 120.0, 8.0), (1150.0, 150.0, 11.0), (2800.0, 220.0, 9.0), (3700.0, 300.0, 5.0))
+    vowels['eh'] = ((550.0, 110.0, 7.0), (1750.0, 160.0, 12.0), (2600.0, 210.0, 9.0), (3400.0, 280.0, 5.0))
+    vowels['er'] = ((500.0, 120.0, 8.0), (1400.0, 180.0, 11.0), (2200.0, 230.0, 8.0), (3200.0, 280.0, 4.0))
+    vowels['u'] = ((320.0, 100.0, 6.0), (800.0, 120.0, 8.0), (2200.0, 210.0, 6.0), (3000.0, 260.0, 4.0))
+
+    def midi_freq(m):
+        return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
+
+    def formant_gain(freq, formants):
+        g = 0.0
+        for ff, bw, boost in formants:
+            g = g + boost * np.exp(-0.5 * ((freq - ff) / bw) ** 2.0)
+        return g
+
+    def add_voiced_note(start, end, midi, formants, att, rel, att_floor, rel_floor):
+        f0_base = midi_freq(midi)
+        seg_len = end - start + 1
+        if seg_len <= 0:
+            return
+        target = -1.0
+        vib_cents = 28.0
+        vib_rate = 5.3
+        for frame in range(start, end + 1):
+            if frame < 0 or frame >= nt:
+                continue
+            pos = frame - start
+            if pos < att:
+                env = att_floor + (target - att_floor) * (float(pos) / float(att))
+            elif pos >= seg_len - rel:
+                r = pos - (seg_len - rel) + 1
+                env = target + (rel_floor - target) * (float(r) / float(rel))
+            else:
+                env = target
+            t = frame * hop / sr
+            f0 = f0_base * (2.0 ** ((vib_cents / 1200.0) * np.sin(2.0 * np.pi * vib_rate * t + 0.43 * midi)))
+            h = 1
+            while True:
+                freq = f0 * h
+                if freq > 7600.0:
+                    break
+                center = freq / bin_hz
+                if center > 512.0:
+                    break
+                src_db = -12.0 * np.log2(float(h))
+                fg = formant_gain(freq, formants)
+                amp = env + src_db + fg
+                if amp < -79.0:
+                    h += 1
+                    continue
+                sigma = 2.2 + 0.28 * freq / 1000.0
+                k0 = int(center - 3.0 * sigma)
+                k1 = int(center + 3.0 * sigma) + 1
+                if k0 < 0:
+                    k0 = 0
+                if k1 > nf:
+                    k1 = nf
+                if k0 >= k1:
+                    break
+                ks = np.arange(k0, k1, dtype=np.float64)
+                vals = amp - ((ks - center) ** 2.0) / (2.0 * sigma * sigma)
+                vals = np.clip(vals, -80.0, 0.0)
+                cur = grid[k0:k1, frame]
+                grid[k0:k1, frame] = np.maximum(cur, vals)
+                h += 1
+
+    def add_fricative(start, end, low_bin, high_bin, level):
+        for frame in range(start, end + 1):
+            if frame < 0 or frame >= nt:
+                continue
+            ks = np.arange(low_bin, high_bin, dtype=np.float64)
+            mod = np.sin(0.57 * ks + 1.7 * frame) * np.cos(0.21 * ks - 0.93 * frame)
+            vals = level + 5.0 * mod
+            vals = np.clip(vals, -80.0, 0.0)
+            cur = grid[low_bin:high_bin, frame]
+            grid[low_bin:high_bin, frame] = np.maximum(cur, vals)
+
+    notes = [
+        (66, 0.0, 1.45, vowels['ah']),
+        (59, 1.8, 2.777, vowels['eh']),
+        (71, 2.777, 3.417, vowels['eh']),
+        (69, 3.417, 4.084, vowels['er']),
+        (68, 4.084, 4.341, vowels['er']),
+        (68, 4.341, 4.681, vowels['u']),
+    ]
+
+    starts = []
+    ends = []
+    for midi, onset, offset, formants in notes:
+        start = int(np.round(onset * 250.0))
+        end = int(np.round(offset * 250.0))
+        starts.append(start)
+        ends.append(end)
+
+    for i, (midi, onset, offset, formants) in enumerate(notes):
+        start = starts[i]
+        end = ends[i]
+        has_gap_before = True
+        if i > 0:
+            has_gap_before = start > ends[i - 1] + 2
+        has_gap_after = True
+        if i < len(notes) - 1:
+            has_gap_after = starts[i + 1] > end + 2
+        if has_gap_before:
+            att = 10
+            att_floor = -80.0
+        else:
+            att = 5
+            att_floor = -8.0
+        if has_gap_after:
+            rel = 10
+            rel_floor = -80.0
+        else:
+            rel = 5
+            rel_floor = -8.0
+        add_voiced_note(start, end, midi, formants, att, rel, att_floor, rel_floor)
+
+    add_fricative(2, min(16, ends[0]), 120, 470, -38.0)
+
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

@@ -1,0 +1,273 @@
+def draw():
+    T = 2501
+    NFFT = 1024
+    SR = 16000
+    HOP = 64
+    WIN = 400
+
+    S = np.full((513, T), -80.0, dtype=np.float64)
+    M = np.zeros((513, T), dtype=np.float64)
+    fbins = np.arange(513, dtype=np.float64) * (SR / NFFT)
+
+    START = 100
+    STEP = 28
+    BAR = 448
+
+    def add_voice(notes, amps, ts, dur, bright=1.0, hcount=14, width=1.05):
+        if ts >= T:
+            return
+        n = int(dur)
+        if n > T - ts:
+            n = T - ts
+        if n <= 0:
+            return
+
+        tt = np.arange(n, dtype=np.float64)
+        attack = np.minimum(1.0, (tt + 1.0) / 2.0)
+        release = np.minimum(1.0, (n - tt) / 6.0)
+
+        spec1 = np.zeros(513, dtype=np.float64)
+        spec2 = np.zeros(513, dtype=np.float64)
+        spec3 = np.zeros(513, dtype=np.float64)
+        max_h = 0
+
+        for q in range(len(notes)):
+            f0 = float(notes[q])
+            amp = float(amps[q])
+            hm = int(np.minimum(hcount, np.floor(7600.0 / f0)))
+            if hm > max_h:
+                max_h = hm
+
+            for h in range(1, hm + 1):
+                fh = f0 * h * (1.0 + 0.00008 * h * h)
+                if fh > 7800.0:
+                    continue
+
+                center = fh * NFFT / SR
+                sigma = width * (1.0 + 0.03 * h)
+                shape = np.exp(-0.5 * ((fbins - center) / sigma) ** 2)
+
+                ha = amp * (float(h) ** -1.08)
+                ha = ha * np.exp(-(float(h) - 1.0) / (7.0 * bright))
+                ha = ha * (1.0 + 0.35 * np.exp(-((fh - 180.0) / 90.0) ** 2))
+
+                if h <= 4:
+                    spec1 += ha * shape
+                elif h <= 9:
+                    spec2 += ha * shape
+                else:
+                    spec3 += ha * shape
+
+        env1 = attack * np.exp(-5.0 * tt / float(n)) * release
+        r2 = 6.8 - 0.6 * (bright - 1.0)
+        r3 = 9.0 - 1.0 * (bright - 1.0)
+        env2 = attack * np.exp(-r2 * tt / float(n)) * release
+        env3 = attack * np.exp(-r3 * tt / float(n)) * release
+
+        if max_h >= 1:
+            M[:, ts:ts + n] += spec1[:, np.newaxis] * env1[np.newaxis, :]
+        if max_h >= 5:
+            M[:, ts:ts + n] += spec2[:, np.newaxis] * env2[np.newaxis, :]
+        if max_h >= 10:
+            M[:, ts:ts + n] += spec3[:, np.newaxis] * env3[np.newaxis, :]
+
+    def add_tone(f0, ts, dur, amp, bright=1.0, hcount=14, width=1.05):
+        add_voice((f0,), (amp,), ts, dur, bright, hcount, width)
+
+    def add_burst(ts, amp, kind="scratch"):
+        if ts >= T:
+            return
+        n = 7 if kind == "thump" else 5
+        if n > T - ts:
+            n = T - ts
+        if n <= 0:
+            return
+
+        tt = np.arange(n, dtype=np.float64)
+        release = np.minimum(1.0, (n - tt) / 4.0)
+
+        if kind == "thump":
+            env = np.exp(-(tt + 0.3) / 2.8) * release
+            shp = np.exp(-0.5 * ((fbins - 150.0) / 85.0) ** 2)
+            shp = shp + 0.45 * np.exp(-0.5 * ((fbins - 430.0) / 230.0) ** 2)
+            shp = shp * np.exp(-np.maximum(fbins - 900.0, 0.0) / 1300.0)
+            shp = shp * np.clip(fbins / 45.0, 0.0, 1.0)
+        else:
+            env = np.exp(-(tt + 0.2) / 2.0) * release
+            taper = np.clip(fbins / 500.0, 0.0, 1.0)
+            shp = taper * (
+                0.85 * np.exp(-0.5 * ((fbins - 1800.0) / 1100.0) ** 2)
+                + 0.70 * np.exp(-0.5 * ((fbins - 3700.0) / 1300.0) ** 2)
+                + 0.35 * np.exp(-0.5 * ((fbins - 6000.0) / 900.0) ** 2)
+            )
+            shp = shp * (0.70 + 0.30 * np.cos(fbins * 0.041))
+
+        M[:, ts:ts + n] += amp * shp[:, np.newaxis] * env[np.newaxis, :]
+
+    CHORDS = {
+        "Am": (82.41, 110.00, 164.81, 220.00, 261.63, 329.63),
+        "G": (98.00, 123.47, 146.83, 196.00, 246.94, 392.00),
+        "F": (87.31, 130.81, 174.61, 220.00, 261.63, 349.23),
+        "E": (82.41, 123.47, 164.81, 207.65, 246.94, 329.63),
+    }
+
+    BASS = {
+        "Am": (110.00, 164.81),
+        "G": (98.00, 146.83),
+        "F": (87.31, 130.81),
+        "E": (82.41, 123.47),
+    }
+
+    NOTES = {
+        "B4": 493.88,
+        "D5": 587.33,
+        "F5": 698.46,
+        "G5": 783.99,
+        "G#5": 830.61,
+        "A5": 880.00,
+        "B5": 987.77,
+        "C6": 1046.50,
+        "E5": 659.25,
+        "E6": 1318.51,
+    }
+
+    def add_strum(chord, ts, down, amp, dur=26, bright=1.0,
+                  muted=False, spread=3):
+        notes = CHORDS[chord]
+
+        if down:
+            profile = (1.05, 1.00, 0.90, 0.80, 0.70, 0.60)
+            near = (0, 1, 2)
+            far = (3, 4, 5)
+        else:
+            profile = (0.35, 0.45, 0.60, 0.80, 0.95, 1.05)
+            near = (3, 4, 5)
+            far = (0, 1, 2)
+
+        if muted:
+            profile = tuple(p * 0.40 for p in profile)
+            dur = 8
+            bright = 1.70
+
+        far_offset = int(spread * 0.65 + 0.5)
+
+        near_notes = tuple(notes[i] for i in near)
+        near_amps = tuple(amp * profile[i] for i in near)
+        far_notes = tuple(notes[i] for i in far)
+        far_amps = tuple(amp * profile[i] for i in far)
+
+        add_voice(near_notes, near_amps, ts, dur, bright, 14, 1.05)
+        add_voice(far_notes, far_amps, ts + far_offset, dur, bright, 14, 1.05)
+
+        if muted:
+            scratch_amp = 3.3
+        elif down:
+            scratch_amp = 0.55
+        else:
+            scratch_amp = 0.85
+
+        scratch_time = ts + far_offset if down else ts
+        add_burst(scratch_time, scratch_amp, "scratch")
+
+    chord_names = ("Am", "G", "F", "E")
+    dynamics = (0.92, 1.00, 1.08, 1.16)
+
+    for bar in range(4):
+        name = chord_names[bar]
+        dyn = dynamics[bar]
+        bar_start = START + bar * BAR
+
+        for s in range(16):
+            ts = bar_start + s * STEP
+            down = (s % 2 == 0)
+            muted = s in (5, 13)
+
+            if s in (0, 4, 8, 12):
+                accent = 1.30
+            elif s in (2, 6, 10, 14):
+                accent = 1.00
+            else:
+                accent = 0.78
+
+            base = (16.0 if down else 12.0) * dyn * accent
+            dur = 27 if down else 21
+            add_strum(name, ts, down, base, dur, 1.08, muted, 3)
+
+            if s in (0, 4, 8, 12):
+                pair = BASS[name]
+                bass_f = pair[0] if s in (0, 8) else pair[1]
+                add_tone(bass_f, ts, 38, 28.0 * dyn, 0.65, 12, 1.00)
+                add_burst(ts, 3.2 * dyn, "thump")
+
+    lead = (
+        (0, 4, 1, "A5", 24),
+        (0, 5, 1, "G5", 24),
+        (0, 6, 1, "F5", 23),
+        (0, 7, 1, "E5", 23),
+        (0, 8, 2, "D5", 24),
+        (0, 10, 1, "E5", 23),
+        (0, 11, 1, "F5", 23),
+        (0, 12, 4, "E5", 25),
+
+        (1, 0, 2, "B4", 24),
+        (1, 2, 2, "D5", 24),
+        (1, 4, 2, "G5", 25),
+        (1, 6, 1, "A5", 25),
+        (1, 7, 1, "B5", 26),
+        (1, 8, 2, "A5", 26),
+        (1, 10, 1, "G5", 25),
+        (1, 11, 1, "A5", 25),
+        (1, 12, 4, "B5", 27),
+
+        (2, 0, 1, "C6", 26),
+        (2, 1, 1, "A5", 25),
+        (2, 2, 1, "F5", 24),
+        (2, 3, 1, "A5", 24),
+        (2, 4, 2, "C6", 26),
+        (2, 6, 1, "A5", 24),
+        (2, 7, 1, "G5", 23),
+        (2, 8, 1, "F5", 24),
+        (2, 9, 1, "G5", 24),
+        (2, 10, 1, "A5", 25),
+        (2, 11, 1, "G5", 24),
+        (2, 12, 4, "F5", 25),
+
+        (3, 0, 1, "G#5", 28),
+        (3, 1, 1, "A5", 28),
+        (3, 2, 1, "B5", 29),
+        (3, 3, 1, "E6", 30),
+        (3, 4, 2, "B5", 29),
+        (3, 6, 1, "G#5", 27),
+        (3, 7, 1, "A5", 27),
+        (3, 8, 2, "E5", 27),
+        (3, 10, 1, "F5", 26),
+        (3, 11, 1, "G#5", 27),
+        (3, 12, 4, "A5", 30),
+
+        (4, 0, 4, "A5", 30),
+        (4, 4, 2, "C6", 29),
+        (4, 6, 2, "E6", 29),
+        (4, 8, 4, "A5", 31),
+        (4, 12, 5, "A5", 36),
+    )
+
+    for bar, s, d, note, amp in lead:
+        ts = START + bar * BAR + s * STEP
+        dur = d * STEP + 8
+        add_tone(NOTES[note], ts, dur, float(amp), 1.45, 16, 1.25)
+        add_burst(ts, 0.45, "scratch")
+
+    final_start = START + 4 * BAR
+    add_tone(110.0, final_start, 175, 30.0, 0.65, 12, 1.00)
+    add_strum("Am", final_start, True, 17.5, 120, 1.10, False, 5)
+    add_strum("Am", final_start + 6 * STEP, False, 9.5, 70, 1.20, False, 2)
+    add_burst(final_start, 4.5, "thump")
+
+    final_hit = final_start + 12 * STEP
+    add_tone(110.0, final_hit, 150, 32.0, 0.65, 12, 1.00)
+    add_strum("Am", final_hit, True, 19.5, 140, 1.10, False, 5)
+    add_burst(final_hit, 5.0, "thump")
+
+    M = np.maximum(M, 0.01)
+    S[:] = np.clip(20.0 * np.log10(M / 100.0), -80.0, 0.0)
+    return S

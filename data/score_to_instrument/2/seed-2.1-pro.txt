@@ -1,0 +1,115 @@
+def draw():
+    grid = np.full((513, 1375), -80.0, dtype=np.float64)
+    mag = np.zeros_like(grid)
+    times = np.arange(1375, dtype=np.float64) * 0.004
+
+    score = [
+        (71, 0.025, 0.177),
+        (72, 0.176, 0.315),
+        (74, 0.379, 0.571),
+        (71, 0.634, 0.930),
+        (69, 0.983, 1.825),
+        (67, 1.865, 1.975),
+        (71, 1.987, 2.167),
+        (69, 2.173, 3.067),
+        (67, 3.125, 3.241),
+        (71, 3.275, 3.420),
+        (69, 3.426, 3.815),
+        (74, 4.373, 4.623),
+        (74, 4.663, 4.936),
+        (76, 4.976, 5.098),
+        (78, 5.104, 5.238),
+        (79, 5.238, 5.469),
+    ]
+
+    harmonic_base = np.array(
+        [1.00, 0.92, 0.72, 0.55, 0.43, 0.33, 0.26, 0.20,
+         0.16, 0.13, 0.11, 0.09],
+        dtype=np.float64
+    )
+    bin_offsets = np.arange(-8, 9, dtype=np.int64)
+    peak_level = 60.0
+    sigma_bins = 2.0
+
+    for pitch, onset, offset in score:
+        duration = offset - onset
+        f0 = 440.0 * np.power(2.0, (pitch - 69) / 12.0)
+
+        attack = min(0.012, 0.25 * duration)
+        release = min(0.050, 0.35 * duration)
+
+        idx = np.flatnonzero((times >= onset) & (times < offset))
+        if idx.size == 0:
+            continue
+
+        tt = times[idx]
+        tau = tt - onset
+        env = np.ones_like(tau)
+
+        attack_mask = tau < attack
+        x = tau[attack_mask] / attack
+        env[attack_mask] = x * x * (3.0 - 2.0 * x)
+
+        remaining = offset - tt
+        release_mask = remaining < release
+        x = remaining[release_mask] / release
+        env[release_mask] = x * x * (3.0 - 2.0 * x)
+
+        env *= 0.92 + 0.08 * np.exp(
+            -np.maximum(tau - attack, 0.0) / 0.18
+        )
+
+        gate = np.clip((tau - 0.18) / 0.08, 0.0, 1.0)
+        gate = gate * gate * (3.0 - 2.0 * gate)
+        lfo = np.sin(2.0 * np.pi * 5.3 * tau)
+        freq_factor = 1.0 + 0.010 * gate * lfo
+        env *= 1.0 + 0.015 * gate * np.sin(
+            2.0 * np.pi * 5.3 * tau + 0.7
+        )
+
+        max_harmonic = int(np.floor(7900.0 / f0))
+
+        for h in range(1, max_harmonic + 1):
+            f = h * f0 * freq_factor
+            bin_position = f / 15.625
+
+            if h <= 12:
+                relative = harmonic_base[h - 1]
+            else:
+                relative = 0.09 * np.power(12.0 / h, 0.8)
+
+            formant_1 = 1.0 + 0.32 * np.exp(
+                -((f - 1200.0) / 700.0) ** 2
+            )
+            formant_2 = 1.0 + 0.16 * np.exp(
+                -((f - 2500.0) / 850.0) ** 2
+            )
+            high_damping = 1.0 / (
+                1.0 + np.maximum(f - 5000.0, 0.0) / 2500.0
+            )
+
+            amplitude = (
+                peak_level
+                * env
+                * relative
+                * formant_1
+                * formant_2
+                * high_damping
+            )
+
+            base_bin = np.floor(bin_position).astype(np.int64)
+            bins = base_bin[:, None] + bin_offsets[None, :]
+            distance = bins - bin_position[:, None]
+            kernel = np.exp(-0.5 * (distance / sigma_bins) ** 2)
+            values = amplitude[:, None] * kernel
+
+            valid = (bins >= 0) & (bins <= 512)
+            values = np.where(valid, values, 0.0)
+            safe_bins = np.clip(bins, 0, 512)
+
+            mag[safe_bins, idx[:, None]] += values
+
+    active = mag > 0.01
+    grid[active] = 20.0 * np.log10(mag[active] / 100.0)
+    np.clip(grid, -80.0, 0.0, out=grid)
+    return grid

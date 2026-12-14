@@ -1,0 +1,269 @@
+def draw():
+    segs = []
+
+    def sil(d):
+        segs.append((d, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -80.0, -80.0))
+
+    def clo(d):
+        segs.append((d, 5, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -80.0, -80.0))
+
+    def voi(d, p0, p1, a0, a1, b0, b1, c0, c1, l0, l1):
+        segs.append((d, 1, 0, 0, p0, p1, a0, a1, b0, b1, c0, c1, l0, l1))
+
+    def nas(d, p0, p1, a0, a1, b0, b1, c0, c1, l0, l1):
+        segs.append((d, 1, 0, 1, p0, p1, a0, a1, b0, b1, c0, c1, l0, l1))
+
+    def fri(d, col, l0, l1):
+        segs.append((d, 2, col, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, l0, l1))
+
+    def asp(d, col, l0, l1):
+        segs.append((d, 3, col, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, l0, l1))
+
+    def bur(d, col, l):
+        segs.append((d, 4, col, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, l, l))
+
+    sil(28)
+
+    bur(2, 4, -22)
+    clo(10)
+    asp(7, 4, -25, -26)
+    voi(8, 145, 145, 450, 850, 1100, 1300, 2200, 2700, -25, -19)
+    voi(34, 145, 143, 850, 780, 1300, 1250, 2700, 2600, -19, -20)
+
+    clo(8)
+    bur(2, 5, -28)
+    voi(24, 104, 94, 500, 430, 1300, 1450, 2500, 2500, -27, -29)
+
+    fri(18, 1, -26, -27)
+    voi(8, 150, 140, 420, 300, 1900, 2300, 2600, 3000, -25, -20)
+    voi(20, 140, 98, 300, 300, 2300, 2300, 3000, 3000, -20, -21)
+    nas(20, 98, 88, 300, 250, 2300, 2100, 3000, 2800, -24, -27)
+
+    clo(10)
+    bur(2, 6, -26)
+    voi(8, 108, 122, 400, 520, 1700, 1100, 2400, 2500, -26, -21)
+    voi(30, 122, 148, 520, 550, 1100, 1000, 2500, 2500, -20, -22)
+
+    asp(16, 3, -28, -29)
+    voi(8, 108, 120, 400, 500, 850, 1100, 2300, 2500, -25, -20)
+    voi(30, 120, 148, 500, 550, 1100, 900, 2500, 2500, -20, -22)
+
+    voi(12, 130, 105, 380, 350, 750, 700, 2400, 2500, -26, -24)
+    voi(14, 105, 86, 350, 400, 700, 820, 2500, 2500, -24, -23)
+    voi(34, 86, 116, 400, 520, 820, 950, 2500, 2500, -24, -20)
+
+    clo(8)
+    bur(2, 5, -28)
+    voi(24, 100, 92, 500, 430, 1300, 1450, 2500, 2500, -28, -30)
+
+    voi(10, 96, 112, 430, 350, 1300, 700, 2500, 2500, -26, -24)
+    voi(12, 112, 122, 350, 450, 700, 1050, 2500, 2500, -24, -23)
+    voi(8, 122, 132, 450, 820, 1050, 1400, 2500, 2800, -24, -20)
+    voi(18, 132, 152, 820, 750, 1400, 1450, 2800, 2800, -20, -21)
+    nas(18, 152, 140, 500, 250, 1450, 1600, 2800, 2600, -23, -27)
+
+    clo(10)
+    bur(2, 7, -23)
+    asp(13, 7, -24, -25)
+    voi(12, 108, 120, 330, 300, 1700, 1850, 2400, 2500, -25, -23)
+    voi(8, 120, 132, 350, 620, 1850, 1950, 2500, 2700, -24, -20)
+    voi(18, 132, 152, 620, 550, 1950, 1900, 2700, 2700, -20, -22)
+    nas(18, 152, 136, 400, 250, 1800, 1600, 2700, 2600, -23, -27)
+
+    fri(16, 1, -26, -27)
+    voi(8, 145, 145, 420, 300, 1900, 2200, 2700, 3000, -25, -21)
+    voi(16, 145, 142, 300, 320, 2200, 2000, 3000, 2900, -21, -22)
+    voi(8, 142, 142, 350, 800, 2000, 1500, 2900, 2800, -24, -20)
+    voi(20, 142, 140, 800, 700, 1500, 1600, 2800, 2800, -20, -22)
+    nas(20, 140, 132, 350, 250, 1700, 2000, 2800, 2800, -24, -28)
+
+    fri(14, 2, -31, -32)
+    voi(14, 112, 86, 550, 820, 1200, 1400, 2500, 2800, -25, -20)
+    voi(20, 86, 122, 820, 450, 1400, 1500, 2800, 2800, -20, -22)
+    nas(24, 122, 108, 400, 250, 1500, 1600, 2800, 2700, -23, -28)
+
+    sil(32)
+
+    T = 0
+    for s in segs:
+        T += int(s[0])
+
+    kindv = np.zeros(T, dtype=np.int16)
+    colorv = np.zeros(T, dtype=np.int16)
+    nasalv = np.zeros(T, dtype=np.int16)
+    f0v = np.zeros(T, dtype=np.float64)
+    f1v = np.zeros(T, dtype=np.float64)
+    f2v = np.zeros(T, dtype=np.float64)
+    f3v = np.zeros(T, dtype=np.float64)
+    levelv = np.full(T, -80.0, dtype=np.float64)
+
+    pos = 0
+    for s in segs:
+        d, kc, cc, nn, p0, p1, a0, a1, b0, b1, c0, c1, l0, l1 = s
+        end = pos + d
+        idx = np.arange(pos, end)
+        r = (idx - pos) / float(max(1, d - 1))
+
+        kindv[pos:end] = kc
+        colorv[pos:end] = cc
+        nasalv[pos:end] = nn
+        f0v[pos:end] = p0 + (p1 - p0) * r
+        f1v[pos:end] = a0 + (a1 - a0) * r
+        f2v[pos:end] = b0 + (b1 - b0) * r
+        f3v[pos:end] = c0 + (c1 - c0) * r
+        levelv[pos:end] = l0 + (l1 - l0) * r
+        pos = end
+
+    for arr in (f0v, f1v, f2v, f3v, levelv):
+        old = arr.copy()
+        for i in range(1, T - 1):
+            if kindv[i - 1] == 1 and kindv[i] == 1 and kindv[i + 1] == 1:
+                arr[i] = (old[i - 1] + old[i] + old[i + 1]) / 3.0
+
+    i = 0
+    while i < T:
+        if kindv[i] == 1:
+            j = i
+            while j + 1 < T and kindv[j + 1] == 1:
+                j += 1
+            n = min(3, max(1, (j - i + 1) // 2))
+            for p in range(n):
+                g = 0.5 - 0.5 * np.cos(np.pi * float(p + 1) / float(n + 1))
+                dg = 20.0 * np.log10(g + 1e-12)
+                levelv[i + p] += dg
+                levelv[j - p] += dg
+            i = j + 1
+        else:
+            i += 1
+
+    i = 0
+    while i < T:
+        if kindv[i] in (2, 3, 4):
+            j = i
+            while j + 1 < T and kindv[j + 1] in (2, 3, 4):
+                j += 1
+            n = min(3, max(1, (j - i + 1) // 2))
+            if kindv[i] != 4:
+                for p in range(n):
+                    g = 0.5 - 0.5 * np.cos(np.pi * float(p + 1) / float(n + 1))
+                    levelv[i + p] += 20.0 * np.log10(g + 1e-12)
+            if kindv[j] != 4:
+                for p in range(n):
+                    g = 0.5 - 0.5 * np.cos(np.pi * float(p + 1) / float(n + 1))
+                    levelv[j - p] += 20.0 * np.log10(g + 1e-12)
+            i = j + 1
+        else:
+            i += 1
+
+    freq = np.arange(513, dtype=np.float64) * 16000.0 / 1024.0
+    out = np.full((513, T), -80.0, dtype=np.float64)
+
+    def gauss(x, center, width, amp):
+        return amp * np.exp(-((x - center) / width) ** 2)
+
+    def highpass(x, cutoff, slope):
+        z = np.clip(-(x - cutoff) / slope, -50.0, 50.0)
+        return 1.0 / (1.0 + np.exp(z))
+
+    for ti in range(T):
+        kd = int(kindv[ti])
+
+        if kd == 1 and f0v[ti] > 60.0:
+            h = np.rint(freq / f0v[ti])
+            dist = freq - h * f0v[ti]
+            lobe = np.exp(-(dist / 24.0) ** 2)
+            lobe[h < 1.0] = 0.0
+
+            tilt = 1.0 / (1.0 + (freq / 1700.0) ** 1.2)
+            nn = bool(nasalv[ti])
+
+            w1 = 160.0 if nn else 110.0
+            w2 = 200.0 if nn else 160.0
+            w3 = 240.0 if nn else 220.0
+
+            env = 0.06 if nn else 0.10
+            env += np.exp(-((freq - f1v[ti]) / w1) ** 2)
+            env += 0.75 * np.exp(-((freq - f2v[ti]) / w2) ** 2)
+            env += 0.45 * np.exp(-((freq - f3v[ti]) / w3) ** 2)
+
+            if nn:
+                env *= 1.0 - 0.65 * np.exp(-((freq - 1100.0) / 520.0) ** 2)
+                env *= 0.9
+
+            excitation = 0.018 + 0.982 * lobe * tilt
+            rel = levelv[ti] + 20.0 * np.log10(env * excitation + 1e-10)
+
+        elif kd in (2, 3, 4):
+            col = int(colorv[ti])
+            env = np.zeros_like(freq)
+
+            if kd == 4 and col == 5:
+                env += 0.02 * highpass(freq, 700.0, 300.0)
+                env += highpass(freq, 900.0, 350.0) * (
+                    gauss(freq, 1300.0, 600.0, 0.70)
+                    + gauss(freq, 2300.0, 700.0, 0.55)
+                    + gauss(freq, 3600.0, 800.0, 0.30)
+                )
+            elif kd == 4 and col == 6:
+                env += 0.02 * highpass(freq, 900.0, 350.0)
+                env += highpass(freq, 1200.0, 400.0) * (
+                    gauss(freq, 1900.0, 600.0, 0.55)
+                    + gauss(freq, 2900.0, 700.0, 0.95)
+                    + gauss(freq, 4300.0, 800.0, 0.55)
+                )
+            elif col == 1:
+                env += 0.03 * highpass(freq, 3000.0, 500.0)
+                env += highpass(freq, 3500.0, 450.0) * (
+                    gauss(freq, 4200.0, 850.0, 1.00)
+                    + gauss(freq, 5700.0, 950.0, 0.90)
+                    + gauss(freq, 7200.0, 900.0, 0.70)
+                )
+            elif col == 2:
+                env += 0.025 * highpass(freq, 900.0, 400.0)
+                env += highpass(freq, 1200.0, 450.0) * (
+                    gauss(freq, 1800.0, 900.0, 0.55)
+                    + gauss(freq, 3200.0, 1000.0, 0.50)
+                    + gauss(freq, 5000.0, 1200.0, 0.40)
+                    + gauss(freq, 7000.0, 1100.0, 0.30)
+                )
+            elif col == 3:
+                env += 0.03 * highpass(freq, 600.0, 300.0)
+                env += highpass(freq, 800.0, 400.0) * (
+                    gauss(freq, 1200.0, 700.0, 0.70)
+                    + gauss(freq, 2200.0, 800.0, 0.80)
+                    + gauss(freq, 3600.0, 900.0, 0.70)
+                    + gauss(freq, 5200.0, 1000.0, 0.50)
+                )
+            elif col == 4:
+                env += 0.025 * highpass(freq, 700.0, 300.0)
+                env += highpass(freq, 1000.0, 400.0) * (
+                    gauss(freq, 1600.0, 700.0, 0.80)
+                    + gauss(freq, 2800.0, 800.0, 0.95)
+                    + gauss(freq, 4500.0, 900.0, 0.60)
+                    + gauss(freq, 6200.0, 1000.0, 0.35)
+                )
+            elif col == 7:
+                env += 0.02 * highpass(freq, 1200.0, 400.0)
+                env += highpass(freq, 2500.0, 500.0) * (
+                    gauss(freq, 3600.0, 800.0, 0.50)
+                    + gauss(freq, 4600.0, 850.0, 1.00)
+                    + gauss(freq, 6000.0, 950.0, 0.90)
+                    + gauss(freq, 7300.0, 900.0, 0.70)
+                )
+
+            modulation = (
+                0.72
+                + 0.28
+                * np.sin(0.013 * freq + 0.9 * ti)
+                * np.sin(0.005 * freq + 0.4 * ti)
+            )
+            rel = levelv[ti] + 20.0 * np.log10(env * modulation + 1e-10)
+        else:
+            continue
+
+        rel = np.clip(rel, -80.0, 0.0)
+        rel[freq < 55.0] = -80.0
+        out[:, ti] = rel
+
+    out[0, :] = -80.0
+    return out

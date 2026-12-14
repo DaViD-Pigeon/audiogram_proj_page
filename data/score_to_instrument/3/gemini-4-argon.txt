@@ -1,0 +1,184 @@
+```python
+def draw():
+    score = [
+        {"pitch": 67, "onset": 0.025, "offset": 1.058, "instrument": "clarinet"},
+        {"pitch": 79, "onset": 0.066, "offset": 0.759, "instrument": "flute"},
+        {"pitch": 72, "onset": 0.078, "offset": 0.791, "instrument": "oboe"},
+        {"pitch": 60, "onset": 0.095, "offset": 0.81, "instrument": "bassoon"},
+        {"pitch": 76, "onset": 0.107, "offset": 0.738, "instrument": "flute"},
+        {"pitch": 76, "onset": 0.738, "offset": 1.109, "instrument": "flute"},
+        {"pitch": 79, "onset": 0.759, "offset": 1.128, "instrument": "flute"},
+        {"pitch": 72, "onset": 0.79, "offset": 1.143, "instrument": "oboe"},
+        {"pitch": 60, "onset": 0.81, "offset": 1.156, "instrument": "bassoon"},
+        {"pitch": 64, "onset": 1.064, "offset": 1.261, "instrument": "clarinet"},
+        {"pitch": 76, "onset": 1.11, "offset": 1.487, "instrument": "flute"},
+        {"pitch": 79, "onset": 1.128, "offset": 1.544, "instrument": "flute"},
+        {"pitch": 72, "onset": 1.143, "offset": 1.541, "instrument": "oboe"},
+        {"pitch": 60, "onset": 1.155, "offset": 1.516, "instrument": "bassoon"},
+        {"pitch": 64, "onset": 1.262, "offset": 1.503, "instrument": "clarinet"},
+        {"pitch": 76, "onset": 1.486, "offset": 2.87, "instrument": "flute"},
+        {"pitch": 64, "onset": 1.502, "offset": 2.841, "instrument": "clarinet"},
+        {"pitch": 60, "onset": 1.517, "offset": 2.858, "instrument": "bassoon"},
+        {"pitch": 72, "onset": 1.541, "offset": 2.817, "instrument": "oboe"},
+        {"pitch": 79, "onset": 1.544, "offset": 2.919, "instrument": "flute"},
+        {"pitch": 64, "onset": 2.841, "offset": 3.589, "instrument": "clarinet"},
+        {"pitch": 72, "onset": 2.847, "offset": 3.509, "instrument": "oboe"},
+        {"pitch": 60, "onset": 2.858, "offset": 3.654, "instrument": "bassoon"},
+        {"pitch": 76, "onset": 2.87, "offset": 3.718, "instrument": "flute"},
+        {"pitch": 79, "onset": 2.919, "offset": 3.485, "instrument": "flute"},
+        {"pitch": 72, "onset": 3.532, "offset": 4.618, "instrument": "oboe"},
+        {"pitch": 55, "onset": 4.269, "offset": 5.556, "instrument": "bassoon"},
+        {"pitch": 62, "onset": 4.304, "offset": 5.531, "instrument": "clarinet"},
+        {"pitch": 74, "onset": 4.629, "offset": 4.879, "instrument": "oboe"},
+        {"pitch": 70, "onset": 4.902, "offset": 5.192, "instrument": "oboe"},
+        {"pitch": 69, "onset": 5.191, "offset": 5.556, "instrument": "oboe"},
+    ]
+
+    n_bins = 513
+    n_frames = 1390
+    hop_sec = 0.004
+    bin_hz = 15.625
+    win_ratio = 400.0 / 1024.0
+
+    power_spec = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    def inst_harmonic_weight(inst, h, freq):
+        if inst == "flute":
+            base = (1.0 / (h ** 2.15)) * (1.15 if h == 1 else (0.95 if h == 2 else 0.8))
+            formant = 0.65 + 0.55 * np.exp(-((freq - 1100.0) / 850.0) ** 2)
+            rolloff = np.exp(-((freq / 4200.0) ** 2))
+            return base * formant * rolloff
+        elif inst == "oboe":
+            weights = [1.0, 0.68, 1.00, 0.86, 0.52, 0.40, 0.28, 0.18, 0.11, 0.07, 0.045, 0.028, 0.016]
+            base = weights[h] if h < len(weights) else 0.01 * (0.65 ** (h - 12))
+            f1 = 0.95 * np.exp(-((freq - 1180.0) / 460.0) ** 2)
+            f2 = 0.52 * np.exp(-((freq - 2750.0) / 620.0) ** 2)
+            return base * (0.32 + f1 + f2)
+        elif inst == "clarinet":
+            if h % 2 == 1:
+                odd_idx = (h - 1) // 2
+                odd_w = [1.00, 0.78, 0.48, 0.28, 0.16, 0.09, 0.05, 0.025]
+                base = odd_w[odd_idx] if odd_idx < len(odd_w) else 0.012 * (0.6 ** (odd_idx - 7))
+            else:
+                even_idx = (h // 2) - 1
+                even_w = [0.075, 0.13, 0.15, 0.11, 0.07, 0.04, 0.02]
+                base = even_w[even_idx] if even_idx < len(even_w) else 0.008 * (0.6 ** (even_idx - 6))
+            formant = 0.65 + 0.55 * np.exp(-((freq - 1550.0) / 900.0) ** 2)
+            rolloff = np.exp(-((freq / 4800.0) ** 2))
+            return base * formant * rolloff
+        else:  # bassoon
+            base = 1.0 / (h ** 0.35)
+            f1 = 1.15 * np.exp(-((freq - 490.0) / 220.0) ** 2)
+            f2 = 0.60 * np.exp(-((freq - 1180.0) / 340.0) ** 2)
+            f3 = 0.24 * np.exp(-((freq - 2200.0) / 480.0) ** 2)
+            w = base * (0.12 + f1 + f2 + f3)
+            if h == 1:
+                w = max(w, 0.58)
+            return w * np.exp(-((freq / 4200.0) ** 2))
+
+    for note in score:
+        pitch = note["pitch"]
+        inst = note["instrument"]
+        onset = max(note["onset"], 0.028)
+        offset = min(note["offset"], 5.504)
+
+        t_start = max(7, int(np.floor(onset / hop_sec)))
+        t_end = min(1376, int(np.ceil(offset / hop_sec)))
+        n_len = t_end - t_start
+        if n_len <= 4:
+            continue
+
+        t_rel = np.arange(n_len, dtype=np.float64) * hop_sec
+        dur = n_len * hop_sec
+        f0 = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+
+        if inst == "flute":
+            att_sec, rel_sec, gap_sec = 0.038, 0.032, 0.010
+            vib_rate, vib_delay, vib_cents, am_depth = 5.5, 0.13, 6.5, 0.09
+            base_amp = 24.0
+            max_h = 8
+        elif inst == "oboe":
+            att_sec, rel_sec, gap_sec = 0.018, 0.028, 0.012
+            vib_rate, vib_delay, vib_cents, am_depth = 5.8, 0.10, 7.5, 0.07
+            base_amp = 32.0 if onset > 3.5 else 27.0
+            max_h = 13
+        elif inst == "clarinet":
+            att_sec, rel_sec, gap_sec = 0.022, 0.028, 0.012
+            vib_rate, vib_delay, vib_cents, am_depth = 4.7, 0.16, 3.0, 0.03
+            base_amp = 27.0
+            max_h = 15
+        else:  # bassoon
+            att_sec, rel_sec, gap_sec = 0.020, 0.030, 0.012
+            vib_rate, vib_delay, vib_cents, am_depth = 5.0, 0.12, 5.5, 0.06
+            base_amp = 29.0
+            max_h = 19
+
+        eff_dur = max(0.06, dur - gap_sec)
+
+        att_env = np.clip(t_rel / att_sec, 0.0, 1.0)
+        att_env = 0.5 * (1.0 - np.cos(np.pi * att_env))
+
+        rel_start = max(att_sec, eff_dur - rel_sec)
+        rel_prog = np.clip((t_rel - rel_start) / max(0.008, eff_dur - rel_start), 0.0, 1.0)
+        rel_env = 0.5 * (1.0 + np.cos(np.pi * rel_prog))
+        rel_env = np.where(t_rel >= eff_dur, 0.0, rel_env)
+
+        swell = 1.0 + 0.08 * np.sin(np.pi * np.clip(t_rel / eff_dur, 0.0, 1.0))
+        env_base = att_env * rel_env * swell
+
+        vib_fade = np.clip((t_rel - vib_delay) / 0.10, 0.0, 1.0)
+        phase0 = (onset * 19.3 + pitch * 0.7) % (2.0 * np.pi)
+        vib_lfo = vib_fade * np.sin(2.0 * np.pi * vib_rate * t_rel + phase0)
+
+        f_inst = f0 * (2.0 ** ((vib_cents * vib_lfo) / 1200.0))
+        am_inst = 1.0 + am_depth * vib_lfo
+
+        raw_weights = []
+        for h in range(1, max_h + 1):
+            fh_nom = h * f0
+            if fh_nom >= 7600.0:
+                break
+            raw_weights.append(inst_harmonic_weight(inst, h, fh_nom))
+
+        if not raw_weights:
+            continue
+        norm_factor = np.sqrt(np.sum(np.array(raw_weights) ** 2))
+        if norm_factor < 1e-8:
+            continue
+
+        for idx, w_raw in enumerate(raw_weights):
+            h = idx + 1
+            w_h = (w_raw / norm_factor) * base_amp
+
+            if inst == "flute":
+                h_att = np.clip(t_rel / (att_sec * (1.0 + 0.12 * (h - 1))), 0.0, 1.0)
+                h_mod = 0.5 * (1.0 - np.cos(np.pi * h_att))
+            else:
+                tonguing = 1.0 + 0.14 * min(h, 6) * np.exp(-t_rel / 0.022)
+                h_mod = att_env * tonguing
+
+            h_rel_decay = np.exp(-0.04 * (h - 1) * rel_prog)
+            mag_h = w_h * h_mod * rel_env * swell * h_rel_decay * (1.0 + (am_inst - 1.0) * min(1.6, 0.8 + 0.2 * h))
+
+            kh = (h * f_inst) / bin_hz
+            k_lo = max(0, int(np.floor(np.min(kh))) - 8)
+            k_hi = min(n_bins, int(np.ceil(np.max(kh))) + 9)
+            if k_lo >= k_hi:
+                continue
+
+            k_bins = np.arange(k_lo, k_hi, dtype=np.float64)[:, None]
+            x = (k_bins - kh[None, :]) * win_ratio
+            x2 = x * x
+            win_mag = np.where(np.abs(x2 - 1.0) < 1e-6, 0.5, np.abs(np.sinc(x) / (1.0 - x2)))
+            win_mag = np.where(np.abs(x) < 2.8, win_mag, 0.0)
+
+            partial_spec = win_mag * mag_h[None, :]
+            power_spec[k_lo:k_hi, t_start:t_end] += partial_spec * partial_spec
+
+    mag_spec = np.sqrt(power_spec)
+    db_spec = 20.0 * np.log10(np.maximum(mag_spec, 0.01) / 100.0)
+    db_spec = np.clip(db_spec, -80.0, 0.0)
+    db_spec[:, :7] = -80.0
+    db_spec[:, 1376:] = -80.0
+    return db_spec.astype(np.float32)
+```

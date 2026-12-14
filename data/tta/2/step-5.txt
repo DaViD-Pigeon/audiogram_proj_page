@@ -1,0 +1,136 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+
+    freq = np.arange(513, dtype=np.float64) * 15.625
+    time = np.arange(1451, dtype=np.float64) / 250.0
+
+    rise = np.clip((time - 0.12) / 0.22, 0.0, 1.0)
+    fall = np.clip((5.58 - time) / 0.24, 0.0, 1.0)
+    envelope = np.sin(0.5 * np.pi * rise) ** 2
+    envelope = envelope * np.sin(0.5 * np.pi * fall) ** 2
+
+    tilt = 9.0 * np.exp(-0.5 * ((freq - 5200.0) / 4900.0) ** 2)
+    low_body = 4.0 * np.exp(-0.5 * ((freq - 850.0) / 900.0) ** 2)
+    base = -65.0 + tilt + low_body
+
+    slow = (
+        2.1 * np.sin(2.0 * np.pi * 2.7 * time + 0.4)
+        + 1.5 * np.sin(2.0 * np.pi * 6.3 * time + 1.2)
+        + 1.0 * np.sin(2.0 * np.pi * 13.7 * time + 2.1)
+    )
+    flecks_a = 2.3 * np.sin(
+        2.0 * np.pi * (0.137 * freq[:, None] + 23.0 * time[None, :])
+    )
+    flecks_b = 1.8 * np.sin(
+        2.0 * np.pi * (0.071 * freq[:, None] - 37.0 * time[None, :]) + 0.8
+    )
+    flecks_c = 1.4 * np.sin(
+        2.0 * np.pi * (0.219 * freq[:, None] + 11.0 * time[None, :]) + 2.4
+    )
+
+    texture = slow[None, :] + flecks_a + flecks_b + flecks_c
+    active_level = base[:, None] + texture
+    grid = -80.0 + envelope[None, :] * (active_level + 80.0)
+    grid = np.clip(grid, -80.0, 0.0)
+
+    event_count = 450
+    for i in range(event_count):
+        u = np.mod(i * 0.618033988749895 + 0.137, 1.0)
+        v = np.mod(i * 0.754877666246693 + 0.419, 1.0)
+        w = np.mod(i * 0.569840290998053 + 0.731, 1.0)
+
+        position = (i + 0.12 + 0.76 * u) / event_count
+        event_time = 0.20 + 5.18 * position
+
+        kind = i % 12
+        if kind < 7:
+            f0 = 4300.0 + 3600.0 * u
+            sweep = 900.0 + 1900.0 * v
+            bandwidth = 450.0 + 1150.0 * w
+            decay = 0.008 + 0.012 * v
+            duration = 0.026 + 0.038 * u
+            attack = 0.0012 + 0.0025 * w
+            peak = -62.0 + 12.0 * v
+            click_strength = 0.20
+            harmonic_strength = 0.0
+            thump_strength = 0.0
+        elif kind < 11:
+            f0 = 1700.0 + 2600.0 * u
+            sweep = 500.0 + 1500.0 * v
+            bandwidth = 230.0 + 620.0 * w
+            decay = 0.022 + 0.038 * v
+            duration = 0.055 + 0.095 * u
+            attack = 0.0025 + 0.005 * w
+            peak = -58.0 + 13.0 * v
+            click_strength = 0.42
+            harmonic_strength = 0.12
+            thump_strength = 0.0
+        else:
+            f0 = 750.0 + 1650.0 * u
+            sweep = 350.0 + 1000.0 * v
+            bandwidth = 170.0 + 350.0 * w
+            decay = 0.048 + 0.072 * v
+            duration = 0.145 + 0.205 * u
+            attack = 0.0035 + 0.007 * w
+            peak = -56.0 + 11.0 * v
+            click_strength = 0.62
+            harmonic_strength = 0.28
+            thump_strength = 0.75
+
+        start = int(event_time * 250.0)
+        count = int(np.ceil(duration * 250.0)) + 1
+        if start < 0 or start + count > 1451:
+            continue
+
+        local_time = np.arange(count, dtype=np.float64) / 250.0
+        attack_shape = 1.0 - np.exp(-local_time / attack)
+        decay_shape = np.exp(-local_time / decay)
+        local_envelope = attack_shape * decay_shape
+
+        center = f0 + sweep * np.exp(-local_time / (decay * 0.85))
+        width = bandwidth * (0.72 + 0.65 * np.exp(-local_time / (decay * 0.55)))
+        distance = (freq[:, None] - center[None, :]) / width[None, :]
+        resonance = np.exp(-0.5 * distance * distance) * local_envelope[None, :]
+
+        click_envelope = (
+            (1.0 - np.exp(-local_time / 0.0008))
+            * np.exp(-local_time / 0.010)
+        )
+        click_center = 6100.0 + 2100.0 * w
+        click_width = 1500.0 + 1400.0 * u
+        click_distance = (freq[:, None] - click_center) / click_width
+        splatter = np.exp(-0.5 * click_distance * click_distance)
+        splatter = splatter * click_envelope[None, :] * click_strength
+
+        event_shape = resonance + splatter
+
+        if harmonic_strength > 0.0:
+            harmonic_center = 1.72 * center
+            harmonic_width = width * 1.18
+            harmonic_distance = (
+                freq[:, None] - harmonic_center[None, :]
+            ) / harmonic_width[None, :]
+            harmonic = np.exp(-0.5 * harmonic_distance * harmonic_distance)
+            harmonic = harmonic * local_envelope[None, :] * harmonic_strength
+            event_shape = event_shape + harmonic
+
+        if thump_strength > 0.0:
+            thump_center = 240.0 + 230.0 * u
+            thump_width = 170.0 + 140.0 * w
+            thump_distance = (freq[:, None] - thump_center) / thump_width
+            thump_envelope = (
+                (1.0 - np.exp(-local_time / 0.002))
+                * np.exp(-local_time / 0.032)
+            )
+            thump = np.exp(-0.5 * thump_distance * thump_distance)
+            thump = thump * thump_envelope[None, :] * thump_strength
+            event_shape = event_shape + thump
+
+        event_db = peak + 20.0 * np.log10(event_shape + 1.0e-7)
+        event_db = np.clip(event_db, -80.0, -2.0)
+        grid[:, start:start + count] = np.maximum(
+            grid[:, start:start + count], event_db
+        )
+
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid.astype(np.float64)

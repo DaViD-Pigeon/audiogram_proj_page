@@ -1,0 +1,571 @@
+```python
+def draw():
+    n_bins = 513
+    n_frames = 2501
+    df = 16000.0 / 1024.0  # 15.625 Hz per bin
+
+    # Accumulate squared magnitude (power) for natural multi-instrument combination
+    power_spec = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    bins = np.arange(n_bins, dtype=np.float64)
+    freqs = bins * df
+
+    # Deterministic trigonometric pseudo-noise field (no random state used)
+    k_grid = bins[:, None]
+    t_grid = np.arange(n_frames, dtype=np.float64)[None, :]
+    h1 = np.sin(k_grid * 12.9898 + t_grid * 78.233) * 43758.5453
+    h2 = np.sin(k_grid * 39.3467 - t_grid * 11.135 + 1.732) * 23421.6312
+    h3 = np.cos(k_grid * 23.1407 + t_grid * 41.912 - 0.577) * 19834.2109
+    noise_field = (
+        0.50 * (h1 - np.floor(h1))
+        + 0.30 * (h2 - np.floor(h2))
+        + 0.20 * (h3 - np.floor(h3))
+    )
+
+    def midi_to_hz(m):
+        return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
+
+    # Acoustic guitar soundboard & cavity transfer function
+    def guitar_body_response(f):
+        # Helmholtz air resonance (~102 Hz), top plate (~210 Hz), woody mids (~460 Hz), nail presence (~2400 Hz)
+        r_air = 1.15 * np.exp(-0.5 * ((f - 102.0) / 22.0) ** 2)
+        r_top = 1.05 * np.exp(-0.5 * ((f - 210.0) / 38.0) ** 2)
+        r_mid = 0.55 * np.exp(-0.5 * ((f - 460.0) / 130.0) ** 2)
+        r_pres = 0.65 * np.exp(-0.5 * ((f - 2350.0) / 850.0) ** 2)
+        roll = 1.0 / (1.0 + (f / 5200.0) ** 3)
+        hp = np.clip((f - 55.0) / 35.0, 0.0, 1.0)
+        return hp * roll * (0.75 + r_air + r_top + r_mid + r_pres)
+
+    body_curve = guitar_body_response(freqs)
+
+    # Helper to draw a plucked nylon/Mediterranean acoustic guitar string
+    def add_guitar_note(
+        t0,
+        f0,
+        dur_frames,
+        amp,
+        pluck_pos=0.14,
+        bright=1.0,
+        vibrato_depth=0.0,
+        slide_from_hz=None,
+        is_bass=False,
+    ):
+        t_start = int(np.floor(t0))
+        if t_start >= n_frames - 10:
+            return
+        max_len = int(min(dur_frames + 38, n_frames - t_start))
+        if max_len <= 3:
+            return
+        t_end = t_start + max_len
+        dt = np.arange(max_len, dtype=np.float64)
+
+        # Fast pluck attack (~2.2 frames), smooth release near end of duration
+        attack = 1.0 - np.exp(-dt / 1.4)
+        gate_rel = 1.0 / (1.0 + np.exp((dt - dur_frames) / 2.8))
+
+        # Pitch trajectory (supports grace-note slide and delayed expressive vibrato)
+        f_traj = np.full(max_len, f0, dtype=np.float64)
+        if slide_from_hz is not None and slide_from_hz > 0.0:
+            slide_env = np.exp(-dt / 2.2)
+            f_traj = f0 + (slide_from_hz - f0) * slide_env
+        if vibrato_depth > 0.0:
+            vib_onset = np.clip((dt - 8.0) / 10.0, 0.0, 1.0)
+            # 5.8 Hz vibrato -> period is ~43.1 frames at 4 ms hop
+            f_traj = f_traj * (1.0 + vibrato_depth * vib_onset * np.sin(2.0 * np.pi * dt / 43.0))
+
+        has_mod = (slide_from_hz is not None) or (vibrato_depth > 0.0)
+
+        max_harm = int(min(28, np.floor(7600.0 / f0)))
+        inharm_B = 0.00009 if is_bass else 0.00014
+
+        for n in range(1, max_harm + 1):
+            inharm = np.sqrt(1.0 + inharm_B * (n * n))
+            fn_base = n * f0 * inharm
+            if fn_base >= 7750.0:
+                break
+
+            # Pluck position comb weighting + spectral tilt
+            comb = np.abs(np.sin(n * np.pi * pluck_pos)) * 0.78 + 0.22
+            tilt = (1.0 / (n ** (0.72 / bright))) * np.exp(-fn_base / (4600.0 * bright))
+            if is_bass and n == 2:
+                tilt *= 1.35  # Strong 2nd harmonic for warm acoustic bass presence
+
+            b_gain = guitar_body_response(fn_base)
+            h_amp = amp * comb * tilt * b_gain
+            if h_amp < 0.04:
+                continue
+
+            # Higher harmonics decay much faster than the fundamental
+            tau_n = (58.0 if is_bass else 46.0) / (
+                1.0 + 0.22 * (n - 1) + 0.00045 * fn_base
+            )
+            # Initial bright fingernail ping on harmonics 3..14
+            ping = 1.0 + (0.65 * bright if 3 <= n <= 14 else 0.15) * np.exp(-dt / 3.2)
+            env_t = h_amp * attack * ping * np.exp(-dt / tau_n) * gate_rel
+
+            sigma_k = 1.14 + 0.0025 * (fn_base / df)
+            k_rad = int(np.ceil(3.6 * sigma_k))
+
+            if not has_mod:
+                k_center = fn_base / df
+                k0 = max(1, int(np.floor(k_center)) - k_rad)
+                k1 = min(n_bins - 1, int(np.ceil(k_center)) + k_rad + 1)
+                if k1 > k0:
+                    k_slice = bins[k0:k1, None]
+                    w_k = np.exp(-0.5 * ((k_slice - k_center) / sigma_k) ** 2)
+                    power_spec[k0:k1, t_start:t_end] += (w_k * env_t[None, :]) ** 2
+            else:
+                fn_t = n * f_traj * inharm
+                k_c_t = fn_t / df
+                k0 = max(1, int(np.floor(np.min(k_c_t))) - k_rad)
+                k1 = min(n_bins - 1, int(np.ceil(np.max(k_c_t))) + k_rad + 1)
+                if k1 > k0:
+                    k_slice = bins[k0:k1, None]
+                    w_kt = np.exp(-0.5 * ((k_slice - k_c_t[None, :]) / sigma_k) ** 2)
+                    power_spec[k0:k1, t_start:t_end] += (w_kt * env_t[None, :]) ** 2
+
+        # Fingernail pluck click & soundboard knock at onset (first 5 frames)
+        click_len = min(5, max_len)
+        c_dt = np.arange(click_len, dtype=np.float64)[None, :]
+        c_env = np.exp(-c_dt / 1.35)
+        nail_band = np.exp(-0.5 * ((freqs[:, None] - 2400.0 * bright) / 1400.0) ** 2)
+        wood_band = 0.85 * np.exp(-0.5 * ((freqs[:, None] - 115.0) / 45.0) ** 2)
+        tex = 0.45 + 0.90 * noise_field[:, t_start : t_start + click_len]
+        click_mag = amp * 0.14 * (nail_band + wood_band) * c_env * tex
+        power_spec[:, t_start : t_start + click_len] += click_mag ** 2
+
+    # Helper for multi-string guitar chord strum (downstroke or upstroke)
+    def add_chord_strum(t0, midi_notes, dur_frames, amp, direction="down", bright=1.05):
+        notes = list(midi_notes)
+        if direction == "up":
+            notes = notes[::-1]
+            # Upstrokes mainly catch the top 3-4 strings
+            notes = notes[:4]
+            stagger = 1.5
+        elif direction == "rasgueado":
+            stagger = 1.2
+        else:
+            stagger = 1.8
+
+        n_str = len(notes)
+        for idx, m_pitch in enumerate(notes):
+            str_t0 = t0 + idx * stagger
+            # Emphasize top strings slightly on upstrokes, bass+top on downstrokes
+            w_str = 0.88 + 0.24 * (idx / max(1, n_str - 1))
+            p_pos = 0.125 + 0.012 * idx
+            add_guitar_note(
+                str_t0,
+                midi_to_hz(m_pitch),
+                max(8, dur_frames - idx * stagger),
+                amp * w_str,
+                pluck_pos=p_pos,
+                bright=bright,
+            )
+
+    # Helper for Rumba Flamenca percussive muted string slap (Chasquido) + Golpe body tap
+    def add_chasquido_golpe(t0, chord_midis, amp, include_golpe=True):
+        t_s = int(np.floor(t0))
+        if t_s >= n_frames - 12:
+            return
+        # Short heavily damped string brush
+        for idx, m_p in enumerate(chord_midis[1:]):
+            add_guitar_note(
+                t0 + idx * 0.9,
+                midi_to_hz(m_p),
+                dur_frames=5.5,
+                amp=amp * 0.55,
+                pluck_pos=0.10,
+                bright=1.35,
+            )
+        # Broadband brushed-string chasquido burst (700 - 5800 Hz)
+        b_len = min(8, n_frames - t_s)
+        dt = np.arange(b_len, dtype=np.float64)[None, :]
+        env = (1.0 - np.exp(-dt / 0.8)) * np.exp(-dt / 2.1)
+        band = (
+            np.exp(-0.5 * ((freqs[:, None] - 2100.0) / 1100.0) ** 2)
+            + 0.7 * np.exp(-0.5 * ((freqs[:, None] - 4200.0) / 1400.0) ** 2)
+        )
+        tex = 0.35 + 1.15 * noise_field[:, t_s : t_s + b_len]
+        power_spec[:, t_s : t_s + b_len] += (amp * 0.38 * band * env * tex) ** 2
+
+        if include_golpe:
+            # Wooden soundboard fingernail tap (Golpe) around 95-240 Hz + 950 Hz knock
+            g_len = min(14, n_frames - t_s)
+            g_dt = np.arange(g_len, dtype=np.float64)[None, :]
+            g_env = np.exp(-g_dt / 3.4)
+            g_low = np.exp(-0.5 * ((freqs[:, None] - 108.0) / 28.0) ** 2)
+            g_mid = 0.75 * np.exp(-0.5 * ((freqs[:, None] - 215.0) / 45.0) ** 2)
+            g_knock = 0.45 * np.exp(-0.5 * ((freqs[:, None] - 880.0) / 280.0) ** 2) * np.exp(-g_dt / 1.5)
+            g_tex = 0.65 + 0.65 * noise_field[:, t_s : t_s + g_len]
+            power_spec[:, t_s : t_s + g_len] += (
+                amp * 0.72 * (g_low + g_mid + g_knock) * g_env * g_tex
+            ) ** 2
+
+    # Helper for Mediterranean Cajon (deep woody bass tone or crisp snare-wire slap)
+    def add_cajon(t0, amp, kind="bass"):
+        t_s = int(np.floor(t0))
+        if t_s >= n_frames - 16:
+            return
+        if kind == "bass":
+            length = min(18, n_frames - t_s)
+            dt = np.arange(length, dtype=np.float64)[None, :]
+            # Pitch-dropping woody membrane thump (92 Hz -> 72 Hz)
+            f_c = 72.0 + 22.0 * np.exp(-dt / 2.8)
+            f_2 = 178.0 + 30.0 * np.exp(-dt / 2.2)
+            m1 = np.exp(-0.5 * ((freqs[:, None] - f_c) / 20.0) ** 2) * np.exp(-dt / 5.2)
+            m2 = 0.65 * np.exp(-0.5 * ((freqs[:, None] - f_2) / 35.0) ** 2) * np.exp(-dt / 3.4)
+            click = (
+                0.22
+                * np.exp(-0.5 * ((freqs[:, None] - 650.0) / 350.0) ** 2)
+                * np.exp(-dt / 1.4)
+                * (0.5 + 0.8 * noise_field[:, t_s : t_s + length])
+            )
+            power_spec[:, t_s : t_s + length] += (amp * (m1 + m2 + click)) ** 2
+        else:
+            # Cajon high corner slap + internal snare buzz
+            length = min(11, n_frames - t_s)
+            dt = np.arange(length, dtype=np.float64)[None, :]
+            env = np.exp(-dt / 2.4)
+            wood = 0.7 * np.exp(-0.5 * ((freqs[:, None] - 320.0) / 110.0) ** 2) * np.exp(-dt / 1.8)
+            snare = (
+                np.exp(-0.5 * ((freqs[:, None] - 2600.0) / 1500.0) ** 2)
+                + 0.65 * np.exp(-0.5 * ((freqs[:, None] - 5200.0) / 1600.0) ** 2)
+            )
+            tex = 0.30 + 1.25 * noise_field[:, t_s : t_s + length]
+            power_spec[:, t_s : t_s + length] += (amp * (wood + snare * tex) * env) ** 2
+
+    # Helper for Flamenco Palmas (handclaps: cupped 'sordas' & sharp 'fuertes')
+    def add_palmas(t0, amp, bright=True):
+        # Double/triple micro-staggered clap for authentic group palmas texture
+        offsets = [0.0, 1.3, 2.5]
+        weights = [0.75, 1.0, 0.65]
+        f_center = 1650.0 if bright else 980.0
+        f_width = 750.0 if bright else 420.0
+        for off, w in zip(offsets, weights):
+            t_s = int(np.floor(t0 + off))
+            if t_s >= n_frames - 10:
+                continue
+            length = min(8, n_frames - t_s)
+            dt = np.arange(length, dtype=np.float64)[None, :]
+            env = np.exp(-dt / 1.7)
+            band = (
+                np.exp(-0.5 * ((freqs[:, None] - f_center) / f_width) ** 2)
+                + (0.55 if bright else 0.25)
+                * np.exp(-0.5 * ((freqs[:, None] - 3100.0) / 1100.0) ** 2)
+            )
+            tex = 0.35 + 1.2 * noise_field[:, t_s : t_s + length]
+            power_spec[:, t_s : t_s + length] += (amp * w * band * env * tex) ** 2
+
+    # Helper for crisp shaker / cabasa 16th-note pulse
+    def add_shaker(t0, amp):
+        t_s = int(np.floor(t0))
+        if t_s >= n_frames - 8:
+            return
+        length = min(7, n_frames - t_s)
+        dt = np.arange(length, dtype=np.float64)[None, :]
+        env = np.sin(np.pi * (dt + 0.5) / length) ** 1.4
+        band = np.exp(-0.5 * ((freqs[:, None] - 5400.0) / 1550.0) ** 2)
+        tex = 0.25 + 1.30 * noise_field[:, t_s : t_s + length]
+        power_spec[:, t_s : t_s + length] += (amp * band * env * tex) ** 2
+
+    # =========================================================================
+    # Musical Structure & Timing (Fast Upbeat Mediterranean Rumba Groove)
+    # 16th note = 16 frames (64 ms), 1 bar (16 sixteenths) = 256 frames (1.024 s)
+    # 8 full bars (2048 frames) + Bar 8 tonic resolution chord & ring-out
+    # =========================================================================
+    t_origin = 98.0  # 0.392 s of clean leading silence
+    step_f = 16.0
+    bar_f = 256.0
+
+    # Chord voicings (6 strings, MIDI pitches) and bass roots/fifths
+    chords = [
+        # Cycle 1: Am -> G -> Fmaj7 -> E7
+        {"voicing": [45, 52, 57, 60, 64, 69], "bass1": 45, "bass2": 52, "bass3": 45},
+        {"voicing": [43, 50, 55, 59, 62, 67], "bass1": 43, "bass2": 50, "bass3": 43},
+        {"voicing": [41, 48, 53, 57, 60, 64], "bass1": 41, "bass2": 48, "bass3": 41},
+        {"voicing": [40, 47, 52, 56, 59, 64], "bass1": 40, "bass2": 47, "bass3": 44},
+        # Cycle 2: Am -> Dm7/G -> Fmaj7 -> E7(b9)
+        {"voicing": [45, 52, 57, 60, 64, 69], "bass1": 45, "bass2": 52, "bass3": 48},
+        {"voicing": [43, 50, 55, 59, 62, 67], "bass1": 38, "bass2": 43, "bass3": 47},
+        {"voicing": [41, 48, 53, 57, 60, 64], "bass1": 41, "bass2": 48, "bass3": 45},
+        {"voicing": [40, 47, 52, 56, 59, 65], "bass1": 40, "bass2": 47, "bass3": 40},
+    ]
+
+    # Render Rhythm Guitar, Acoustic Bass, Cajon, Palmas, and Shaker across 8 bars
+    for bar_idx in range(8):
+        t_bar = t_origin + bar_idx * bar_f
+        ch = chords[bar_idx]
+        v = ch["voicing"]
+        # Dynamic build in Cycle 2
+        dyn = 1.0 if bar_idx < 4 else 1.12
+
+        # --- 1. Rumba Flamenca Rhythm Guitar Pattern (3 + 3 + 2 clave with ventilador) ---
+        # Step 0: Deep thumb bass + warm low-mid chord brush
+        add_chord_strum(t_bar + 0 * step_f, v[:5], dur_frames=30, amp=11.5 * dyn, direction="down", bright=0.95)
+        # Step 2: Crisp offbeat upstroke
+        add_chord_strum(t_bar + 2 * step_f, v, dur_frames=16, amp=8.5 * dyn, direction="up", bright=1.10)
+        # Step 3: Percussive Chasquido + Golpe tap
+        add_chasquido_golpe(t_bar + 3 * step_f, v, amp=13.5 * dyn, include_golpe=True)
+        # Step 4: Light upstroke
+        add_chord_strum(t_bar + 4 * step_f, v, dur_frames=28, amp=7.8 * dyn, direction="up", bright=1.05)
+        # Step 6: Second main Tresillo accent (3+3+2) - full bright downstroke
+        add_chord_strum(t_bar + 6 * step_f, v, dur_frames=30, amp=12.8 * dyn, direction="down", bright=1.15)
+        # Step 8: Upstroke
+        add_chord_strum(t_bar + 8 * step_f, v, dur_frames=16, amp=8.2 * dyn, direction="up", bright=1.08)
+        # Step 10: Downstroke
+        add_chord_strum(t_bar + 10 * step_f, v[1:], dur_frames=16, amp=9.5 * dyn, direction="down", bright=1.10)
+        # Step 11: Percussive Chasquido slap
+        add_chasquido_golpe(t_bar + 11 * step_f, v, amp=13.0 * dyn, include_golpe=False)
+        # Step 12: Third main Tresillo accent (3+3+2) - strong downstroke + golpe
+        add_chord_strum(t_bar + 12 * step_f, v, dur_frames=28, amp=13.2 * dyn, direction="down", bright=1.18)
+        # Step 14: Upstroke
+        add_chord_strum(t_bar + 14 * step_f, v, dur_frames=15, amp=8.8 * dyn, direction="up", bright=1.12)
+        # Step 15: Quick turnaround brush (rasgueado flourish on bars 3 and 7)
+        if bar_idx in (3, 7):
+            add_chord_strum(t_bar + 14.8 * step_f, v, dur_frames=14, amp=11.0 * dyn, direction="rasgueado", bright=1.22)
+        else:
+            add_chord_strum(t_bar + 15 * step_f, v[2:], dur_frames=14, amp=7.5 * dyn, direction="down", bright=1.08)
+
+        # --- 2. Acoustic Bass / Guitarron Thumb Line (locks with 3+3+2 dance groove) ---
+        add_guitar_note(
+            t_bar + 0 * step_f, midi_to_hz(ch["bass1"]), dur_frames=84, amp=18.5 * dyn,
+            pluck_pos=0.20, bright=0.85, is_bass=True
+        )
+        add_guitar_note(
+            t_bar + 6 * step_f, midi_to_hz(ch["bass2"]), dur_frames=84, amp=17.0 * dyn,
+            pluck_pos=0.20, bright=0.85, is_bass=True
+        )
+        add_guitar_note(
+            t_bar + 12 * step_f, midi_to_hz(ch["bass3"]), dur_frames=46, amp=17.8 * dyn,
+            pluck_pos=0.19, bright=0.88, is_bass=True
+        )
+        # Walking approach note on step 15
+        next_root = chords[(bar_idx + 1) % 8]["bass1"]
+        approach_midi = next_root + 2 if next_root < ch["bass3"] else next_root - 1
+        add_guitar_note(
+            t_bar + 15 * step_f, midi_to_hz(approach_midi), dur_frames=18, amp=14.0 * dyn,
+            pluck_pos=0.18, bright=0.90, is_bass=True
+        )
+
+        # --- 3. Dance Percussion: Cajon, Palmas, and Shaker ---
+        # Cajon bass on 0, 6, 8 (four-on-floor + tresillo), 12
+        add_cajon(t_bar + 0 * step_f, amp=21.0 * dyn, kind="bass")
+        add_cajon(t_bar + 6 * step_f, amp=18.5 * dyn, kind="bass")
+        add_cajon(t_bar + 8 * step_f, amp=15.0 * dyn, kind="bass")
+        add_cajon(t_bar + 12 * step_f, amp=19.5 * dyn, kind="bass")
+        if bar_idx % 2 == 1:
+            add_cajon(t_bar + 14 * step_f, amp=13.5 * dyn, kind="bass")
+
+        # Cajon snare slap on backbeats & syncopations (steps 3, 7, 11, 15)
+        add_cajon(t_bar + 3 * step_f, amp=11.0 * dyn, kind="slap")
+        add_cajon(t_bar + 7 * step_f, amp=8.5 * dyn, kind="slap")
+        add_cajon(t_bar + 11 * step_f, amp=12.0 * dyn, kind="slap")
+        add_cajon(t_bar + 15 * step_f, amp=9.5 * dyn, kind="slap")
+
+        # Flamenco Palmas (handclaps) on the rumba clave & offbeat counter-rhythm
+        add_palmas(t_bar + 3 * step_f, amp=9.5 * dyn, bright=False)
+        add_palmas(t_bar + 6 * step_f, amp=10.5 * dyn, bright=True)
+        add_palmas(t_bar + 11 * step_f, amp=9.5 * dyn, bright=False)
+        add_palmas(t_bar + 12 * step_f, amp=11.5 * dyn, bright=True)
+        if bar_idx >= 4 or bar_idx == 3:
+            # Extra double-time palmas energy in Cycle 2 and turnarounds
+            add_palmas(t_bar + 9 * step_f, amp=8.5 * dyn, bright=True)
+            add_palmas(t_bar + 14 * step_f, amp=9.5 * dyn, bright=True)
+
+        # 16th-note shaker groove
+        for s in range(16):
+            sh_amp = 4.8 if s in (0, 3, 6, 8, 11, 12, 14) else 2.6
+            add_shaker(t_bar + s * step_f, amp=sh_amp * dyn)
+
+    # =========================================================================
+    # Lead Nylon Acoustic Guitar Melody & Cycle-2 Harmonized Thirds
+    # Format per note: (bar, step_start, dur_steps, lead_midi, harm_midi, slide_from, vib)
+    # =========================================================================
+    melody_events = [
+        # Bar 0 (Am): Iconic syncopated Mediterranean hook
+        (0, 0.0, 3.0, 76, None, 75, 0.0065),
+        (0, 3.0, 1.0, 77, None, None, 0.0),
+        (0, 4.0, 2.0, 76, None, None, 0.004),
+        (0, 6.0, 2.0, 74, None, 76, 0.005),
+        (0, 8.0, 2.0, 72, None, None, 0.004),
+        (0, 10.0, 1.0, 71, None, None, 0.0),
+        (0, 11.0, 1.0, 72, None, None, 0.0),
+        (0, 12.0, 3.0, 69, None, None, 0.0065),
+        (0, 15.0, 1.0, 71, None, None, 0.0),
+
+        # Bar 1 (G): Sequential answer in G
+        (1, 0.0, 3.0, 74, None, 73, 0.0065),
+        (1, 3.0, 1.0, 76, None, None, 0.0),
+        (1, 4.0, 2.0, 74, None, None, 0.004),
+        (1, 6.0, 2.0, 72, None, 74, 0.005),
+        (1, 8.0, 2.0, 71, None, None, 0.004),
+        (1, 10.0, 1.0, 69, None, None, 0.0),
+        (1, 11.0, 1.0, 71, None, None, 0.0),
+        (1, 12.0, 3.0, 67, None, None, 0.0065),
+        (1, 15.0, 1.0, 69, None, None, 0.0),
+
+        # Bar 2 (Fmaj7): Andalusian development rising to E5
+        (2, 0.0, 3.0, 72, None, 71, 0.0065),
+        (2, 3.0, 1.0, 74, None, None, 0.0),
+        (2, 4.0, 2.0, 72, None, None, 0.004),
+        (2, 6.0, 2.0, 71, None, None, 0.004),
+        (2, 8.0, 1.0, 69, None, None, 0.0),
+        (2, 9.0, 1.0, 71, None, None, 0.0),
+        (2, 10.0, 1.0, 72, None, None, 0.0),
+        (2, 11.0, 1.0, 74, None, None, 0.0),
+        (2, 12.0, 3.0, 76, None, 74, 0.007),
+        (2, 15.0, 1.0, 77, None, None, 0.0),
+
+        # Bar 3 (E7): Fast Flamenco Picado 16th-note Phrygian Dominant run
+        (3, 0.0, 1.0, 76, None, None, 0.0),
+        (3, 1.0, 1.0, 74, None, None, 0.0),
+        (3, 2.0, 1.0, 72, None, None, 0.0),
+        (3, 3.0, 1.0, 71, None, None, 0.0),
+        (3, 4.0, 1.0, 72, None, None, 0.0),
+        (3, 5.0, 1.0, 71, None, None, 0.0),
+        (3, 6.0, 1.0, 69, None, None, 0.0),
+        (3, 7.0, 1.0, 68, None, None, 0.0),
+        (3, 8.0, 1.0, 69, None, None, 0.0),
+        (3, 9.0, 1.0, 71, None, None, 0.0),
+        (3, 10.0, 1.0, 72, None, None, 0.0),
+        (3, 11.0, 1.0, 74, None, None, 0.0),
+        (3, 12.0, 2.0, 76, 68, None, 0.005),
+        (3, 14.0, 2.0, 80, 71, 79, 0.006),
+
+        # Bar 4 (Am): Cycle 2 High Anthem with Harmonized Guitar in 3rds/6ths
+        (4, 0.0, 3.0, 81, 72, 80, 0.007),
+        (4, 3.0, 1.0, 79, 71, None, 0.0),
+        (4, 4.0, 2.0, 77, 69, None, 0.005),
+        (4, 6.0, 3.0, 76, 67, 77, 0.0065),
+        (4, 9.0, 1.0, 77, 69, None, 0.0),
+        (4, 10.0, 1.0, 76, 67, None, 0.0),
+        (4, 11.0, 1.0, 74, 65, None, 0.0),
+        (4, 12.0, 3.0, 72, 64, None, 0.0065),
+        (4, 15.0, 1.0, 74, 65, None, 0.0),
+
+        # Bar 5 (Dm7 -> G): Bouncy dance variation with harmony
+        (5, 0.0, 2.0, 77, 69, 76, 0.005),
+        (5, 2.0, 1.0, 76, 67, None, 0.0),
+        (5, 3.0, 1.0, 77, 69, None, 0.0),
+        (5, 4.0, 2.0, 74, 65, None, 0.004),
+        (5, 6.0, 3.0, 79, 71, 78, 0.007),
+        (5, 9.0, 1.0, 77, 69, None, 0.0),
+        (5, 10.0, 1.0, 76, 67, None, 0.0),
+        (5, 11.0, 1.0, 74, 65, None, 0.0),
+        (5, 12.0, 3.0, 71, 67, None, 0.0065),
+        (5, 15.0, 1.0, 72, 69, None, 0.0),
+
+        # Bar 6 (Fmaj7): Arpeggio ascent & passionate harmonized descent
+        (6, 0.0, 1.0, 69, None, None, 0.0),
+        (6, 1.0, 1.0, 72, None, None, 0.0),
+        (6, 2.0, 1.0, 76, None, None, 0.0),
+        (6, 3.0, 3.0, 81, 72, 80, 0.007),
+        (6, 6.0, 2.0, 79, 71, None, 0.005),
+        (6, 8.0, 2.0, 77, 69, None, 0.005),
+        (6, 10.0, 2.0, 76, 67, None, 0.005),
+        (6, 12.0, 2.0, 74, 65, None, 0.005),
+        (6, 14.0, 2.0, 72, 64, None, 0.005),
+
+        # Bar 7 (E7): Virtuosic Ascending Picado Climax into Bar 8 Finale
+        (7, 0.0, 1.0, 71, None, None, 0.0),
+        (7, 1.0, 1.0, 72, None, None, 0.0),
+        (7, 2.0, 1.0, 74, None, None, 0.0),
+        (7, 3.0, 1.0, 71, None, None, 0.0),
+        (7, 4.0, 1.0, 72, None, None, 0.0),
+        (7, 5.0, 1.0, 74, None, None, 0.0),
+        (7, 6.0, 1.0, 76, 68, None, 0.0),
+        (7, 7.0, 1.0, 77, 69, None, 0.0),
+        (7, 8.0, 1.0, 80, 71, None, 0.0),
+        (7, 9.0, 1.0, 76, 68, None, 0.0),
+        (7, 10.0, 1.0, 77, 69, None, 0.0),
+        (7, 11.0, 1.0, 80, 71, None, 0.0),
+        (7, 12.0, 1.0, 81, 72, None, 0.0),
+        (7, 13.0, 1.0, 83, 74, None, 0.0),
+        (7, 14.0, 1.0, 84, 76, None, 0.0),
+        (7, 15.0, 1.0, 83, 80, None, 0.0),
+    ]
+
+    for bar_idx, s_start, dur_s, lead_m, harm_m, slide_m, vib in melody_events:
+        t_note = t_origin + bar_idx * bar_f + s_start * step_f
+        dur_frames = dur_s * step_f
+        # Accent notes on main tresillo pulses (0, 3, 6, 12)
+        is_accent = int(round(s_start)) in (0, 3, 6, 12)
+        lead_amp = (25.5 if is_accent else 21.5) * (1.08 if bar_idx >= 4 else 1.0)
+        slide_hz = midi_to_hz(slide_m) if slide_m is not None else None
+
+        add_guitar_note(
+            t_note,
+            midi_to_hz(lead_m),
+            dur_frames=dur_frames,
+            amp=lead_amp,
+            pluck_pos=0.115,  # Crisp bridge-ward picado tone
+            bright=1.28,
+            vibrato_depth=vib,
+            slide_from_hz=slide_hz,
+        )
+
+        if harm_m is not None:
+            add_guitar_note(
+                t_note + 0.8,  # Slight 3 ms ensemble humanization offset
+                midi_to_hz(harm_m),
+                dur_frames=dur_frames,
+                amp=lead_amp * 0.68,
+                pluck_pos=0.135,
+                bright=1.15,
+                vibrato_depth=vib * 0.85,
+            )
+
+    # =========================================================================
+    # Finale Resolution Hit at Bar 8 (t = 2146) with Warm Natural Acoustic Ring-Out
+    # =========================================================================
+    t_final = t_origin + 8 * bar_f  # frame 2146 (8.584 s)
+    final_chord = [45, 52, 57, 60, 64, 69]  # Full 6-string Am chord
+    add_chord_strum(t_final, final_chord, dur_frames=175, amp=15.0, direction="rasgueado", bright=1.20)
+    # Deep bass root A2
+    add_guitar_note(t_final, midi_to_hz(45), dur_frames=185, amp=21.0, pluck_pos=0.19, bright=0.90, is_bass=True)
+    # High lead tonic A5 + E5 + C5 ringing out with expressive vibrato
+    add_guitar_note(
+        t_final + 2.0, midi_to_hz(81), dur_frames=180, amp=26.5,
+        pluck_pos=0.12, bright=1.25, vibrato_depth=0.0075, slide_from_hz=midi_to_hz(80)
+    )
+    add_guitar_note(
+        t_final + 3.0, midi_to_hz(76), dur_frames=175, amp=17.5,
+        pluck_pos=0.13, bright=1.15, vibrato_depth=0.006
+    )
+    # Final Cajon + Golpe + Palmas accent
+    add_cajon(t_final, amp=23.0, kind="bass")
+    add_cajon(t_final + 1.0, amp=12.5, kind="slap")
+    add_palmas(t_final, amp=13.0, bright=True)
+    add_chasquido_golpe(t_final, final_chord, amp=12.0, include_golpe=True)
+
+    # =========================================================================
+    # Subtle Acoustic Room Ambience (gated strictly to active passage)
+    # Leaves pure -80 dB silence at start (<92) and end (>2385)
+    # =========================================================================
+    room_env = np.zeros(n_frames, dtype=np.float64)
+    active_slice = np.arange(92, 2385)
+    fade_in = np.clip((active_slice - 92.0) / 10.0, 0.0, 1.0)
+    fade_out = np.clip((2385.0 - active_slice) / 140.0, 0.0, 1.0) ** 1.8
+    room_env[active_slice] = fade_in * fade_out
+
+    room_freq_shape = 0.045 * body_curve[:, None] * (0.4 + 0.6 * noise_field)
+    power_spec += (room_freq_shape * room_env[None, :]) ** 2
+
+    # Enforce smooth fade-to-silence before frame 92 and after frame 2385
+    master_gate = np.ones(n_frames, dtype=np.float64)
+    master_gate[:90] = 0.0
+    master_gate[90:98] = np.linspace(0.0, 1.0, 8)
+    master_gate[2340:2390] = np.linspace(1.0, 0.0, 50) ** 2
+    master_gate[2390:] = 0.0
+
+    mag_spec = np.sqrt(power_spec) * master_gate[None, :]
+
+    # Soft analog ceiling below 100.0 so peaks sit naturally around -1.0 to -0.3 dB
+    mag_spec = 96.0 * np.tanh(mag_spec / 96.0)
+
+    # Convert to dB: 20 * log10(magnitude / 100), with -80 dB floor
+    db_spec = 20.0 * np.log10(np.maximum(mag_spec, 0.01) / 100.0)
+    db_spec = np.clip(db_spec, -80.0, 0.0)
+
+    return db_spec
+```

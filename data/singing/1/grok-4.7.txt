@@ -1,0 +1,82 @@
+def draw():
+    grid = np.full((513, 1021), -80.0)
+    work = np.zeros_like(grid)
+    params = dict()
+    params['frame_time'] = 64.0 / 16000.0
+    params['fperbin'] = 16000.0 / 1024.0
+    params['nyquist_limit'] = 7800.0
+    pitches = [58, 60, 62, 63, 62, 63, 64, 63, 63, 58, 58, 60, 63]
+    onsets = [0.0, 0.22, 0.46, 0.78, 0.98, 1.23, 1.49, 1.76, 2.02, 2.259, 2.65, 3.004, 3.77]
+    offsets = [0.22, 0.46, 0.78, 0.98, 1.23, 1.49, 1.76, 2.02, 2.259, 2.65, 3.004, 3.48, 4.08]
+    vowel_ids = [0, 1, 2, 2, 3, 3, 2, 1, 2, 1, 2, 2, 3]
+    formant_freqs = [[310.0, 850.0, 2250.0], [470.0, 820.0, 2450.0], [520.0, 1750.0, 2550.0], [710.0, 1180.0, 2450.0]]
+    formant_bws = [95.0, 115.0, 160.0]
+    formant_strengths = [5.0, 3.8, 2.0]
+    n_notes = 13
+    for n_idx in range(n_notes):
+        midi_pitch = pitches[n_idx]
+        onset = onsets[n_idx]
+        offset = offsets[n_idx]
+        vow = vowel_ids[n_idx]
+        f0 = 440.0 * np.exp2((midi_pitch - 69.0) / 12.0)
+        frame_time = params['frame_time']
+        i_begin = int(np.floor(onset / frame_time))
+        i_finish = int(np.floor(offset / frame_time)) + 1
+        if i_begin < 0:
+            i_begin = 0
+        if i_finish > 1021:
+            i_finish = 1021
+        for i_frame in range(i_begin, i_finish):
+            t_sec = i_frame * frame_time
+            if t_sec < onset or t_sec >= offset:
+                continue
+            att_time = 0.03
+            rel_time = 0.04
+            env = 1.0
+            time_from_on = t_sec - onset
+            time_to_off = offset - t_sec
+            if time_from_on < att_time:
+                env = time_from_on / att_time
+            if time_to_off < rel_time:
+                env_to = time_to_off / rel_time
+                if env_to < env:
+                    env = env_to
+            if env <= 0.0:
+                continue
+            vib_depth = 0.016
+            vib_rate = 5.3
+            vib = vib_depth * np.sin(2.0 * np.pi * vib_rate * t_sec)
+            f0_v = f0 * (1.0 + vib)
+            max_harm = int(np.floor(params['nyquist_limit'] / f0_v))
+            if max_harm > 35:
+                max_harm = 35
+            if max_harm < 1:
+                continue
+            for harm in range(1, max_harm + 1):
+                f_harm = harm * f0_v
+                amp = 14.0 / np.power(float(harm), 1.25)
+                amp = amp * env
+                form_g = 1.0
+                for f_idx in range(3):
+                    f_c = formant_freqs[vow][f_idx]
+                    b_w = formant_bws[f_idx]
+                    dlt = (f_harm - f_c) / b_w
+                    gss = np.exp(-0.5 * dlt * dlt)
+                    form_g = form_g + formant_strengths[f_idx] * gss
+                amp = amp * form_g
+                if amp < 0.05:
+                    continue
+                bin_pos = f_harm / params['fperbin']
+                bin_l = int(np.floor(bin_pos))
+                frc = bin_pos - bin_l
+                c_low = amp * (1.0 - frc)
+                c_high = amp * frc
+                if bin_l >= 0 and bin_l < 513:
+                    work[bin_l, i_frame] = work[bin_l, i_frame] + c_low
+                bin_h = bin_l + 1
+                if bin_h >= 0 and bin_h < 513:
+                    work[bin_h, i_frame] = work[bin_h, i_frame] + c_high
+    safe = np.maximum(work, 0.01)
+    db = 20.0 * np.log10(safe / 100.0)
+    grid = np.clip(db, -80.0, 0.0)
+    return grid

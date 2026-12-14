@@ -1,0 +1,147 @@
+def draw():
+    F = 513
+    T = 1451
+    fs = 16000.0
+    hop = 64.0
+    lead = 70
+    tail = 85
+    last = T - tail
+
+    def h2(x, y, s):
+        z = np.sin(
+            12.9898 * (x + 1.0) + 78.233 * (y + 1.0) + 37.719 * (s + 1.0)
+            + 0.31 * np.sin(0.071 * x + 0.037 * y + s)
+        ) * 43758.5453
+        return z - np.floor(z)
+
+    def h1(a, s=0.0):
+        z = np.sin(
+            12.9898 * (a + 1.0) + 78.233 * (s + 1.0)
+            + 0.37 * np.sin(0.071 * a + 0.031 * s)
+        ) * 43758.5453
+        return float(z - np.floor(z))
+
+    K = np.arange(F, dtype=float)[:, None] + 1.0
+    N = np.arange(T, dtype=float)[None, :] + 1.0
+    fn = np.arange(T, dtype=float)
+    tn = fn * hop / fs
+    f = (K - 1.0) * (fs / 1024.0)
+    t = tn[None, :]
+    power = np.zeros((F, T), dtype=float)
+    active = np.zeros(T, dtype=float)
+    active[lead:last] = 1.0
+    act = active[None, :]
+
+    attack = np.clip((tn - 0.30) / 0.85, 0.0, 1.0) ** 1.7
+    decay = np.clip((5.38 - tn) / 0.46, 0.0, 1.0) ** 1.3
+    gust = 1.0 + 0.075 * np.sin(2.0 * np.pi * 0.41 * tn + 0.6) + 0.045 * np.sin(2.0 * np.pi * 0.93 * tn + 1.8)
+    intensity = np.clip(attack * decay * gust, 0.0, 1.0)[None, :]
+    gate = np.clip(intensity * 1000.0, 0.0, 1.0)
+
+    ns = fn[None, :] / 3.0
+    j = np.floor(ns)
+    q = ns - j
+    u = (1.0 - q) * h2(K, j, 1.0) + q * h2(K, j + 1.0, 1.0)
+    v = h2(K, N, 4.0)
+    grain = 8.0 * np.log10(0.12 + 2.1 * u + 0.35 * v) + 2.0 * (v - 0.5)
+
+    hiss_shape = (
+        -31.0
+        + 5.5 * np.exp(-((f - 2600.0) / 2200.0) ** 2)
+        - 7.0 * np.exp(-(f / 220.0) ** 2)
+        - 7.5 * np.maximum((f - 5200.0) / 2800.0, 0.0)
+        + 1.4 * np.sin(np.log1p(f) * 1.7)
+    )
+    slow = (
+        1.6 * np.sin(2.0 * np.pi * (0.19 * t + 0.00017 * (K - 1.0)))
+        + 1.0 * np.sin(2.0 * np.pi * (0.67 * t + 0.00043 * (K - 1.0) + 0.3))
+    )
+    full_bg = hiss_shape + grain + slow
+    bg_db = -80.0 + (full_bg + 80.0) * intensity
+    bg_unit = np.power(10.0, bg_db / 20.0) * act * gate
+    power += bg_unit * bg_unit
+
+    jr = np.floor(fn[None, :] / 8.0)
+    ur = h2(K * 0.37 + 4.0, jr, 9.0)
+    coarse_r = 4.0 * np.log10(0.18 + 1.7 * ur)
+    rumble_shape = (
+        -39.0
+        + 10.0 * np.exp(-((f - 210.0) / 260.0) ** 2)
+        - 17.0 * np.exp(-(f / 65.0) ** 2)
+        - 9.0 * np.maximum((f - 900.0) / 1100.0, 0.0)
+    )
+    rumble_slow = (
+        1.8 * np.sin(2.0 * np.pi * (0.23 * t + 0.00009 * (K - 1.0)))
+        + 0.9 * np.sin(2.0 * np.pi * (0.51 * t + 0.00021 * (K - 1.0) + 0.7))
+    )
+    rumble_peak = rumble_shape + coarse_r + rumble_slow
+    rumble_intensity = np.clip((intensity ** 0.80) * (0.92 + 0.08 * np.sin(2.0 * np.pi * 0.29 * t + 0.4)), 0.0, 1.0)
+    r_gate = np.clip(rumble_intensity * 1000.0, 0.0, 1.0)
+    rumble_db = -80.0 + (rumble_peak + 80.0) * rumble_intensity
+    rumble_unit = np.power(10.0, rumble_db / 20.0) * act * r_gate
+    power += rumble_unit * rumble_unit
+
+    def add_event(tau, amp_db, width, dec, thud, seed):
+        n0 = int(np.round(tau * fs / hop))
+        pre = 0.8 + 0.6 * width
+        lo = max(lead, n0 - int(np.ceil(4.0 * pre)))
+        hi = min(last, n0 + int(np.ceil(4.2 * dec)))
+        if hi <= lo:
+            return
+        nn = np.arange(lo, hi, dtype=float)
+        dt = nn - float(n0)
+        prof = np.where(dt < 0.0, np.exp(-(dt / pre) ** 2), np.exp(-dt / dec))
+        f0 = 800.0 + 4700.0 * h1(seed, 3.0)
+        hspec = h2(K, 0.0, seed)
+        ht = h2(K, nn[None, :] / 2.0, seed + 5.0)
+        shape = (
+            -2.0 * np.exp(-(f / 110.0) ** 2)
+            - 7.0 * np.maximum((f - 6200.0) / 1800.0, 0.0)
+            + 3.2 * np.exp(-((f - 3200.0) / 2800.0) ** 2)
+            + thud * np.exp(-((f - 160.0) / 200.0) ** 2)
+            + 2.6 * np.exp(-((f - f0) / (0.30 * f0 + 250.0)) ** 2)
+            + 1.8 * (hspec - 0.5)
+            + 1.3 * (ht - 0.5)
+        )
+        unit = np.power(10.0, (amp_db + shape) / 20.0) * prof[None, :]
+        power[:, lo:hi] += unit * unit
+
+    for i in range(12):
+        qe = (i + 0.5) / 12.0
+        tau = 0.34 + 0.78 * (1.0 - (1.0 - qe) ** 1.55) + 0.010 * (h1(i, 1.0) - 0.5)
+        amp = -13.0 - 4.0 * h1(i, 2.0)
+        width = 0.8 + 0.5 * h1(i, 3.0)
+        dec = 4.0 + 2.5 * h1(i, 4.0)
+        thud = 2.5 + 2.0 * h1(i, 5.0)
+        add_event(tau, amp, width, dec, thud, 100.0 + i * 3.1)
+
+    for i in range(280):
+        tau = 0.74 + 0.0165 * i + 0.006 * (h1(i, 11.0) - 0.5)
+        if tau >= 5.32:
+            break
+        den_attack = np.clip((tau - 0.55) / 0.85, 0.0, 1.0) ** 0.75
+        den_fade = np.clip((5.32 - tau) / 0.48, 0.0, 1.0) ** 0.80
+        dens = 0.10 + 0.80 * den_attack * den_fade
+        dens *= 0.92 + 0.08 * np.sin(2.0 * np.pi * 0.33 * tau + 0.8)
+        if h1(i, 12.0) < dens:
+            amp = -29.0 + 7.0 * h1(i, 13.0) - 1.5 * dens
+            width = 0.65 + 0.55 * h1(i, 14.0)
+            dec = 2.0 + 2.8 * h1(i, 15.0)
+            thud = 0.8 + 1.4 * h1(i, 16.0)
+            add_event(tau, amp, width, dec, thud, 300.0 + i * 1.7)
+
+    for i in range(6):
+        tau = 1.28 + 0.74 * i + 0.08 * (h1(i, 21.0) - 0.5)
+        amp = -10.5 - 2.0 * h1(i, 22.0)
+        width = 1.3 + 0.4 * h1(i, 23.0)
+        dec = 6.0 + 3.0 * h1(i, 24.0)
+        thud = 4.5 + 2.0 * h1(i, 25.0)
+        add_event(tau, amp, width, dec, thud, 700.0 + i * 5.3)
+
+    mag = 100.0 * np.sqrt(np.maximum(power, 0.0))
+    db = 20.0 * np.log10(np.maximum(mag / 100.0, 1e-4))
+    db = np.where(np.isfinite(db), db, -80.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[:, :lead] = -80.0
+    db[:, last:] = -80.0
+    return db.astype(float)

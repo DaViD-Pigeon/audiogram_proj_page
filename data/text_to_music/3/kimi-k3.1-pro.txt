@@ -1,0 +1,224 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    freqs = np.arange(513) * 15.625
+    fps = 250.0
+    db_curve = 4.342944819
+
+    def hz(midi):
+        return 440.0 * np.exp2((midi - 69.0) / 12.0)
+
+    def voice(start, duration, f0, level, kind, bite):
+        i0 = max(0, min(2500, int(start * fps)))
+        i1 = min(2501, int(np.ceil((start + duration) * fps)) + 1)
+        if i1 <= i0:
+            return
+        n = i1 - i0
+        age = np.arange(n) * 0.004
+        tg = (i0 + np.arange(n)) * 0.004
+
+        if kind == 0:
+            env = np.minimum(
+                np.clip(age / 0.024, 0.0, 1.0),
+                np.clip((duration - age) / 0.065, 0.0, 1.0)
+            )
+            env = env * (0.91 + 0.09 * np.exp(-age * 4.0))
+            env = env * (0.97 + 0.03 * np.sin(np.pi * np.clip(age / duration, 0.0, 1.0)))
+            curve = f0 * (1.0 - 0.006 * np.exp(-age * 45.0))
+            curve = curve * (1.0 + 0.0014 * np.sin(2.0 * np.pi * 5.15 * tg + f0 * 0.013))
+            slope = 6.0
+            harmonics = 17
+        else:
+            env = np.minimum(
+                np.clip(age / 0.008, 0.0, 1.0),
+                np.clip((duration - age) / 0.04, 0.0, 1.0)
+            )
+            env = env * (0.38 + 0.62 * np.exp(-age * 7.0))
+            curve = np.zeros(n) + f0
+            slope = 8.2
+            harmonics = 13
+
+        edb = level + 20.0 * np.log10(np.maximum(env, 0.00001))
+
+        for h in range(1, harmonics):
+            center = f0 * h
+            if center >= 7900.0:
+                continue
+            width = 17.0 + 2.4 * np.sqrt(float(h)) + 0.0012 * center
+            if kind != 0:
+                width = 15.0 + 2.0 * np.sqrt(float(h)) + 0.0008 * center
+            span = 115.0 + 0.007 * center
+            k0 = max(0, int((center - span) / 15.625))
+            k1 = min(513, int((center + span) / 15.625) + 1)
+            if k1 <= k0:
+                continue
+            dist = (freqs[k0:k1, None] - curve[None, :] * h) / width
+            hd = -slope * np.log2(float(h))
+            if kind == 0:
+                hd = hd + 2.8 * np.exp(-0.5 * ((center - 850.0) / 550.0) ** 2)
+                hd = hd + 2.0 * np.exp(-0.5 * ((center - 2300.0) / 900.0) ** 2)
+                hd = hd - 2.2 * max(center - 4200.0, 0.0) / 1000.0
+                movement = 0.22 * np.sin(2.0 * np.pi * (2.2 + 0.025 * h) * age + h)
+                values = edb[None, :] + hd + movement[None, :] - db_curve * dist * dist
+            else:
+                values = edb[None, :] + hd - db_curve * dist * dist
+            grid[k0:k1, i0:i1] = np.maximum(grid[k0:k1, i0:i1], values)
+
+        if bite and kind == 0:
+            m = min(n, 15)
+            aa = age[:m]
+            ae = (1.0 - np.exp(-aa * 600.0)) * np.exp(-aa * 65.0)
+            adb = level - 23.0 + 20.0 * np.log10(np.maximum(ae, 0.00001))
+            eq = -16.0 * np.exp(-0.5 * ((freqs - 350.0) / 450.0) ** 2)
+            eq = eq + 2.5 * np.exp(-0.5 * ((freqs - 1800.0) / 1300.0) ** 2)
+            texture = 1.4 * np.sin(freqs[:, None] * 0.031 + aa[None, :] * 121.0)
+            values = adb[None, :] + eq[:, None] + texture
+            grid[:, i0:i0 + m] = np.maximum(grid[:, i0:i0 + m], values)
+
+    def bass_drum(start, level):
+        duration = 0.72
+        i0 = max(0, min(2500, int(start * fps)))
+        i1 = min(2501, int(np.ceil((start + duration) * fps)) + 1)
+        if i1 <= i0:
+            return
+        n = i1 - i0
+        age = np.arange(n) * 0.004
+        env = (1.0 - np.exp(-age * 450.0)) * np.exp(-age * 9.0)
+        env = env * np.clip((duration - age) / 0.09, 0.0, 1.0)
+        edb = level + 20.0 * np.log10(np.maximum(env, 0.00001))
+        pitch = 43.0 + 78.0 * np.exp(-age * 30.0)
+        ratios = [1.0, 2.02, 3.06, 4.12]
+        offsets = [0.0, -8.0, -16.0, -24.0]
+        for j in range(4):
+            curve = pitch * ratios[j]
+            center = 58.0 * ratios[j]
+            width = 14.0 + 6.0 * j
+            k0 = max(0, int((center - 125.0) / 15.625))
+            k1 = min(513, int((center + 150.0) / 15.625) + 1)
+            dist = (freqs[k0:k1, None] - curve[None, :]) / width
+            values = edb[None, :] + offsets[j] - db_curve * dist * dist
+            grid[k0:k1, i0:i1] = np.maximum(grid[k0:k1, i0:i1], values)
+
+        dist = (freqs[:14, None] - 68.0) / 52.0
+        values = edb[None, :] - 10.0 - db_curve * dist * dist
+        grid[:14, i0:i1] = np.maximum(grid[:14, i0:i1], values)
+
+        ce = np.exp(-age * 75.0) * (1.0 - np.exp(-age * 800.0))
+        cdb = level - 24.0 + 20.0 * np.log10(np.maximum(ce, 0.00001))
+        eq = -18.0 * np.exp(-0.5 * ((freqs - 500.0) / 650.0) ** 2)
+        values = cdb[None, :] + eq[:, None]
+        grid[:, i0:i1] = np.maximum(grid[:, i0:i1], values)
+
+    def snare(start, level):
+        duration = 0.24
+        i0 = max(0, min(2500, int(start * fps)))
+        i1 = min(2501, int(np.ceil((start + duration) * fps)) + 1)
+        if i1 <= i0:
+            return
+        age = np.arange(i1 - i0) * 0.004
+        env = (1.0 - np.exp(-age * 700.0)) * np.exp(-age * 20.0)
+        env = env * np.clip((duration - age) / 0.035, 0.0, 1.0)
+        edb = level + 20.0 * np.log10(np.maximum(env, 0.00001))
+
+        body = 182.0 - 28.0 * np.exp(-age * 24.0)
+        dist = (freqs[:25, None] - body[None, :]) / 55.0
+        values = edb[None, :] - 2.0 - db_curve * dist * dist
+        grid[:25, i0:i1] = np.maximum(grid[:25, i0:i1], values)
+
+        eq = -24.0 * np.exp(-0.5 * ((freqs - 120.0) / 250.0) ** 2)
+        eq = eq + 3.0 * np.exp(-0.5 * ((freqs - 3200.0) / 1800.0) ** 2)
+        texture = 1.8 * np.sin(freqs[:, None] * 0.037 + age[None, :] * 113.0)
+        texture = texture + 1.3 * np.cos(freqs[:, None] * 0.013 - age[None, :] * 79.0)
+        values = edb[None, :] - 9.0 + eq[:, None] + texture
+        grid[:, i0:i1] = np.maximum(grid[:, i0:i1], values)
+
+    def cymbal(start, duration, level):
+        i0 = max(0, min(2500, int(start * fps)))
+        i1 = min(2501, int(np.ceil((start + duration) * fps)) + 1)
+        if i1 <= i0:
+            return
+        age = np.arange(i1 - i0) * 0.004
+        env = (1.0 - np.exp(-age * 350.0)) * np.exp(-age * 3.3)
+        env = env * np.clip((duration - age) / 0.12, 0.0, 1.0)
+        edb = level + 20.0 * np.log10(np.maximum(env, 0.00001))
+        eq = -22.0 * np.exp(-0.5 * ((freqs - 1200.0) / 1000.0) ** 2)
+        eq = eq + 2.0 * np.exp(-0.5 * ((freqs - 5500.0) / 1800.0) ** 2)
+        eq = eq - 2.0 * freqs / 8000.0
+        texture = 1.8 * np.sin(freqs[:, None] * 0.043 + age[None, :] * 97.0)
+        texture = texture + 1.2 * np.cos(freqs[:, None] * 0.017 + age[None, :] * 151.0)
+        values = edb[None, :] - 4.0 + eq[:, None] + texture
+        grid[:, i0:i1] = np.maximum(grid[:, i0:i1], values)
+
+    t0 = 0.30
+    chords = [
+        [50, 53, 57],
+        [46, 50, 53],
+        [43, 46, 50],
+        [45, 49, 52]
+    ]
+    roots = [38, 34, 31, 33]
+    ostinati = [
+        [38, 45, 38, 41, 38, 45, 38, 45],
+        [34, 41, 34, 38, 34, 41, 34, 41],
+        [31, 38, 43, 34, 31, 38, 43, 38],
+        [33, 40, 45, 37, 33, 40, 45, 40]
+    ]
+    melodies = [
+        ([0.0, 0.5, 0.75, 1.0, 1.5], [0.43, 0.21, 0.21, 0.43, 0.43], [62, 65, 64, 62, 69]),
+        ([0.0, 0.5, 0.75, 1.0, 1.5, 1.75], [0.43, 0.21, 0.21, 0.43, 0.21, 0.21], [65, 62, 65, 70, 69, 65]),
+        ([0.0, 0.5, 0.75, 1.0, 1.5], [0.43, 0.21, 0.21, 0.43, 0.43], [67, 70, 69, 67, 62]),
+        ([0.0, 0.25, 0.5, 1.0, 1.5, 1.75], [0.21, 0.21, 0.43, 0.43, 0.21, 0.21], [64, 69, 73, 76, 73, 69])
+    ]
+
+    for b in range(4):
+        base = t0 + 2.0 * b
+        rise = 0.65 * b
+        hits = [0.0, 0.75, 1.0, 1.5]
+        durs = [0.42, 0.20, 0.42, 0.42]
+        if b == 3:
+            hits = [0.0, 0.5, 1.0, 1.25, 1.5, 1.75]
+            durs = [0.42, 0.20, 0.20, 0.20, 0.20, 0.20]
+        for j in range(len(hits)):
+            for note in chords[b]:
+                voice(base + hits[j], durs[j], hz(note), -19.0 + rise, 0, False)
+
+        for off in [0.0, 1.0]:
+            voice(base + off, 0.44, hz(roots[b]), -21.0 + rise, 0, False)
+            voice(base + off, 0.44, hz(roots[b] + 12), -23.0 + rise, 0, False)
+
+        offs, durs, notes = melodies[b]
+        for j in range(len(notes)):
+            accent = 1.0 if j == 0 or (j < len(offs) and offs[j] == 1.0) else 0.0
+            voice(base + offs[j], durs[j], hz(notes[j]), -14.5 + 0.45 * b + accent, 0, True)
+
+        for j in range(8):
+            voice(base + 0.25 * j, 0.215, hz(ostinati[b][j]), -26.0 + 0.55 * b, 1, False)
+
+        drum_hits = [(0.0, -2.8), (0.5, -5.0), (1.0, -3.2), (1.5, -4.3), (1.75, -7.0)]
+        if b == 3:
+            drum_hits.append((1.25, -6.0))
+        for off, lev in drum_hits:
+            bass_drum(base + off, lev + 0.25 * b)
+
+        snare(base + 0.5, -18.0 + 0.4 * b)
+        snare(base + 1.5, -17.0 + 0.4 * b)
+        if b == 3:
+            for j, off in enumerate([1.0, 1.25, 1.75, 1.875]):
+                snare(base + off, -21.0 + 1.2 * j)
+
+    cymbal(t0, 1.05, -22.0)
+
+    final = t0 + 8.0
+    for note in [50, 53, 57, 62]:
+        voice(final, 1.30, hz(note), -15.8, 0, note == 62)
+    voice(final, 1.30, hz(38), -17.5, 0, False)
+    voice(final, 1.30, hz(45), -19.5, 0, False)
+    voice(final, 1.30, hz(74), -10.8, 0, True)
+    voice(final, 1.30, hz(69), -16.8, 0, False)
+
+    bass_drum(final, -1.4)
+    bass_drum(final + 0.5, -3.8)
+    bass_drum(final + 0.7, -4.8)
+    snare(final, -14.8)
+    cymbal(final, 1.35, -18.5)
+
+    return np.clip(grid, -80.0, 0.0).astype(np.float64)

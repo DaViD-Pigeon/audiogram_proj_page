@@ -1,0 +1,116 @@
+def draw():
+    T = 300
+    n_bins = 513
+    bin_hz = 16000.0 / 1024.0
+    floor_mag = 100.0 * (10.0 ** (-80.0 / 20.0))
+    S = np.full((n_bins, T), floor_mag)
+
+    f0 = np.zeros(T)
+    voiced = np.zeros(T, dtype=bool)
+    F1 = np.zeros(T)
+    F2 = np.zeros(T)
+    F3 = np.zeros(T)
+    noise_c = np.zeros(T)
+    noise_w = np.zeros(T)
+    noise_a = np.zeros(T)
+
+    def seg(start, end, is_voiced,
+            f0_start=120.0, f0_end=120.0,
+            F1_start=500.0, F1_end=500.0,
+            F2_start=1500.0, F2_end=1500.0,
+            F3_start=2500.0, F3_end=2500.0,
+            nc=0.0, nw=500.0, na=0.0):
+        n = end - start
+        for i in range(start, end + 1):
+            alpha = 0.0 if n <= 0 else (i - start) / float(n)
+            voiced[i] = is_voiced
+            if is_voiced:
+                f0[i] = f0_start + (f0_end - f0_start) * alpha
+            else:
+                f0[i] = 0.0
+            F1[i] = F1_start + (F1_end - F1_start) * alpha
+            F2[i] = F2_start + (F2_end - F2_start) * alpha
+            F3[i] = F3_start + (F3_end - F3_start) * alpha
+            if na > 0.0:
+                noise_c[i] = nc
+                noise_w[i] = nw
+                noise_a[i] = na
+
+    # Leading silence
+    seg(0, 19, False)
+
+    # "What"
+    seg(20, 34, True, 125.0, 130.0, 350.0, 450.0, 800.0, 1000.0, 2200.0, 2300.0)
+    seg(35, 60, True, 130.0, 118.0, 500.0, 600.0, 1100.0, 1150.0, 2400.0, 2500.0)
+    seg(61, 72, False)
+    seg(73, 77, False, nc=5500.0, nw=2200.0, na=20.0)
+    seg(78, 81, False)
+
+    # "is"
+    seg(82, 99, True, 125.0, 120.0, 400.0, 400.0, 1900.0, 2000.0, 2800.0, 2800.0)
+    seg(100, 119, True, 120.0, 115.0, 380.0, 370.0, 1900.0, 1950.0, 2700.0, 2650.0,
+        nc=5500.0, nw=1600.0, na=8.0)
+    seg(120, 123, False)
+
+    # "it"
+    seg(124, 142, True, 125.0, 118.0, 400.0, 400.0, 1900.0, 2000.0, 2800.0, 2800.0)
+    seg(143, 153, False)
+    seg(154, 158, False, nc=5200.0, nw=2000.0, na=22.0)
+    seg(159, 162, False)
+
+    # "like"
+    seg(163, 175, True, 120.0, 125.0, 350.0, 500.0, 1000.0, 1200.0, 2600.0, 2400.0)
+    seg(176, 210, True, 125.0, 160.0, 700.0, 400.0, 1200.0, 2100.0, 2400.0, 2800.0)
+    seg(211, 222, False)
+    seg(223, 228, False, nc=2800.0, nw=1800.0, na=20.0)
+
+    # Trailing silence
+    seg(229, 299, False)
+
+    formant_amp = np.array([7.0, 6.0, 2.5])
+    formant_bw = np.array([80.0, 150.0, 250.0])
+    voice_gain = 24.0
+    tilt_exp = 1.0
+
+    for t in range(T):
+        if voiced[t]:
+            pitch = f0[t]
+            if pitch > 0.0:
+                H = int(7800.0 // pitch)
+                for h in range(1, H + 1):
+                    freq = h * pitch
+                    if freq > 7800.0:
+                        break
+                    shape = 1.0
+                    shape += formant_amp[0] / (1.0 + ((freq - F1[t]) / formant_bw[0]) ** 2)
+                    shape += formant_amp[1] / (1.0 + ((freq - F2[t]) / formant_bw[1]) ** 2)
+                    shape += formant_amp[2] / (1.0 + ((freq - F3[t]) / formant_bw[2]) ** 2)
+                    mag = voice_gain * (1.0 / (h ** tilt_exp)) * shape
+                    center = freq / bin_hz
+                    k0 = int(center)
+                    frac = center - k0
+                    if 0 <= k0 < n_bins:
+                        S[k0, t] += mag * (1.0 - frac)
+                    if 0 <= k0 + 1 < n_bins:
+                        S[k0 + 1, t] += mag * frac
+
+        if noise_a[t] > 0.0:
+            c = noise_c[t]
+            w = noise_w[t]
+            kmin = int(np.floor((c - 3.0 * w) / bin_hz))
+            kmax = int(np.ceil((c + 3.0 * w) / bin_hz))
+            if kmin < 0:
+                kmin = 0
+            if kmax >= n_bins:
+                kmax = n_bins - 1
+            if kmax >= kmin:
+                ks = np.arange(kmin, kmax + 1)
+                freqs = ks * bin_hz
+                profile = np.exp(-0.5 * ((freqs - c) / w) ** 2)
+                S[ks, t] += noise_a[t] * profile
+
+    S = np.minimum(S, 90.0)
+    db = 20.0 * np.log10(S / 100.0)
+    db = np.maximum(db, -80.0)
+    db = np.minimum(db, 0.0)
+    return db

@@ -1,0 +1,98 @@
+def draw():
+    n_bins = 513
+    T = 2501
+    hop_s = 0.004
+    bin_hz = 16000.0 / 1024.0
+    bins = np.arange(n_bins)
+    frames = np.arange(T)
+    mag = np.zeros((n_bins, T))
+
+    def add_kernel(k0, s, e, env):
+        for dk, w in ((-2, 0.25), (-1, 0.6), (0, 1.0), (1, 0.6), (2, 0.25)):
+            k = k0 + dk
+            if 0 <= k < n_bins:
+                mag[k, s:e] += w * env
+
+    def note(f0, s, dur, amp, n_harm=6, decay=0.55, tau=0.35):
+        s = int(s)
+        e = min(T, int(s + dur))
+        if e <= s or s < 0:
+            return
+        L = e - s
+        age = np.arange(L) * hop_s
+        env = np.exp(-age / tau)
+        ramp = np.array([0.3, 0.7, 1.0])[:min(3, L)]
+        env[:len(ramp)] *= ramp
+        for h in range(1, n_harm + 1):
+            f = f0 * h
+            if f >= 8000.0:
+                break
+            k0 = int(round(f / bin_hz))
+            add_kernel(k0, s, e, amp * (decay ** (h - 1)) * env)
+
+    def clap(s, amp, seed):
+        s = int(s)
+        e = min(T, s + 14)
+        if e <= s or s < 0:
+            return
+        L = e - s
+        env = np.exp(-np.arange(L) / 3.0)
+        w = np.abs(np.sin(bins * 12.9898 + seed * 78.233) * 43758.5453) % 1.0
+        band = ((bins >= 40) & (bins <= 500)).astype(float)
+        spec = amp * band * (0.4 + 0.6 * w)
+        mag[:, s:e] += spec[:, None] * env[None, :]
+
+    beat = 121
+    bar_len = 4 * beat
+    start = 62
+    step8 = 60
+    step16 = 30
+    bass = [0, 0, 12, 0, 7, 0, 10, 3]
+    arp = [0, 3, 7, 10, 12, 10, 7, 3]
+    chords = [0, 5, 3, 7]
+    chord_tones = [0, 4, 7]
+
+    for b in range(5):
+        base = start + b * bar_len
+        if base >= T:
+            break
+
+        # Repetitive bass pattern (intro and full sections only)
+        if b != 4:
+            for i in range(8):
+                f0 = 55.0 * 2.0 ** (bass[i] / 12.0)
+                note(f0, base + i * step8, 56, 30.0, n_harm=6, decay=0.5, tau=0.25)
+
+        # Handclaps on beats 2 and 4 with a flam
+        if b >= 1 and b != 4:
+            for q in (1, 3):
+                s = base + q * beat
+                clap(s, 26.0, seed=b * 4 + q)
+                clap(s + 4, 12.0, seed=b * 4 + q + 50)
+
+        # Layered arpeggiated synth loop
+        if b in (2, 3):
+            for i in range(16):
+                f0 = 220.0 * 2.0 ** (arp[i % 8] / 12.0)
+                note(f0, base + i * step16, 26, 14.0, n_harm=4, decay=0.5, tau=0.12)
+
+        # Sustained pad layer
+        if b >= 2:
+            for ct in chord_tones:
+                f0 = 110.0 * 2.0 ** ((chords[b % 4] + ct) / 12.0)
+                note(f0, base, bar_len, 8.0, n_harm=5, decay=0.6, tau=1.2)
+
+    # Background floor and phrase fades
+    active = (frames >= 40) & (frames < 2420)
+    floor = 0.3 * np.exp(-bins / 120.0)
+    mag += floor[:, None] * active[None, :]
+
+    fade = np.ones(T)
+    fade[2300:2420] = np.linspace(1.0, 0.0, 120)
+    fade[2420:] = 0.0
+    mag *= fade[None, :]
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-12) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[:, ~active] = -80.0
+    return db.astype(np.float64)

@@ -1,0 +1,84 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    mag = np.zeros((513, 2501), dtype=np.float64)
+    freqs = np.arange(513, dtype=np.float64)
+    beat = 0.5
+
+    def add_tone(start, duration, frequency, amplitude, harmonics=5, width=1.15, attack=0.025):
+        a = int(round(start / 0.004))
+        b = min(2501, int(round((start + duration) / 0.004)))
+        if b <= a:
+            return
+        times = np.arange(b - a, dtype=np.float64) * 0.004
+        env = np.minimum(1.0, times / max(attack, 0.004))
+        env = env * np.minimum(1.0, (duration - times) / max(attack, 0.004))
+        env = np.maximum(env, 0.0)
+        env = env * (0.88 + 0.12 * np.cos(2.0 * np.pi * times / max(duration, 0.05)))
+        profile = np.zeros(513, dtype=np.float64)
+        for h in range(1, harmonics + 1):
+            fbin = frequency * h / 15.625
+            if fbin >= 513:
+                break
+            profile += (1.0 / (h ** 0.72)) * np.exp(-0.5 * ((freqs - fbin) / width) ** 2)
+        mag[:, a:b] += profile[:, np.newaxis] * (amplitude * env)[np.newaxis, :]
+
+    def add_clap(start, amplitude):
+        a = max(0, int(round(start / 0.004)))
+        b = min(2501, a + 36)
+        if b <= a:
+            return
+        times = np.arange(b - a, dtype=np.float64) * 0.004
+        env = (1.0 - np.exp(-times / 0.006)) * np.exp(-times / 0.047)
+        spectral = 0.28 + 0.72 * np.exp(-0.5 * ((freqs - 95.0) / 105.0) ** 2)
+        spectral += 0.38 * np.exp(-0.5 * ((freqs - 245.0) / 34.0) ** 2)
+        spectral += 0.22 * np.exp(-0.5 * ((freqs - 355.0) / 55.0) ** 2)
+        mag[:, a:b] += spectral[:, np.newaxis] * (amplitude * env)[np.newaxis, :]
+        echo_a = a + 12
+        echo_b = min(2501, echo_a + 23)
+        if echo_b > echo_a:
+            et = np.arange(echo_b - echo_a, dtype=np.float64) * 0.004
+            ee = 0.16 * np.exp(-et / 0.032)
+            mag[:, echo_a:echo_b] += spectral[:, np.newaxis] * (amplitude * ee)[np.newaxis, :]
+
+    bass_notes = [55.0, 55.0, 65.41, 73.42, 55.0, 55.0, 49.0, 73.42]
+    chord_sets = [
+        [220.0, 261.63, 329.63],
+        [196.0, 246.94, 293.66],
+        [174.61, 220.0, 261.63],
+        [196.0, 246.94, 311.13],
+    ]
+    arp_sets = [
+        [440.0, 523.25, 659.25, 783.99, 659.25, 523.25, 880.0, 659.25],
+        [392.0, 493.88, 587.33, 739.99, 587.33, 493.88, 783.99, 587.33],
+        [349.23, 440.0, 523.25, 659.25, 523.25, 440.0, 698.46, 523.25],
+        [392.0, 493.88, 622.25, 739.99, 622.25, 493.88, 783.99, 587.33],
+    ]
+
+    for step in range(20):
+        t = 0.36 + step * beat
+        phrase = (step // 4) % 4
+        bass = bass_notes[step % len(bass_notes)]
+        add_tone(t, 0.34, bass, 43.0, harmonics=7, width=1.25, attack=0.018)
+        if step % 2 == 0:
+            add_tone(t + 0.25, 0.19, bass * 1.5, 18.0, harmonics=4, width=1.4, attack=0.012)
+
+        for n, chord_freq in enumerate(chord_sets[phrase]):
+            add_tone(t, 0.88, chord_freq, 11.5 - n * 1.2, harmonics=3, width=1.9, attack=0.11)
+
+        for j, offset in enumerate([0.0, 0.25]):
+            idx = (step * 2 + j + phrase) % 8
+            note = arp_sets[phrase][idx]
+            add_tone(t + offset, 0.18, note, 25.0 if j == 0 else 20.0, harmonics=3, width=1.0, attack=0.008)
+
+        if step % 4 in (1, 3):
+            add_clap(t, 58.0 if step % 8 else 48.0)
+        if step % 4 == 2:
+            add_clap(t + 0.25, 26.0)
+        if step % 8 == 6:
+            add_clap(t + 0.375, 21.0)
+
+    for k in range(513):
+        pass
+    db = 20.0 * np.log10(np.maximum(mag, 1.0e-8) / 100.0)
+    grid = np.where(mag > 0.0, np.maximum(db, -80.0), -80.0)
+    return np.clip(grid, -80.0, 0.0)

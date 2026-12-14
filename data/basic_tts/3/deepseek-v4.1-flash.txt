@@ -1,0 +1,263 @@
+def draw():
+    T = 1300
+    n_freq = 513
+    freqs = np.arange(n_freq, dtype=float) * (16000.0 / 1024.0)
+    frame_rate = 16000.0 / 64.0
+    M = np.zeros((n_freq, T), dtype=float)
+
+    def formant_env(f, F):
+        val = 0.015
+        gains = (1.0, 0.72, 0.45, 0.28, 0.16)
+        bws = (90.0, 110.0, 140.0, 180.0, 220.0)
+        for j in range(min(len(F), 5)):
+            val += gains[j] / (1.0 + ((f - F[j]) / (bws[j] * 0.5)) ** 2)
+        val *= 1.0 / (1.0 + (f / 6500.0) ** 2)
+        return val
+
+    def f0_contour(tone, s, t, base):
+        decl = -7.0 * (t / 5.2)
+        if tone == 1:
+            v = base * 1.10 - base * 0.04 * s
+        elif tone == 2:
+            v = base * 0.78 + base * 0.42 * s
+        elif tone == 3:
+            if s < 0.45:
+                v = base * 0.95 - base * 0.22 * (s / 0.45)
+            else:
+                v = base * 0.73 + base * 0.37 * ((s - 0.45) / 0.55)
+        elif tone == 33:
+            v = base * 0.86 - base * 0.16 * s
+        elif tone == 4:
+            v = base * 1.32 - base * 0.58 * s
+        elif tone == 5:
+            v = base * 0.90 - base * 0.07 * s
+        else:
+            v = base
+        v += decl
+        v += base * 0.008 * np.sin(2.0 * np.pi * (s + 0.1))
+        return np.clip(v, 85.0, 270.0)
+
+    def add_voiced(t0, t1, keys, tone, amp=75.0, f0_base=150.0):
+        i0 = max(0, int(np.floor(t0 * frame_rate)))
+        i1 = min(T, int(np.ceil(t1 * frame_rate)))
+        if i1 <= i0:
+            return
+        dur = max(1e-6, t1 - t0)
+        kpos = np.array([k[0] for k in keys], dtype=float)
+        Fs = np.array([k[1] for k in keys], dtype=float)
+        for i in range(i0, i1):
+            t = i / frame_rate
+            s = np.clip((t - t0) / dur, 0.0, 1.0)
+            f0 = f0_contour(tone, s, t, f0_base)
+            if len(kpos) == 1:
+                F = Fs[0].copy()
+            else:
+                F = np.array([np.interp(s, kpos, Fs[:, j]) for j in range(Fs.shape[1])])
+            edge = 0.012
+            aenv = 1.0
+            rel = t - t0
+            end = t1 - t
+            if rel < edge:
+                aenv *= np.sin(0.5 * np.pi * rel / edge) ** 2
+            if end < edge:
+                aenv *= np.sin(0.5 * np.pi * end / edge) ** 2
+            f0 *= 1.0 + 0.006 * np.sin(2.0 * np.pi * 4.5 * t + 0.3)
+            maxh = int(7800.0 / f0)
+            for n in range(1, maxh + 1):
+                f = n * f0
+                if f > 7900.0:
+                    break
+                env = formant_env(f, F)
+                src = 1.0 / (n ** 0.62)
+                A = amp * src * env * aenv
+                if A < 0.01:
+                    continue
+                b = f / 15.625
+                sigma_hz = 14.0 + 0.002 * f
+                sigma_bins = sigma_hz / 15.625
+                lo = max(0, int(np.floor(b - 3.0 * sigma_bins)))
+                hi = min(n_freq - 1, int(np.ceil(b + 3.0 * sigma_bins)))
+                M[lo:hi + 1, i] += A * np.exp(-0.5 * ((freqs[lo:hi + 1] - f) / sigma_hz) ** 2)
+
+    def add_noise_band(t0, t1, flo, fhi, amp, tilt=0.0):
+        i0 = max(0, int(round(t0 * frame_rate)))
+        i1 = min(T, int(round(t1 * frame_rate)))
+        if i1 <= i0:
+            return
+        k0 = max(0, int(np.ceil(flo / 15.625)))
+        k1 = min(n_freq - 1, int(np.floor(fhi / 15.625)))
+        if k1 < k0:
+            return
+        fs = freqs[k0:k1 + 1]
+        span = max(1e-9, fhi - flo)
+        if tilt > 0:
+            shape = 0.4 + 0.6 * ((fs - flo) / span) ** tilt
+        elif tilt < 0:
+            shape = 0.4 + 0.6 * ((fhi - fs) / span) ** (-tilt)
+        else:
+            shape = 0.7 + 0.3 * np.sin((fs - flo) / span * np.pi)
+        n = i1 - i0
+        for idx, i in enumerate(range(i0, i1)):
+            s = (idx + 0.5) / n
+            env = 1.0
+            if idx < 2:
+                env *= (idx + 1) / 3.0
+            if (n - 1 - idx) < 2:
+                env *= (n - idx) / 3.0
+            mod = 0.55 + 0.45 * np.abs(np.sin(0.37 * np.arange(k0, k1 + 1) + 1.7 * i + 0.5))
+            M[k0:k1 + 1, i] += amp * env * shape * mod
+
+    def add_stop(t0, closure, burst_lo, burst_hi, amp, asp_dur=0.015):
+        tb = t0 + closure
+        add_noise_band(tb, tb + 0.012, burst_lo, burst_hi, amp, tilt=0.2)
+        if asp_dur > 0:
+            add_noise_band(tb + 0.010, tb + 0.010 + asp_dur,
+                           max(500.0, burst_lo - 500.0),
+                           min(7000.0, burst_hi + 500.0),
+                           amp * 0.35, tilt=0.0)
+
+    def add_final_nasal(t0, t1, amp=30.0, velar=True, tone=5, f0_base=140.0):
+        F2 = 1000.0 if velar else 1600.0
+        F3 = 2200.0 if velar else 2500.0
+        keys = [
+            (0.0, [250.0, F2, F3, 3300.0]),
+            (0.6, [260.0, F2 + 50.0, F3 + 50.0, 3300.0]),
+            (1.0, [270.0, F2 + 100.0, F3 + 100.0, 3300.0]),
+        ]
+        add_voiced(t0, t1, keys, tone, amp=amp, f0_base=f0_base)
+
+    t = 0.20
+
+    add_stop(t, 0.045, 1500, 5500, 18, asp_dur=0.018)
+    add_voiced(t + 0.07, t + 0.24, [
+        (0.0, [780, 1200, 2500, 3500]),
+        (0.7, [720, 1150, 2450, 3450]),
+        (1.0, [650, 1050, 2400, 3400]),
+    ], 4, amp=82, f0_base=150)
+    add_final_nasal(t + 0.24, t + 0.30, amp=30, velar=False, tone=4)
+    t += 0.30
+
+    add_noise_band(t, t + 0.08, 3800, 7600, 13, tilt=1.0)
+    add_voiced(t + 0.08, t + 0.26, [
+        (0.0, [300, 2200, 3000, 3800]),
+        (1.0, [320, 2150, 2950, 3750]),
+    ], 4, amp=80)
+    t += 0.26
+    t += 0.06
+
+    add_voiced(t, t + 0.05, [(0.0, [250, 1000, 2200, 3200])], 2, amp=32, f0_base=140)
+    add_voiced(t + 0.05, t + 0.32, [
+        (0.0, [500, 1800, 2600, 3600]),
+        (0.6, [450, 2100, 2800, 3700]),
+        (1.0, [350, 2300, 3000, 3800]),
+    ], 2, amp=78)
+    t += 0.32
+
+    add_voiced(t, t + 0.28, [
+        (0.0, [300, 2100, 3000, 3800]),
+        (0.35, [450, 1000, 2400, 3400]),
+        (0.7, [400, 800, 2300, 3300]),
+        (1.0, [350, 700, 2200, 3200]),
+    ], 33, amp=78)
+    t += 0.28
+
+    add_noise_band(t, t + 0.08, 1000, 4000, 9, tilt=-0.3)
+    add_voiced(t + 0.08, t + 0.27, [
+        (0.0, [800, 1200, 2500, 3500]),
+        (0.7, [750, 1150, 2450, 3450]),
+        (1.0, [700, 1100, 2400, 3400]),
+    ], 1, amp=82)
+    add_final_nasal(t + 0.27, t + 0.34, amp=32, velar=True, tone=1)
+    t += 0.34
+
+    add_noise_band(t, t + 0.10, 3000, 6800, 12, tilt=0.8)
+    add_voiced(t + 0.10, t + 0.29, [
+        (0.0, [300, 2200, 3000, 3800]),
+        (0.35, [380, 2200, 2900, 3700]),
+        (0.7, [750, 1200, 2500, 3500]),
+        (1.0, [700, 1100, 2400, 3400]),
+    ], 4, amp=86)
+    add_final_nasal(t + 0.29, t + 0.36, amp=32, velar=True, tone=4)
+    t += 0.36
+
+    add_stop(t, 0.025, 1800, 4000, 13, asp_dur=0.008)
+    add_voiced(t + 0.05, t + 0.18, [
+        (0.0, [500, 1400, 2500, 3500]),
+        (1.0, [480, 1350, 2450, 3450]),
+    ], 5, amp=58, f0_base=140)
+    t += 0.18
+    t += 0.05
+
+    add_stop(t, 0.030, 3000, 6500, 15, asp_dur=0.045)
+    add_voiced(t + 0.08, t + 0.24, [
+        (0.0, [300, 2200, 3000, 3800]),
+        (1.0, [320, 2100, 2900, 3700]),
+    ], 4, amp=84)
+    add_final_nasal(t + 0.24, t + 0.30, amp=30, velar=True, tone=4)
+    t += 0.30
+
+    add_stop(t, 0.030, 2500, 6000, 15, asp_dur=0.055)
+    add_voiced(t + 0.09, t + 0.26, [
+        (0.0, [550, 1300, 2500, 3500]),
+        (0.7, [520, 1250, 2450, 3450]),
+        (1.0, [500, 1200, 2400, 3400]),
+    ], 1, amp=82)
+    add_final_nasal(t + 0.26, t + 0.32, amp=32, velar=True, tone=1)
+    t += 0.32
+    t += 0.06
+
+    add_noise_band(t, t + 0.08, 1000, 4000, 9, tilt=-0.3)
+    add_voiced(t + 0.08, t + 0.23, [
+        (0.0, [800, 1200, 2500, 3500]),
+        (0.7, [750, 1150, 2450, 3450]),
+        (1.0, [700, 1100, 2400, 3400]),
+    ], 33, amp=80)
+    add_final_nasal(t + 0.23, t + 0.30, amp=30, velar=True, tone=33)
+    t += 0.30
+
+    add_noise_band(t, t + 0.07, 1000, 4000, 8, tilt=-0.2)
+    add_voiced(t + 0.07, t + 0.26, [
+        (0.0, [450, 800, 2400, 3400]),
+        (0.6, [470, 850, 2450, 3450]),
+        (1.0, [500, 900, 2500, 3500]),
+    ], 2, amp=76)
+    t += 0.26
+
+    add_stop(t, 0.025, 300, 1600, 13, asp_dur=0.010)
+    add_voiced(t + 0.05, t + 0.24, [
+        (0.0, [450, 850, 2400, 3400]),
+        (1.0, [430, 800, 2350, 3350]),
+    ], 1, amp=80)
+    t += 0.24
+    t += 0.03
+
+    add_voiced(t, t + 0.24, [
+        (0.0, [300, 1800, 2500, 3500]),
+        (0.5, [320, 1600, 2400, 3400]),
+        (1.0, [350, 1400, 2300, 3300]),
+    ], 2, amp=76)
+    add_final_nasal(t + 0.24, t + 0.30, amp=30, velar=False, tone=2)
+    t += 0.30
+
+    add_stop(t, 0.030, 3000, 6500, 15, asp_dur=0.045)
+    add_voiced(t + 0.08, t + 0.26, [
+        (0.0, [300, 2200, 3000, 3800]),
+        (0.35, [380, 2200, 2900, 3700]),
+        (0.75, [750, 1200, 2500, 3500]),
+        (1.0, [700, 1100, 2400, 3400]),
+    ], 4, amp=86)
+    add_final_nasal(t + 0.26, t + 0.34, amp=30, velar=False, tone=4)
+    t += 0.34
+
+    add_voiced(t, t + 0.06, [(0.0, [350, 1500, 2000, 3200])], 4, amp=40, f0_base=140)
+    add_voiced(t + 0.06, t + 0.34, [
+        (0.0, [350, 1500, 2000, 3200]),
+        (0.7, [370, 1450, 1950, 3150]),
+        (1.0, [400, 1400, 1900, 3100]),
+    ], 4, amp=82)
+    t += 0.34
+
+    dB = 20.0 * np.log10(np.maximum(M, 1e-6) / 100.0)
+    dB = np.clip(dB, -80.0, 0.0)
+    dB = np.nan_to_num(dB, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return dB

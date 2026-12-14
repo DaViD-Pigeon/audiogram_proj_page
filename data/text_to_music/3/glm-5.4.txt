@@ -1,0 +1,109 @@
+def draw():
+    N = 2501
+    mag = np.zeros((513, N))
+    t = np.arange(N) * 0.004
+
+    def add_harm(f0, i0, dur, amp, nh, atk, rel, vib):
+        i1 = min(N, i0 + int(dur / 0.004))
+        if i0 >= N or i1 <= i0:
+            return
+        n = i1 - i0
+        env = np.ones(n)
+        a = min(n, max(1, int(atk / 0.004)))
+        r = min(n, max(1, int(rel / 0.004)))
+        env[:a] = np.linspace(0.0, 1.0, a)
+        env[n - r:] = env[n - r:] * np.linspace(1.0, 0.0, r)
+        tt = t[i0:i1]
+        for h in range(1, nh + 1):
+            fh = h * f0 * (1.0 + vib * np.sin(2.0 * np.pi * 5.2 * tt + 0.7 * h))
+            c = fh / 15.625
+            ah = amp * env / (h ** 1.15)
+            fhz = h * f0
+            if 350.0 < fhz < 1700.0:
+                ah = ah * 1.7
+            k0 = max(0, int(c.min()) - 3)
+            k1 = min(513, int(c.max()) + 4)
+            kk = np.arange(k0, k1)[:, None]
+            g = np.exp(-0.5 * ((kk - c[None, :]) / 1.25) ** 2)
+            mag[k0:k1, i0:i1] += ah[None, :] * g
+
+    def bass_drum(i0, amp):
+        if i0 >= N:
+            return
+        m = min(46, N - i0)
+        env = np.exp(-np.arange(m) / 9.0)
+        c = (72.0 - 28.0 * (1.0 - np.exp(-np.arange(m) / 6.0))) / 15.625
+        kk = np.arange(0, 14)[:, None]
+        g = np.exp(-0.5 * ((kk - c[None, :]) / 1.6) ** 2)
+        mag[0:14, i0:i0 + m] += amp * 0.9 * env[None, :] * g
+        m2 = min(8, m)
+        kk2 = np.arange(8, 40)[:, None]
+        g2 = np.exp(-0.5 * ((kk2 - 20.0) / 10.0) ** 2)
+        mag[8:40, i0:i0 + m2] += amp * 0.22 * np.exp(-np.arange(m2) / 2.5)[None, :] * g2
+
+    beat = 125
+    start = 150
+
+    def dyn(b):
+        if b < 4:
+            return 0.55
+        if b < 8:
+            return 0.75
+        if b < 12:
+            return 1.0
+        if b < 16:
+            return 0.85
+        return 0.6
+
+    for b in range(17):
+        i0 = start + b * beat
+        bass_drum(i0, 55.0 * dyn(b))
+        if 8 <= b < 13:
+            bass_drum(i0 + 62, 40.0 * dyn(b))
+    bass_drum(start + 16 * beat, 60.0)
+    bass_drum(start + 16 * beat + 40, 45.0)
+
+    D3 = 146.83
+    F3 = 174.61
+    A3 = 220.0
+    Bb2 = 116.54
+    G2 = 98.0
+    A2 = 110.0
+    Cs3 = 138.59
+    E3 = 164.81
+    D4 = 293.66
+
+    chords = [
+        [D3, F3, A3],
+        [Bb2, D3, F3],
+        [G2, Bb2, D3],
+        [A2, Cs3, E3],
+        [D3, F3, A3],
+        [Bb2, D3, F3],
+        [G2, Bb2, D3],
+        [A2, Cs3, E3],
+    ]
+
+    for ci in range(8):
+        ch = chords[ci]
+        i0 = start + ci * 2 * beat
+        d = dyn(ci * 2)
+        for f in ch:
+            add_harm(f, i0, 0.95, 16.0 * d, 10, 0.12, 0.18, 0.004)
+        add_harm(ch[0] / 2.0, i0, 0.98, 12.0 * d, 5, 0.2, 0.2, 0.002)
+        for s in range(4):
+            si = i0 + s * (beat // 2)
+            sa = (1.0 if s % 2 == 0 else 0.7) * d
+            for f in ch:
+                add_harm(f * 2.0, si, 0.18, 9.0 * sa, 8, 0.02, 0.08, 0.0)
+
+    i0 = start + 16 * beat
+    for f in [D3, F3, A3, D4]:
+        add_harm(f, i0, 0.75, 20.0, 10, 0.05, 0.35, 0.005)
+    add_harm(D3 / 2.0, i0, 0.8, 14.0, 5, 0.05, 0.3, 0.0)
+
+    db = np.full((513, N), -80.0)
+    nz = mag > 1e-6
+    db[nz] = 20.0 * np.log10(mag[nz] / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db

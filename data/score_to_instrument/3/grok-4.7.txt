@@ -1,0 +1,193 @@
+def draw():
+    grid = np.full((513, 1390), -80.0)
+    power = np.zeros((513, 1390), dtype=np.float64)
+    sr = 16000.0
+    nfft = 1024.0
+    hop = 64.0
+    win = 400.0
+    t = np.arange(1390, dtype=np.float64) * (hop / sr)
+
+    def dirichlet(delta):
+        num = np.sin(np.pi * delta * win / nfft)
+        den = np.sin(np.pi * delta / nfft)
+        small = np.abs(den) < 1e-12
+        den_safe = np.where(small, 1.0, den)
+        return np.where(small, win, num / den_safe)
+
+    def lobe(delta):
+        shift = nfft / win
+        H = (
+            0.5 * dirichlet(delta)
+            - 0.25 * dirichlet(delta - shift)
+            - 0.25 * dirichlet(delta + shift)
+        )
+        return np.abs(H) * 0.5
+
+    def weights_for(inst, f0):
+        ws = []
+        h = 1
+        while h <= 28:
+            freq = f0 * float(h)
+            if freq >= 7400.0:
+                break
+            if inst == "flute":
+                w = np.exp(-0.92 * float(h - 1))
+                w = w * (0.82 + 0.28 * np.exp(-((freq - 1600.0) / 850.0) ** 2))
+                if freq > 4500.0:
+                    w = w * np.exp(-(freq - 4500.0) / 700.0)
+            elif inst == "clarinet":
+                odd = 1.0 if (h % 2) == 1 else 0.11
+                w = odd / (1.0 + (float(h - 1) / 5.0) ** 2)
+                w = w * (0.62 + 0.7 * np.exp(-((freq - 1550.0) / 620.0) ** 2))
+                w = w * (0.8 + 0.28 * np.exp(-((freq - 3000.0) / 780.0) ** 2))
+            elif inst == "oboe":
+                w = (1.0 - np.exp(-0.75 * float(h))) * np.exp(-float(h) / 8.5)
+                w = w * (
+                    0.32
+                    + 1.05 * np.exp(-((freq - 1120.0) / 260.0) ** 2)
+                    + 0.9 * np.exp(-((freq - 2680.0) / 400.0) ** 2)
+                    + 0.42 * np.exp(-((freq - 3650.0) / 480.0) ** 2)
+                )
+            else:
+                w = (1.0 - np.exp(-0.85 * float(h))) * np.exp(-float(h) / 6.5)
+                if h == 1:
+                    w = 0.62
+                w = w * (
+                    0.38
+                    + 1.0 * np.exp(-((freq - 470.0) / 150.0) ** 2)
+                    + 0.9 * np.exp(-((freq - 1120.0) / 260.0) ** 2)
+                    + 0.55 * np.exp(-((freq - 2050.0) / 380.0) ** 2)
+                    + 0.22 * np.exp(-((freq - 3400.0) / 520.0) ** 2)
+                )
+            wf = float(w)
+            if wf < 0.0:
+                wf = 0.0
+            ws.append(wf)
+            h += 1
+        mx = 0.0
+        for wf in ws:
+            if wf > mx:
+                mx = wf
+        if mx < 1e-8:
+            mx = 1.0
+        out = []
+        for wf in ws:
+            out.append(wf / mx)
+        return out
+
+    def envelope(times, onset, offset, attack, release):
+        dur = offset - onset
+        if dur <= 1e-4:
+            return np.zeros_like(times)
+        a = attack
+        r = release
+        if a + r > dur * 0.92:
+            scale = (dur * 0.92) / (a + r)
+            a = a * scale
+            r = r * scale
+        if a < 1e-4:
+            a = 1e-4
+        if r < 1e-4:
+            r = 1e-4
+        local = times - onset
+        att = 0.5 * (1.0 - np.cos(np.pi * np.clip(local / a, 0.0, 1.0)))
+        rel = 0.5 * (1.0 + np.cos(np.pi * np.clip((local - (dur - r)) / r, 0.0, 1.0)))
+        e = att * rel
+        e = np.where(local < 0.0, 0.0, e)
+        e = np.where(local > dur, 0.0, e)
+        return e
+
+    ip = {
+        "flute": (0.042, 0.055, 5.2, 0.20, 0.18, 0.52, 0.04, 0.18),
+        "oboe": (0.026, 0.048, 5.5, 0.13, 0.09, 0.50, 0.028, 0.85),
+        "clarinet": (0.034, 0.052, 4.55, 0.07, 0.14, 0.50, 0.02, 0.32),
+        "bassoon": (0.040, 0.065, 4.75, 0.09, 0.12, 0.58, 0.022, 0.65),
+    }
+    score = [
+        (67, 0.025, 1.058, "clarinet"),
+        (79, 0.066, 0.759, "flute"),
+        (72, 0.078, 0.791, "oboe"),
+        (60, 0.095, 0.81, "bassoon"),
+        (76, 0.107, 0.738, "flute"),
+        (76, 0.738, 1.109, "flute"),
+        (79, 0.759, 1.128, "flute"),
+        (72, 0.79, 1.143, "oboe"),
+        (60, 0.81, 1.156, "bassoon"),
+        (64, 1.064, 1.261, "clarinet"),
+        (76, 1.11, 1.487, "flute"),
+        (79, 1.128, 1.544, "flute"),
+        (72, 1.143, 1.541, "oboe"),
+        (60, 1.155, 1.516, "bassoon"),
+        (64, 1.262, 1.503, "clarinet"),
+        (76, 1.486, 2.87, "flute"),
+        (64, 1.502, 2.841, "clarinet"),
+        (60, 1.517, 2.858, "bassoon"),
+        (72, 1.541, 2.817, "oboe"),
+        (79, 1.544, 2.919, "flute"),
+        (64, 2.841, 3.589, "clarinet"),
+        (72, 2.847, 3.509, "oboe"),
+        (60, 2.858, 3.654, "bassoon"),
+        (76, 2.87, 3.718, "flute"),
+        (79, 2.919, 3.485, "flute"),
+        (72, 3.532, 4.618, "oboe"),
+        (55, 4.269, 5.556, "bassoon"),
+        (62, 4.304, 5.531, "clarinet"),
+        (74, 4.629, 4.879, "oboe"),
+        (70, 4.902, 5.192, "oboe"),
+        (69, 5.191, 5.556, "oboe"),
+    ]
+    offs = np.arange(-16, 17, dtype=np.float64)
+    n_off = int(offs.shape[0])
+
+    for pitch, onset, offset, inst in score:
+        attack, release, rate, depth, delay, gain, trem, bright = ip.get(inst)
+        f0 = 440.0 * np.exp2((float(pitch) - 69.0) / 12.0)
+        ws = weights_for(inst, f0)
+        dur = offset - onset
+        i0 = int(np.floor(onset * sr / hop)) - 2
+        i1 = int(np.ceil(offset * sr / hop)) + 3
+        if i0 < 0:
+            i0 = 0
+        if i1 > 1390:
+            i1 = 1390
+        if i1 <= i0:
+            continue
+        times = t[i0:i1]
+        local = times - onset
+        e = envelope(times, onset, offset, attack, release)
+        e = e * (1.0 - 0.08 * np.clip(local / dur, 0.0, 1.0))
+        vib_gate = np.clip((local - delay) / 0.14, 0.0, 1.0)
+        vib_gate = np.where(local < 0.0, 0.0, vib_gate)
+        vib = np.exp2((depth / 12.0) * vib_gate * np.sin(2.0 * np.pi * rate * times))
+        e = e * (1.0 + trem * vib_gate * np.sin(2.0 * np.pi * rate * times + 0.7))
+        frame_idx = np.arange(i0, i1, dtype=np.int64)
+        ff = np.tile(frame_idx, n_off)
+        for hi, wrel in enumerate(ws):
+            h = hi + 1
+            freq = f0 * float(h)
+            if freq >= 7400.0:
+                break
+            if h == 1:
+                harm_scale = 1.0 + 0.12 * bright * np.exp(-np.clip(local, 0.0, 1.5) / 0.03)
+            else:
+                harm_scale = 1.0 + bright * (1.0 - np.exp(-0.45 * float(h - 1))) * np.exp(
+                    -np.clip(local, 0.0, 1.5) / 0.024
+                )
+            amp_t = e * gain * wrel * harm_scale
+            bin_pos = (freq * vib) * (nfft / sr)
+            frac = bin_pos - np.floor(bin_pos)
+            delta = offs[:, np.newaxis] - frac[np.newaxis, :]
+            pat = lobe(delta) * amp_t[np.newaxis, :]
+            bins = np.floor(bin_pos)[np.newaxis, :] + offs[:, np.newaxis]
+            bf = bins.ravel()
+            pf = pat.ravel()
+            valid = np.logical_and(bf >= 0.0, bf <= 512.0)
+            pf = np.where(valid, pf, 0.0)
+            bi = np.clip(bf, 0.0, 512.0).astype(np.int64)
+            np.add.at(power, (bi, ff), pf * pf)
+
+    mag = np.sqrt(np.maximum(power, 0.0))
+    db = 20.0 * np.log10(mag / 100.0 + 1e-16)
+    db = np.where(np.isfinite(db), db, -80.0)
+    grid[:, :] = np.clip(db, -80.0, 0.0)
+    return grid

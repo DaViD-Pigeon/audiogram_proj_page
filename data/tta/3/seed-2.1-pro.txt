@@ -1,0 +1,172 @@
+def draw():
+    n_f = 513
+    n_t = 1210
+
+    f_index = np.arange(n_f).astype(np.float64).reshape((n_f, 1))
+    t_index = np.arange(n_t).astype(np.float64).reshape((1, n_t))
+    t = np.arange(n_t).astype(np.float64)
+    freq = f_index * 15.625
+
+    def hash_1d(x, salt):
+        h = np.sin(x * 127.101 + salt * 73.917) * 43758.5453123
+        return h - np.floor(h)
+
+    def hash_cells(fi, ti, salt):
+        h = np.sin(fi * 127.101 + ti * 311.733 + salt * 73.917) * 43758.5453123
+        return h - np.floor(h)
+
+    def grain_cells(fi, ti, salt):
+        a = 2.0 * hash_cells(fi, ti, salt) - 1.0
+        b = 2.0 * hash_cells(fi, ti, salt + 101.0) - 1.0
+        return np.hypot(a, b) / 0.765
+
+    def smooth_grain(salt, t_step, f_step=1.0):
+        fi = np.floor(f_index / f_step)
+        ti0 = np.floor(t_index / t_step)
+        ti1 = ti0 + 1.0
+        frac = t_index / t_step - ti0
+        g0 = grain_cells(fi, ti0, salt)
+        g1 = grain_cells(fi, ti1, salt)
+        return g0 * (1.0 - frac) + g1 * frac
+
+    start_frame = 40.0
+    attack_frame = 72.0
+    sustain_frame = 960.0
+    end_frame = 1095.0
+
+    attack_x = np.clip((t - start_frame) / (attack_frame - start_frame), 0.0, 1.0)
+    attack_ramp = attack_x * attack_x * (3.0 - 2.0 * attack_x)
+
+    decay_x = np.clip((t - sustain_frame) / (end_frame - sustain_frame), 0.0, 1.0)
+    decay_ramp = np.exp(-5.0 * decay_x) * (1.0 - decay_x)
+
+    envelope = np.where(
+        t < start_frame,
+        0.0,
+        np.where(
+            t <= attack_frame,
+            attack_ramp,
+            np.where(t <= sustain_frame, 1.0, decay_ramp)
+        )
+    )
+
+    flow_variation = hash_1d(np.floor(t / 15.0), 5.0)
+    flow_mod = np.clip(
+        0.88
+        + 0.08 * np.sin(2.0 * np.pi * t / 173.0 + 0.4)
+        + 0.05 * np.sin(2.0 * np.pi * t / 59.0 + 1.7)
+        + 0.10 * (flow_variation - 0.5),
+        0.55,
+        1.15
+    )
+    flow_env = envelope * flow_mod
+
+    hiss_variation = hash_1d(np.floor(t / 29.0), 9.0)
+    hiss_mod = np.clip(
+        0.84
+        + 0.16 * np.sin(2.0 * np.pi * t / 97.0 + 0.8)
+        + 0.10 * (hiss_variation - 0.5),
+        0.55,
+        1.15
+    )
+    hiss_taper = np.where(t > sustain_frame, np.exp(-2.2 * decay_x), 1.0)
+    hiss_env = flow_env * hiss_mod * hiss_taper
+
+    rumble_variation = hash_1d(np.floor(t / 11.0), 13.0)
+    rumble_mod = np.clip(
+        0.72
+        + 0.28 * rumble_variation
+        + 0.10 * np.sin(2.0 * np.pi * t / 31.0 + 0.6),
+        0.45,
+        1.15
+    )
+    rumble_env = flow_env * rumble_mod
+
+    high_pass = freq / (freq + 120.0)
+    flow_body_profile = (7.0 * high_pass) / (
+        1.0 + np.power(freq / 1800.0, 1.6)
+    )
+    flow_hiss_profile = 3.2 * np.exp(
+        -((freq - 5800.0) / 2300.0) ** 2
+    )
+    flow_rumble_profile = (
+        2.8
+        * np.exp(-((freq - 240.0) / 170.0) ** 2)
+        * freq
+        / (freq + 80.0)
+    )
+
+    body_grain = smooth_grain(1.0, 5.0)
+    hiss_grain = smooth_grain(2.0, 3.0)
+    rumble_grain = smooth_grain(3.0, 9.0)
+
+    mag = np.full((n_f, n_t), 0.01, dtype=np.float64)
+    mag += flow_body_profile * body_grain * flow_env[np.newaxis, :]
+    mag += flow_hiss_profile * hiss_grain * hiss_env[np.newaxis, :]
+    mag += flow_rumble_profile * rumble_grain * rumble_env[np.newaxis, :]
+
+    attack_mask = np.logical_and(
+        t >= start_frame,
+        t < start_frame + 20.0
+    )
+    attack_envelope = np.where(
+        attack_mask,
+        np.exp(-(t - start_frame) / 5.0),
+        0.0
+    )
+    attack_grain = smooth_grain(31.0, 2.0)
+    tap_thud_profile = (
+        9.0
+        * np.exp(-((freq - 180.0) / 150.0) ** 2)
+        * freq
+        / (freq + 70.0)
+    )
+    onset_hiss_profile = 3.6 * np.exp(
+        -((freq - 5500.0) / 2500.0) ** 2
+    )
+    tap_attack_profile = tap_thud_profile + onset_hiss_profile
+    mag += (
+        tap_attack_profile
+        * attack_grain
+        * attack_envelope[np.newaxis, :]
+    )
+
+    def add_shutdown_bubble(
+        mag_grid,
+        center_frame,
+        width_frames,
+        center_frequency,
+        bandwidth,
+        level,
+        salt
+    ):
+        time_shape = np.exp(
+            -((t - center_frame) / width_frames) ** 2
+        )
+        freq_shape = (
+            level
+            * np.exp(-((freq - center_frequency) / bandwidth) ** 2)
+            * freq
+            / (freq + 100.0)
+        )
+        bubble_grain = smooth_grain(salt, 2.0)
+        mag_grid += (
+            freq_shape
+            * bubble_grain
+            * time_shape[np.newaxis, :]
+        )
+
+    shutdown_bubbles = [
+        (990.0, 5.5, 800.0, 320.0, 3.0, 41.0),
+        (1024.0, 6.5, 550.0, 240.0, 2.3, 42.0),
+        (1058.0, 7.5, 350.0, 180.0, 1.6, 43.0)
+    ]
+
+    for bubble in shutdown_bubbles:
+        add_shutdown_bubble(mag, *bubble)
+
+    mag = np.maximum(mag, 0.01)
+    grid = np.full((513, 1210), -80.0)
+    grid[:] = 20.0 * np.log10(mag / 100.0)
+    grid[:] = np.clip(grid, -80.0, 0.0)
+    return grid

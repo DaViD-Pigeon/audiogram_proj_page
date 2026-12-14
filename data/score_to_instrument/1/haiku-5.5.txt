@@ -1,0 +1,68 @@
+def draw():
+    sr = 16000
+    n_fft = 1024
+    hop = 64
+    win = 400
+    n_bins = 513
+    n_frames = 1225
+    floor_mag = 0.01  # 20*log10(0.01/100) = -80 dB
+
+    score = [
+        {"pitch": 66, "onset": 0.025, "offset": 0.313, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 0.313, "offset": 0.443, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 0.448, "offset": 0.611, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 0.617, "offset": 0.867, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 0.936, "offset": 1.168, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 1.256, "offset": 1.493, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 1.569, "offset": 1.888, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 1.887, "offset": 2.457, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 2.532, "offset": 2.758, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 2.805, "offset": 3.066, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 3.113, "offset": 3.434, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 3.434, "offset": 3.554, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 3.583, "offset": 3.727, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 3.727, "offset": 4.054, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 4.054, "offset": 4.188, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 4.188, "offset": 4.321, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 4.326, "offset": 4.61, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 4.64, "offset": 4.872, "instrument": "saxophone"},
+    ]
+
+    # Frame center times (seconds)
+    t = (np.arange(n_frames) * hop + win / 2.0) / sr
+    freqs = np.arange(n_bins) * sr / n_fft
+
+    M = np.full((n_bins, n_frames), floor_mag, dtype=np.float64)
+
+    sig_hz = 1.2 * sr / n_fft  # spectral peak width
+    attack = 0.02
+    release = 0.05
+    peak_amp = 20.0
+
+    for note in score:
+        p = note["pitch"]
+        on = note["onset"]
+        off = note["offset"]
+        f0 = 440.0 * 2.0 ** ((p - 69) / 12.0)
+
+        active = (t >= on) & (t < off)
+        if not np.any(active):
+            continue
+
+        env_a = np.minimum(1.0, (t - on) / attack)
+        env_r = np.minimum(1.0, (off - t) / release)
+        env = np.clip(np.minimum(env_a, env_r), 0.0, 1.0)
+        env = np.where(active, env, 0.0)
+
+        for h in range(1, 21):
+            fh = h * f0
+            if fh >= sr / 2.0:
+                break
+            amp = peak_amp / (h ** 1.2)
+            g = np.exp(-0.5 * ((freqs - fh) / sig_hz) ** 2)
+            M += g[:, None] * (amp * env[None, :])
+
+    M = np.maximum(M, floor_mag)
+    S = 20.0 * np.log10(M / 100.0)
+    S = np.clip(S, -80.0, 0.0)
+    return S.astype(np.float64)

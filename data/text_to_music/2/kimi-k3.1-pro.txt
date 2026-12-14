@@ -1,0 +1,221 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    mag = 100.0 * np.power(10.0, grid / 20.0)
+    times = np.arange(2501) * 0.004
+    freqs = np.arange(513) * (16000.0 / 1024.0)
+    bin_hz = 16000.0 / 1024.0
+
+    def burst(onset, amp, decay, low, high, seed, pulses=1):
+        if onset < 0.1 or onset > 9.8 or amp <= 0.0:
+            return
+        tail = decay * 5.0 + 0.014 * (pulses - 1) + 0.025
+        i0 = max(0, int(np.floor((onset - 0.025) / 0.004)))
+        i1 = min(2501, int(np.ceil((onset + tail) / 0.004)) + 1)
+        ka = max(0, int(np.floor(low * 0.55 / bin_hz)))
+        kb = min(513, int(np.ceil(high * 1.15 / bin_hz)) + 1)
+        if i1 <= i0 or kb <= ka:
+            return
+        age = times[i0:i1] - onset
+        env = np.zeros(age.size)
+        for p in range(pulses):
+            a = age - p * 0.011
+            cur = np.zeros(age.size)
+            pre = a < 0.0
+            cur[pre] = 0.08 * np.exp(a[pre] / 0.006)
+            active = a >= 0.0
+            cur[active] = np.exp(-a[active] / decay)
+            env += cur
+        env = np.minimum(env, 1.35)
+        ff = freqs[ka:kb]
+        kk = np.arange(ka, kb)
+        center = 0.5 * (low + high)
+        width = max(80.0, 0.55 * (high - low))
+        band = np.exp(-np.power((ff - center) / width, 4.0))
+        texture = 0.70 + 0.18 * np.sin(kk * 0.37 + seed) + 0.12 * np.sin(kk * 1.71 + seed * 0.63)
+        flutter = 0.86 + 0.14 * np.sin(kk[:, np.newaxis] * 0.23 + age[np.newaxis, :] * 173.0 + seed)
+        mag[ka:kb, i0:i1] += amp * band[:, np.newaxis] * texture[:, np.newaxis] * env[np.newaxis, :] * flutter
+
+    def add_note(onset, length, f0, level, decay=0.24, sustain=0.02, bright=1.0, vib=0.0):
+        if onset < 0.1 or onset > 9.8 or level <= 0.0:
+            return
+        tail = min(0.50, decay * 1.8 + 0.10)
+        i0 = max(0, int(np.floor((onset - 0.032) / 0.004)))
+        i1 = min(2501, int(np.ceil((onset + length + tail) / 0.004)) + 1)
+        if i1 <= i0:
+            return
+        age = times[i0:i1] - onset
+        positive_age = np.maximum(age, 0.0)
+        env = np.zeros(age.size)
+        pre = age < 0.0
+        env[pre] = 0.12 * np.exp(age[pre] / 0.012)
+        active = (age >= 0.0) & (age <= length)
+        env[active] = (1.0 - sustain) * np.exp(-age[active] / decay) + sustain
+        post = age > length
+        end_level = (1.0 - sustain) * np.exp(-length / decay) + sustain
+        env[post] = end_level * np.exp(-(age[post] - length) / (0.45 * decay + 0.025))
+        nh = min(24, int(7900.0 / f0))
+        vibrato = 1.0 + vib * np.sin(2.0 * np.pi * 5.4 * positive_age) * np.minimum(positive_age / 0.09, 1.0)
+        for h in range(1, nh + 1):
+            weight = level * (h ** -0.72) * np.exp(-(h - 1) / (8.5 * bright))
+            if weight < 0.002:
+                continue
+            kc = h * f0 / bin_hz * vibrato
+            width = 1.48 + 0.055 * np.sqrt(h)
+            ka = max(0, int(np.floor(np.min(kc) - 8.0)))
+            kb = min(513, int(np.ceil(np.max(kc) + 9.0)))
+            if kb <= ka:
+                continue
+            kk = np.arange(ka, kb)
+            delta = (kk[:, np.newaxis] - kc[np.newaxis, :]) / width
+            peak = np.exp(-0.5 * delta * delta)
+            harmonic_env = env * np.exp(-positive_age * (h - 1) * 0.75)
+            mag[ka:kb, i0:i1] += weight * peak * harmonic_env[np.newaxis, :]
+
+    def lead_note(onset, length, f0, level, vib=0.0):
+        add_note(onset, length, f0, level, decay=0.25, sustain=0.025, bright=1.22, vib=vib)
+        burst(onset, level * 0.042, 0.010, 1700.0, 7800.0, f0 * 0.013 + onset * 7.0)
+
+    def strum(onset, notes, level, up=False, short=False):
+        seq = notes[::-1] if up else notes
+        for j, f0 in enumerate(seq):
+            add_note(onset + j * 0.0032, 0.12 if short else 0.19, f0,
+                     level * (0.88 + 0.035 * j), decay=0.25 if short else 0.31,
+                     sustain=0.012, bright=1.04)
+        burst(onset + (len(seq) - 1) * 0.0015, level * 0.105, 0.011,
+              1300.0, 7800.0, onset * 11.0)
+
+    def doum(onset, amp):
+        if onset > 9.8:
+            return
+        i0 = max(0, int(np.floor((onset - 0.025) / 0.004)))
+        i1 = min(2501, int(np.ceil((onset + 0.34) / 0.004)) + 1)
+        age = times[i0:i1] - onset
+        positive_age = np.maximum(age, 0.0)
+        env = np.zeros(age.size)
+        pre = age < 0.0
+        env[pre] = 0.08 * np.exp(age[pre] / 0.008)
+        active = age >= 0.0
+        env[active] = np.exp(-age[active] / 0.105)
+        center = 74.0 + 57.0 * np.exp(-positive_age / 0.032)
+        for h in range(1, 4):
+            kc = center * h / bin_hz
+            ka = max(0, int(np.floor(np.min(kc) - 7.0)))
+            kb = min(513, int(np.ceil(np.max(kc) + 8.0)))
+            kk = np.arange(ka, kb)
+            delta = (kk[:, np.newaxis] - kc[np.newaxis, :]) / (1.75 + 0.18 * h)
+            mag[ka:kb, i0:i1] += (amp / (h ** 1.65)) * np.exp(-0.5 * delta * delta) * env[np.newaxis, :]
+        burst(onset, amp * 0.075, 0.013, 120.0, 1800.0, onset * 17.0)
+
+    def hz(midi):
+        return 440.0 * np.exp2((midi - 69.0) / 12.0)
+
+    chords = [
+        [110.0, 164.8138, 220.0, 261.6256, 329.6276],
+        [97.9989, 123.4708, 146.8324, 196.0, 246.9417, 293.6648],
+        [87.3071, 130.8128, 174.6141, 220.0, 261.6256, 349.2282],
+        [82.4069, 123.4708, 164.8138, 207.6523, 246.9417, 329.6276]
+    ]
+    roots = [110.0, 97.9989, 87.3071, 82.4069]
+    progression = [0, 1, 2, 3, 0, 1, 2, 3]
+    dynamics = [0.72, 0.88, 0.98, 1.04, 1.00, 1.06, 1.10, 1.15]
+    start = 0.18
+    beat = 0.30
+    step = 0.075
+    bar_len = 1.20
+
+    for bar in range(8):
+        base = start + bar * bar_len
+        ci = progression[bar]
+        chord = chords[ci]
+        root = roots[ci]
+        dyn = dynamics[bar]
+        for s in range(16):
+            if bar == 7 and s >= 12:
+                continue
+            on = base + s * step
+            if s in (0, 4, 8):
+                bass_freq = root * 1.5 if s == 4 else root
+                add_note(on, 0.20, bass_freq, 7.8 * dyn, decay=0.32, sustain=0.018, bright=0.80)
+                burst(on, 0.28 * dyn, 0.010, 900.0, 5200.0, on * 13.0)
+            if s in (0, 2, 6, 8, 10, 12):
+                accent = 1.13 if s in (0, 6, 10) else 0.94
+                strum(on, chord, 4.7 * dyn * accent, up=False, short=(s == 12))
+            elif s in (3, 7, 11, 14):
+                strum(on, chord[2:], 3.7 * dyn, up=True, short=True)
+            if s in (5, 13, 15):
+                burst(on, 1.55 * dyn, 0.021, 240.0, 5600.0, on * 19.0)
+            if s in (4, 12):
+                burst(on + 0.008, 1.05 * dyn, 0.030, 80.0, 520.0, on * 23.0)
+
+        for q in range(8):
+            if bar == 7 and q >= 6:
+                continue
+            on = base + q * 0.15
+            if q in (0, 4):
+                doum(on, 8.8 * dyn)
+            if q in (1, 2, 5, 6):
+                burst(on, 3.0 * dyn * (1.12 if q in (2, 6) else 0.85),
+                      0.027, 1050.0, 7900.0, on * 29.0)
+            burst(on, (0.62 if q % 2 == 0 else 0.95) * dyn,
+                  0.017, 4800.0, 7950.0, on * 31.0)
+        if bar != 7:
+            burst(base + beat, 4.6 * dyn, 0.036, 750.0, 6900.0, base * 7.0, pulses=3)
+            burst(base + 3.0 * beat, 5.0 * dyn, 0.036, 750.0, 6900.0, base * 9.0, pulses=3)
+
+    final_onset = start + 7.0 * bar_len + 12.0 * step
+    add_note(final_onset, 0.32, 110.0, 10.0, decay=0.48, sustain=0.035, bright=0.95)
+    strum(final_onset, chords[0] + [440.0], 6.8, up=False)
+    lead_note(final_onset, 0.36, hz(81), 11.0, vib=0.002)
+    lead_note(final_onset + 0.012, 0.30, hz(76), 6.5, vib=0.002)
+    doum(final_onset, 11.0)
+    burst(final_onset, 5.5, 0.040, 700.0, 7200.0, 77.0, pulses=3)
+
+    phrases = [
+        [(0.0, 0.40, 76), (0.5, 0.20, 72), (0.75, 0.20, 74),
+         (1.0, 0.40, 76), (1.5, 0.20, 79), (1.75, 0.20, 76),
+         (2.0, 0.40, 74), (2.5, 0.20, 72), (2.75, 0.20, 71),
+         (3.0, 0.40, 72), (3.5, 0.20, 74), (3.75, 0.20, 76)],
+        [(0.0, 0.40, 74), (0.5, 0.20, 71), (0.75, 0.20, 67),
+         (1.0, 0.40, 69), (1.5, 0.20, 71), (1.75, 0.20, 74),
+         (2.0, 0.40, 79), (2.5, 0.20, 78), (2.75, 0.20, 76),
+         (3.0, 0.40, 74), (3.5, 0.20, 71), (3.75, 0.20, 74)],
+        [(0.0, 0.40, 72), (0.5, 0.20, 69), (0.75, 0.20, 65),
+         (1.0, 0.40, 67), (1.5, 0.20, 69), (1.75, 0.20, 72),
+         (2.0, 0.40, 77), (2.5, 0.20, 76), (2.75, 0.20, 74),
+         (3.0, 0.40, 72), (3.5, 0.20, 69), (3.75, 0.20, 72)],
+        [(0.0, 0.40, 71), (0.5, 0.20, 68), (0.75, 0.20, 64),
+         (1.0, 0.40, 65), (1.5, 0.20, 68), (1.75, 0.20, 71),
+         (2.0, 0.40, 76), (2.5, 0.20, 74), (2.75, 0.20, 71),
+         (3.0, 0.40, 68), (3.5, 0.20, 65), (3.75, 0.20, 68)]
+    ]
+    for bar in range(4):
+        base = start + bar * bar_len
+        for j, item in enumerate(phrases[bar]):
+            b, duration, midi = item
+            on = base + b * beat
+            level = 8.8 * dynamics[bar] * (1.08 if j in (0, 3, 6, 9) else 0.88)
+            lead_note(on, duration * beat * 0.92, hz(midi), level,
+                      vib=0.0025 if duration >= 0.4 else 0.0)
+            if j in (3, 6, 9):
+                lead_note(on - 0.032, 0.024, hz(midi - 1), level * 0.42)
+
+    runs = [
+        [69, 72, 76, 81, 79, 76, 74, 72, 71, 74, 77, 76, 72, 74, 76, 79],
+        [74, 71, 67, 69, 71, 74, 79, 78, 76, 74, 71, 69, 67, 69, 71, 74],
+        [72, 74, 76, 77, 79, 81, 79, 77, 76, 74, 72, 69, 65, 67, 69, 72],
+        [71, 72, 71, 68, 69, 71, 72, 74, 76, 77, 76, 68]
+    ]
+    for bar in range(4, 8):
+        base = start + bar * bar_len
+        for j, midi in enumerate(runs[bar - 4]):
+            on = base + j * 0.25 * beat
+            accent = 1.10 if j % 4 == 0 else (0.91 if j % 2 == 0 else 0.79)
+            lead_note(on, 0.058, hz(midi), 8.4 * dynamics[bar] * accent)
+
+    fade = np.ones(2501)
+    fade_region = (times > 9.68) & (times < 9.90)
+    fade[fade_region] = 0.5 + 0.5 * np.cos(np.pi * (times[fade_region] - 9.68) / 0.22)
+    fade[times >= 9.90] = 0.0
+    mag = (mag - 0.01) * fade[np.newaxis, :] + 0.01
+    grid = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return np.clip(grid, -80.0, 0.0).astype(np.float64)

@@ -1,0 +1,245 @@
+def draw():
+    canvas = np.full((513, 1400), 0.0, dtype=np.float64)
+    f = (15.625 * np.arange(513))[:, np.newaxis]
+    cursor = 30
+    form = dict()
+    form["ae"] = (655, 1760, 2540, 3560)
+    form["aen"] = (505, 1670, 2500, 3520)
+    form["n"] = (270, 1570, 2530, 3480)
+    form["ni"] = (280, 1920, 2700, 3600)
+    form["closed"] = (205, 1420, 2460, 3440)
+    form["pull0"] = (370, 1130, 2280, 3310)
+    form["pull"] = (435, 1035, 2360, 3420)
+    form["dark"] = (335, 850, 2420, 3370)
+    form["y"] = (265, 2230, 3040, 3680)
+    form["yr"] = (335, 1540, 2110, 3350)
+    form["r"] = (390, 1320, 1700, 3270)
+    form["rr"] = (355, 1230, 1550, 3260)
+    form["o"] = (485, 960, 2500, 3450)
+    form["ou"] = (355, 790, 2300, 3370)
+    form["uh"] = (475, 1470, 2510, 3500)
+    form["dopen"] = (410, 1670, 2610, 3550)
+    form["aa"] = (735, 1210, 2520, 3470)
+    form["at"] = (555, 1500, 2590, 3520)
+    form["ih"] = (421, 1880, 2610, 3530)
+    form["id"] = (340, 1810, 2570, 3520)
+    form["ki"] = (325, 2080, 2870, 3680)
+    form["ee"] = (315, 2275, 2990, 3780)
+    form["ed"] = (310, 2070, 2740, 3640)
+    form["sedge"] = (295, 1850, 2740, 3610)
+    form["ow0"] = (680, 1350, 2510, 3490)
+    form["ow1"] = (565, 1120, 2390, 3430)
+    form["ow2"] = (390, 907, 2280, 3370)
+    form["ov"] = (365, 1160, 2420, 3460)
+    form["th"] = (345, 1480, 2520, 3550)
+    form["ai0"] = (715, 1350, 2530, 3530)
+    form["ai1"] = (520, 1695, 2640, 3590)
+    form["ai2"] = (355, 2110, 2850, 3670)
+    form["air"] = (350, 1700, 2170, 3440)
+    form["u0"] = (310, 1490, 2470, 3460)
+    form["u"] = (335, 1030, 2230, 3350)
+    form["uu"] = (300, 885, 2200, 3350)
+    form["pa"] = (510, 1260, 2380, 3400)
+    form["ar"] = (580, 1230, 2030, 3350)
+    form["art"] = (413, 1350, 1680, 3300)
+    form["nr"] = (290, 1390, 1840, 3350)
+
+    def ga(x, center, spread):
+        return np.exp(-0.5 * ((x - center) / spread) ** 2)
+
+    def curve(knots, u):
+        return np.interp(u, np.linspace(0.0, 1.0, len(knots)), knots)
+
+    def band(x, center, width):
+        z = ((x - center) / width) ** 2
+        return 0.80 * np.exp(-0.5 * z) + 0.20 / (1.0 + z)
+
+    def envelope(x, q, mode):
+        y = (0.019 + 1.10 * band(x, q[0], 51.0 + q[0] * 0.038)
+             + 1.27 * band(x, q[1], 92.0)
+             + 0.95 * band(x, q[2], 114.0)
+             + 0.56 * band(x, q[3], 169.0)
+             + 0.19 * band(x, 4630.0, 240.0))
+        if mode == "n":
+            y = (0.035 + 1.26 * band(x, q[0], 54.0)
+                 + 0.33 * band(x, q[1], 117.0)
+                 + 0.40 * band(x, q[2], 119.0)
+                 + 0.21 * band(x, q[3], 185.0))
+            y *= (1.0 - 0.84 * ga(x, 865.0, 269.0))
+            y *= (1.0 - 0.52 * ga(x, 1950.0, 215.0))
+        if mode == "l":
+            y *= 1.0 - 0.63 * ga(x, 1920.0, 360.0)
+        if mode == "c":
+            y = (0.015 + 1.22 * band(x, 183.0, 71.0)) / (1.0 + (x / 420.0) ** 3)
+        return y
+
+    def flicker(t):
+        b = f / 15.625
+        return (1.0 + 0.26 * np.sin(0.87 * b + 0.179 * t + 2.7 * np.sin(0.013 * t + b * 0.031))
+                + 0.19 * np.sin(1.62 * b - 0.543 * t + 1.9 * np.cos(0.071 * t - 0.07 * b))
+                + 0.10 * np.cos(0.291 * b + t * 0.373))
+
+    def air(q):
+        return (0.065 * ga(f, 4800.0, 2350.0) + 0.47 * ga(f, q[0], 125.0)
+                + 0.83 * ga(f, q[1], 190.0) + 0.70 * ga(f, q[2], 260.0)
+                + 0.42 * ga(f, q[3], 355.0)) * (1.0 - np.exp(-(f / 290.0) ** 2))
+
+    def quiet(ms):
+        nonlocal cursor
+        cursor += int(ms / 4.0 + 0.5)
+
+    def voice(ms, keys, pitches, gains, mode="a"):
+        nonlocal cursor
+        n = int(ms / 4.0 + 0.5)
+        sl = slice(cursor, cursor + n)
+        t = 4.0 * (cursor + np.arange(n))[np.newaxis, :]
+        u = np.linspace(0.0, 1.0, n)
+        q = []
+        for k in range(4):
+            q.append(curve([form[name][k] for name in keys], u))
+        pitch = curve(pitches, u)[np.newaxis, :]
+        pitch = pitch + 0.90 * np.sin(t * 0.034) + 0.48 * np.sin(t * 0.083 + 0.7)
+        gain = curve(gains, u)[np.newaxis, :]
+        gain *= 1.0 + 0.027 * np.sin(t * 0.053) + 0.019 * np.cos(t * 0.094)
+        near = np.floor(f / pitch + 0.5)
+        rate = np.abs(np.gradient(pitch, axis=1)) / 4.0
+        power = np.zeros_like(canvas[:, sl])
+        for offset in (-1.0, 0.0, 1.0):
+            h = near + offset
+            hf = np.maximum(h, 0.0) * pitch
+            width = np.sqrt(40.0 ** 2 + np.minimum(32.0, 4.4 * np.maximum(h, 0.0) * rate) ** 2)
+            x = (f - hf) / width
+            window = np.sinc(x) + 0.5 * (np.sinc(x - 1.0) + np.sinc(x + 1.0))
+            source = (1.0 + (hf / 335.0) ** 1.52) ** -1.0
+            source *= np.exp(-(hf / 6900.0) ** 4)
+            source *= 1.0 - 0.27 * ga(h, 1.0, 0.27)
+            amp = 91.0 * gain * source * envelope(hf, q, mode)
+            amp = np.where(h > 0.0, amp, 0.0)
+            power += (amp * window) ** 2
+        if mode != "c":
+            breath = 0.21 * air(q) * gain * flicker(t)
+            if mode == "v":
+                breath += 0.68 * gain * flicker(t) * (0.65 * ga(f, 1550.0, 1000.0) + 0.56 * ga(f, 4150.0, 1870.0))
+            if mode == "th":
+                breath += 0.93 * gain * flicker(t) * (0.20 * ga(f, 1800.0, 720.0) + 0.85 * ga(f, 5110.0, 1980.0))
+            power += breath ** 2
+        canvas[:, sl] = power
+        cursor += n
+
+    def noise(ms, kind, level, target="uh"):
+        nonlocal cursor
+        n = int(ms / 4.0 + 0.5)
+        sl = slice(cursor, cursor + n)
+        u = np.linspace(0.0, 1.0, n)[np.newaxis, :]
+        t = 4.0 * (cursor + np.arange(n))[np.newaxis, :]
+        local = 4.0 * np.arange(n)[np.newaxis, :]
+        if kind == "s":
+            spec = (0.15 * ga(f, 2900.0, 890.0)
+                    + ga(f, 5450.0 + 370.0 * u, 1120.0)
+                    + 0.52 * ga(f, 7000.0, 1250.0))
+            env = curve((0.15, 0.64, 0.96, 1.0, 0.77, 0.36, 0.08), u)
+            amp = spec * env
+        elif kind == "f":
+            spec = (0.14 * ga(f, 1000.0, 640.0) + 0.38 * ga(f, 2700.0, 1380.0)
+                    + 0.70 * ga(f, 5390.0, 1820.0) + 0.22 * ga(f, 7100.0, 1100.0))
+            env = curve((0.09, 0.52, 0.77, 0.99, 0.81, 0.49, 0.26), u)
+            amp = spec * env
+        else:
+            q = form[target]
+            aspiration = air(q) + 0.12 * ga(f, 4860.0, 2030.0)
+            if kind == "p":
+                burst = (0.72 * ga(f, 760.0, 560.0) + 0.64 * ga(f, 1680.0, 1090.0)
+                         + 0.52 * ga(f, 3580.0, 1800.0))
+                breath_size = 0.55
+                decay = 7.1
+            elif kind == "k":
+                center = 0.65 * q[1] + 0.35 * q[2]
+                burst = (1.37 * ga(f, center, 490.0) + 0.53 * ga(f, center * 1.37, 750.0)
+                         + 0.24 * ga(f, 5440.0, 1460.0))
+                breath_size = 0.55
+                decay = 8.6
+            else:
+                burst = (0.27 * ga(f, 1850.0, 800.0) + 0.52 * ga(f, 3850.0, 1250.0)
+                         + 1.11 * ga(f, 5420.0, 1470.0) + 0.47 * ga(f, 6970.0, 1080.0))
+                breath_size = 0.50
+                decay = 5.2
+                if kind == "d":
+                    breath_size = 0.21
+            pulse = np.exp(-local / decay)
+            trail = (1.0 - np.exp(-(local + 1.0) / 6.0)) * np.power(1.0 - 0.87 * u, 0.92)
+            amp = pulse * burst + breath_size * trail * aspiration
+        rolloff = (1.0 - np.exp(-(f / 250.0) ** 2)) * np.exp(-(f / 8380.0) ** 6)
+        canvas[:, sl] = (level * amp * flicker(t) * rolloff) ** 2
+        cursor += n
+
+    voice(76, ("uh", "ae", "ae", "aen"), (105, 113, 118, 115), (0.26, 0.68, 0.68, 0.47))
+    voice(48, ("n", "n"), (115, 108), (0.46, 0.38, 0.25), "n")
+    voice(22, ("closed",), (108, 104), (0.20, 0.07), "c")
+    quiet(34)
+    noise(48, "p", 3.6, "pull0")
+    voice(112, ("pull0", "pull", "pull", "dark"), (113, 128, 125, 117), (0.40, 0.87, 0.81, 0.61))
+    voice(53, ("dark", "dark"), (117, 111), (0.62, 0.57, 0.44), "l")
+    voice(44, ("y", "y", "yr"), (111, 110), (0.43, 0.52, 0.55))
+    voice(76, ("yr", "r", "rr"), (110, 107, 105), (0.54, 0.60, 0.35))
+    quiet(53)
+    noise(56, "p", 4.05, "o")
+    voice(145, ("o", "o", "ou", "ou"), (119, 138, 135, 125), (0.48, 0.91, 0.86, 0.66))
+    voice(52, ("dark", "dark"), (125, 117), (0.63, 0.53, 0.31), "l")
+    quiet(43)
+    noise(38, "k", 3.5, "uh")
+    voice(76, ("uh", "uh", "dopen"), (115, 110, 109), (0.34, 0.62, 0.42))
+    voice(35, ("closed",), (109, 107), (0.27, 0.12), "c")
+    noise(17, "d", 2.75, "dopen")
+    voice(146, ("dopen", "aa", "aa", "at"), (110, 128, 123, 114), (0.44, 0.92, 0.83, 0.48))
+    voice(22, ("closed",), (114, 112), (0.30, 0.17, 0.25), "c")
+    voice(77, ("id", "ih", "ih", "id"), (112, 109, 106), (0.43, 0.65, 0.59, 0.38))
+    voice(27, ("closed",), (106, 103), (0.26, 0.09), "c")
+    quiet(32)
+    noise(61, "k", 4.5, "ki")
+    voice(172, ("ki", "ee", "ee", "sedge"), (115, 138, 132, 121, 112), (0.34, 0.88, 0.94, 0.74, 0.31))
+    noise(111, "s", 3.65)
+    quiet(35)
+    noise(33, "t", 3.6, "yr")
+    voice(121, ("yr", "r", "rr", "r"), (111, 110, 107, 103), (0.42, 0.71, 0.65, 0.45))
+
+    voice(177, ("ow0", "ow0", "ow1", "ow2"), (108, 124, 119, 107), (0.47, 0.88, 0.78, 0.43))
+    quiet(25)
+    noise(17, "t", 2.5, "uh")
+    voice(63, ("dopen", "uh", "ov"), (107, 108, 104), (0.37, 0.60, 0.40))
+    voice(43, ("ov", "ov", "th"), (104, 103), (0.38, 0.30), "v")
+    voice(39, ("th", "th"), (103, 106), (0.31, 0.38), "th")
+    voice(64, ("th", "uh", "pa"), (106, 108, 105), (0.47, 0.65, 0.39))
+    noise(88, "f", 2.05)
+    voice(292, ("ai0", "ai0", "ai1", "ai2", "air", "rr", "rr"),
+          (113, 133, 126, 112, 104, 94, 88),
+          (0.40, 0.91, 0.94, 0.83, 0.64, 0.48, 0.10))
+    quiet(238)
+    voice(49, ("y", "y", "u0"), (112, 121, 128), (0.22, 0.54, 0.66))
+    voice(229, ("u0", "u", "u", "uu", "uu"), (128, 137, 129, 113, 104),
+          (0.68, 0.90, 0.85, 0.56, 0.12))
+    quiet(382)
+    voice(58, ("n", "ni", "ni"), (109, 115, 120), (0.18, 0.51, 0.54), "n")
+    voice(163, ("ki", "ee", "ee", "ed"), (120, 139, 133, 118),
+          (0.59, 0.93, 0.91, 0.45))
+    voice(35, ("closed",), (118, 112), (0.30, 0.11), "c")
+    noise(16, "d", 2.7, "uh")
+    voice(74, ("dopen", "uh", "pa"), (112, 111, 108), (0.38, 0.63, 0.35))
+    quiet(52)
+    noise(54, "p", 4.3, "pa")
+    voice(211, ("pa", "aa", "aa", "ar", "art", "rr"),
+          (116, 134, 127, 113, 103), (0.43, 0.96, 0.93, 0.81, 0.66, 0.40))
+    quiet(41)
+    noise(16, "t", 1.9, "nr")
+    voice(65, ("n", "nr", "nr"), (101, 100, 98), (0.19, 0.48, 0.43), "n")
+    voice(183, ("nr", "r", "rr", "rr"), (98, 96, 89, 84),
+          (0.42, 0.66, 0.62, 0.45, 0.29, 0.075))
+    quiet(211)
+
+    raw = canvas[:, :cursor]
+    smoothed = np.zeros_like(raw)
+    smoothed += 0.34 * raw
+    for j, w in ((1, 0.219), (2, 0.088), (3, 0.023)):
+        smoothed[:, j:] += w * raw[:, :-j]
+        smoothed[:, :-j] += w * raw[:, j:]
+    return np.clip(10.0 * np.log10(np.maximum(smoothed, 0.0001)) - 40.0,
+                   -80.0, 0.0).astype(np.float32)

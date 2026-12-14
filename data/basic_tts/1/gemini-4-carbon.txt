@@ -1,0 +1,386 @@
+def draw():
+    T = 330
+    grid = np.full((513, T), -80.0)
+
+    t_idx = np.arange(T, dtype=np.float64)
+    freqs = np.arange(513, dtype=np.float64) * (16000.0 / 1024.0)
+
+    def piecewise_cosine(t_arr, knots):
+        out = np.zeros_like(t_arr)
+        first_t = knots[0][0]
+        first_v = knots[0][1]
+        out = np.where(t_arr <= first_t, first_v, out)
+        n_seg = len(knots) - 1
+        for i in range(n_seg):
+            t0 = knots[i][0]
+            v0 = knots[i][1]
+            t1 = knots[i + 1][0]
+            v1 = knots[i + 1][1]
+            span = np.maximum(t1 - t0, 1e-6)
+            u = np.clip((t_arr - t0) / span, 0.0, 1.0)
+            w = 0.5 - 0.5 * np.cos(np.pi * u)
+            seg_v = v0 + (v1 - v0) * w
+            mask = np.logical_and(t_arr > t0, t_arr <= t1)
+            out = np.where(mask, seg_v, out)
+        last_t = knots[n_seg][0]
+        last_v = knots[n_seg][1]
+        out = np.where(t_arr > last_t, last_v, out)
+        return out
+
+    def smooth_1d(arr, half_w):
+        win_len = 2 * half_w + 1
+        kern = np.hanning(win_len)
+        kern = kern / np.sum(kern)
+        padded = np.pad(arr, (half_w, half_w), mode="edge")
+        return np.convolve(padded, kern, mode="valid")
+
+    def smooth_gate(t_arr, t_r0, t_r1, t_f0, t_f1, p_exp):
+        r_span = np.maximum(t_r1 - t_r0, 1e-6)
+        f_span = np.maximum(t_f1 - t_f0, 1e-6)
+        u_in = np.clip((t_arr - t_r0) / r_span, 0.0, 1.0)
+        u_out = np.clip((t_f1 - t_arr) / f_span, 0.0, 1.0)
+        g_in = np.power(0.5 - 0.5 * np.cos(np.pi * u_in), p_exp)
+        g_out = np.power(0.5 - 0.5 * np.cos(np.pi * u_out), p_exp)
+        return g_in * g_out
+
+    cfg = dict()
+    cfg["f4_base"] = 3550.0
+    cfg["f5_base"] = 4550.0
+    cfg["b4_base"] = 230.0
+    cfg["b5_base"] = 340.0
+    cfg["hann_sigma_hz"] = 33.97
+
+    f0_knots = [
+        [0.0, 160.0],
+        [45.0, 160.0],
+        [58.0, 166.0],
+        [74.0, 175.0],
+        [88.0, 163.0],
+        [100.0, 156.0],
+        [118.0, 148.0],
+        [135.0, 143.0],
+        [156.0, 138.0],
+        [170.0, 144.0],
+        [186.0, 156.0],
+        [202.0, 182.0],
+        [232.0, 140.0],
+        [246.0, 132.0],
+        [330.0, 132.0],
+    ]
+    f0 = smooth_1d(piecewise_cosine(t_idx, f0_knots), 2)
+    df0 = np.gradient(f0) / 0.004
+
+    f1_knots = [
+        [0.0, 300.0],
+        [45.0, 300.0],
+        [57.0, 310.0],
+        [68.0, 645.0],
+        [79.0, 655.0],
+        [86.0, 380.0],
+        [91.0, 320.0],
+        [97.0, 370.0],
+        [103.0, 415.0],
+        [113.0, 410.0],
+        [120.0, 305.0],
+        [132.0, 305.0],
+        [139.0, 420.0],
+        [148.0, 415.0],
+        [154.0, 325.0],
+        [160.0, 300.0],
+        [167.0, 340.0],
+        [172.0, 350.0],
+        [185.0, 355.0],
+        [193.0, 750.0],
+        [207.0, 760.0],
+        [220.0, 585.0],
+        [232.0, 415.0],
+        [242.0, 315.0],
+        [248.0, 300.0],
+        [330.0, 300.0],
+    ]
+
+    f2_knots = [
+        [0.0, 630.0],
+        [45.0, 630.0],
+        [57.0, 650.0],
+        [68.0, 1210.0],
+        [79.0, 1235.0],
+        [86.0, 1640.0],
+        [91.0, 1750.0],
+        [97.0, 1820.0],
+        [103.0, 1960.0],
+        [113.0, 1950.0],
+        [120.0, 1770.0],
+        [132.0, 1770.0],
+        [139.0, 1955.0],
+        [148.0, 1945.0],
+        [154.0, 1765.0],
+        [160.0, 1740.0],
+        [167.0, 1180.0],
+        [172.0, 1080.0],
+        [185.0, 1095.0],
+        [193.0, 1285.0],
+        [207.0, 1320.0],
+        [220.0, 1710.0],
+        [232.0, 2070.0],
+        [242.0, 2235.0],
+        [248.0, 2240.0],
+        [330.0, 2240.0],
+    ]
+
+    f3_knots = [
+        [0.0, 2320.0],
+        [45.0, 2320.0],
+        [57.0, 2340.0],
+        [68.0, 2480.0],
+        [79.0, 2490.0],
+        [86.0, 2580.0],
+        [97.0, 2600.0],
+        [113.0, 2610.0],
+        [120.0, 2580.0],
+        [132.0, 2580.0],
+        [139.0, 2610.0],
+        [148.0, 2605.0],
+        [154.0, 2585.0],
+        [167.0, 2670.0],
+        [172.0, 2690.0],
+        [185.0, 2685.0],
+        [193.0, 2510.0],
+        [207.0, 2505.0],
+        [220.0, 2590.0],
+        [232.0, 2660.0],
+        [242.0, 2335.0],
+        [248.0, 2325.0],
+        [330.0, 2325.0],
+    ]
+
+    b1_knots = [
+        [0.0, 75.0],
+        [57.0, 75.0],
+        [68.0, 95.0],
+        [86.0, 85.0],
+        [103.0, 75.0],
+        [120.0, 95.0],
+        [132.0, 95.0],
+        [139.0, 75.0],
+        [154.0, 85.0],
+        [172.0, 75.0],
+        [185.0, 75.0],
+        [193.0, 100.0],
+        [207.0, 100.0],
+        [232.0, 75.0],
+        [244.0, 90.0],
+        [330.0, 90.0],
+    ]
+
+    b2_knots = [
+        [0.0, 100.0],
+        [57.0, 100.0],
+        [68.0, 115.0],
+        [86.0, 125.0],
+        [103.0, 120.0],
+        [120.0, 150.0],
+        [132.0, 150.0],
+        [139.0, 120.0],
+        [154.0, 130.0],
+        [172.0, 120.0],
+        [193.0, 120.0],
+        [232.0, 120.0],
+        [244.0, 135.0],
+        [330.0, 135.0],
+    ]
+
+    b3_knots = [
+        [0.0, 170.0],
+        [68.0, 165.0],
+        [120.0, 190.0],
+        [132.0, 190.0],
+        [139.0, 165.0],
+        [172.0, 165.0],
+        [232.0, 165.0],
+        [244.0, 175.0],
+        [330.0, 175.0],
+    ]
+
+    f1 = smooth_1d(piecewise_cosine(t_idx, f1_knots), 2)
+    f2 = smooth_1d(piecewise_cosine(t_idx, f2_knots), 2)
+    f3 = smooth_1d(piecewise_cosine(t_idx, f3_knots), 2)
+    b1 = smooth_1d(piecewise_cosine(t_idx, b1_knots), 2)
+    b2 = smooth_1d(piecewise_cosine(t_idx, b2_knots), 2)
+    b3 = smooth_1d(piecewise_cosine(t_idx, b3_knots), 2)
+
+    w_round = smooth_gate(t_idx, 40.0, 45.0, 57.0, 68.0, 1.0)
+    w_z = smooth_gate(t_idx, 114.0, 120.0, 132.0, 138.0, 1.0)
+    w_lat = smooth_gate(t_idx, 165.0, 170.0, 184.0, 191.0, 1.0)
+
+    f4 = cfg["f4_base"] - 240.0 * w_round
+    f5 = cfg["f5_base"] - 180.0 * w_round
+    b4 = np.zeros_like(t_idx) + cfg["b4_base"]
+    b5 = np.zeros_like(t_idx) + cfg["b5_base"]
+
+    v_level_knots = [
+        [0.0, 23.0],
+        [44.0, 23.0],
+        [57.0, 26.0],
+        [69.0, 43.0],
+        [81.0, 41.0],
+        [89.0, 26.0],
+        [96.0, 25.0],
+        [104.0, 30.0],
+        [114.0, 28.0],
+        [121.0, 14.5],
+        [132.0, 14.5],
+        [139.0, 29.0],
+        [149.0, 27.5],
+        [157.0, 20.0],
+        [166.0, 21.0],
+        [173.0, 25.0],
+        [185.0, 26.0],
+        [194.0, 52.0],
+        [208.0, 50.0],
+        [228.0, 39.0],
+        [239.0, 26.0],
+        [246.0, 18.0],
+        [330.0, 18.0],
+    ]
+    v_level = piecewise_cosine(t_idx, v_level_knots)
+
+    gate_what = smooth_gate(t_idx, 44.0, 53.0, 82.5, 89.0, 2.2)
+    gate_isit = smooth_gate(t_idx, 96.5, 101.5, 150.5, 156.5, 2.2)
+    gate_like = smooth_gate(t_idx, 166.5, 172.0, 237.0, 245.5, 2.2)
+    a_voice = v_level * (gate_what + gate_isit + gate_like)
+
+    u_tex = np.zeros_like(grid)
+    v_tex = np.zeros_like(grid)
+    kk = np.arange(513, dtype=np.float64)[:, np.newaxis]
+    tt = t_idx[np.newaxis, :]
+    wk_base = [0.41, 0.57, 0.73, 0.89, 1.03, 1.19, 0.49, 0.67, 0.83, 0.97, 1.13, 1.27, 0.53, 0.79, 0.93, 1.09]
+    wt_base = [0.37, -0.53, 0.69, -0.87, 1.01, -0.43, 0.79, -0.99, 0.47, 0.63, -0.75, 0.91, -1.11, 0.59, -0.67, 0.83]
+    ph_base = [0.3, 1.1, 2.4, 0.7, 3.8, 1.9, 4.5, 2.9, 5.2, 0.5, 3.3, 4.9, 1.6, 5.8, 2.2, 4.1]
+    irr1 = np.sqrt(2.0) * 0.5 * 1.35
+    irr2 = np.sqrt(3.0) * 0.5 * 1.10
+    for idx in range(16):
+        ang = (wk_base[idx] * irr1) * kk + (wt_base[idx] * irr2) * tt + ph_base[idx]
+        u_tex = u_tex + np.cos(ang)
+        v_tex = v_tex + np.sin(ang * 1.07 + 0.6 * idx)
+    raw_env = np.sqrt(u_tex * u_tex + v_tex * v_tex)
+    rms_env = np.sqrt(np.mean(raw_env * raw_env) + 1e-12)
+    tex = np.clip(0.38 + 0.62 * (raw_env / rms_env), 0.35, 1.65)
+
+    def vocal_tract_response(f_eval, poles_f, poles_b, f0_val, wr_val, wz_val, wl_val):
+        resp = np.ones_like(f_eval)
+        for p_i in range(5):
+            fi = poles_f[p_i]
+            hbi = 0.5 * poles_b[p_i]
+            num = fi * fi + hbi * hbi
+            d1 = np.sqrt((f_eval - fi) * (f_eval - fi) + hbi * hbi)
+            d2 = np.sqrt((f_eval + fi) * (f_eval + fi) + hbi * hbi)
+            resp = resp * (num / (d1 * d2))
+        kr5 = np.exp(0.82 * np.power(np.minimum(f_eval / 2600.0, 1.75), 2.0))
+        fg = 1.35 * f0_val
+        glottal = (f_eval / f0_val) / ((1.0 + np.power(f_eval / fg, 2.0)) * np.sqrt(1.0 + np.power(f_eval / 3800.0, 2.0)))
+        h1_w = 1.0 + 0.38 * np.exp(-0.5 * np.power((f_eval - f0_val) / (0.6 * f0_val), 2.0))
+        r_mod = 1.0 - 0.76 * wr_val / (1.0 + np.exp(-(f_eval - 1450.0) / 300.0))
+        z_mod = 1.0 - 0.80 * wz_val / (1.0 + np.exp(-(f_eval - 1050.0) / 280.0))
+        l_mod = 1.0 - 0.72 * wl_val * np.exp(-0.5 * np.power((f_eval - 1950.0) / 280.0, 2.0))
+        return resp * kr5 * glottal * h1_w * r_mod * z_mod * l_mod
+
+    mag_sq = np.zeros_like(grid)
+    sig0 = cfg["hann_sigma_hz"]
+    breath_hp = 1.0 / (1.0 + np.exp(-(freqs - 2200.0) / 380.0))
+    breath_lp = 1.0 / (1.0 + np.power(freqs / 6500.0, 4.0))
+
+    for t in range(T):
+        amp = a_voice[t]
+        if amp > 1e-4:
+            f0_t = f0[t]
+            df0_t = df0[t]
+            poles_f = [f1[t], f2[t], f3[t], f4[t], f5[t]]
+            poles_b = [b1[t], b2[t], b3[t], b4[t], b5[t]]
+            wr_t = w_round[t]
+            wz_t = w_z[t]
+            wl_t = w_lat[t]
+
+            m_arr = np.arange(1.0, 7650.0 / f0_t, 1.0)
+            f_h = m_arr * f0_t
+            vt_h = vocal_tract_response(f_h, poles_f, poles_b, f0_t, wr_t, wz_t, wl_t)
+            coh_h = 1.0 / (1.0 + np.power(f_h / 4800.0, 4.0))
+            env_h = vt_h * coh_h
+            norm_h = np.sqrt(np.sum(env_h * env_h) + 1e-12)
+            a_h = amp * (env_h / norm_h)
+
+            sigma_h = np.sqrt(sig0 * sig0 + np.power(0.29 * m_arr * df0_t * 0.025, 2.0) + np.power(0.0035 * f_h, 2.0))
+            h_scale = np.sqrt(sig0 / sigma_h)
+            diff_f = freqs[:, np.newaxis] - f_h[np.newaxis, :]
+            lines = (a_h * h_scale)[np.newaxis, :] * np.exp(-0.5 * np.power(diff_f / sigma_h[np.newaxis, :], 2.0))
+            voiced_pow = np.sum(lines * lines, axis=1)
+
+            vt_bins = vocal_tract_response(freqs, poles_f, poles_b, f0_t, wr_t, wz_t, wl_t)
+            b_shape = vt_bins * breath_hp * breath_lp
+            b_norm = np.sqrt(np.mean(b_shape * b_shape) + 1e-12)
+            b_amp = 0.009 * amp * (1.0 - 0.7 * wr_t) * (1.0 - 0.8 * wz_t)
+            b_mag = b_amp * (b_shape / b_norm) * tex[:, t]
+
+            mag_sq[:, t] = mag_sq[:, t] + voiced_pow + b_mag * b_mag
+
+    lp_nyq = 1.0 / (1.0 + np.exp((freqs - 7350.0) / 220.0))
+    hp_alv = 1.0 / (1.0 + np.exp(-(freqs - 1200.0) / 300.0))
+
+    env_t1 = smooth_gate(t_idx, 92.5, 95.2, 96.8, 99.8, 1.8)
+    spec_t1 = (
+        0.90 * np.exp(-0.5 * np.power((freqs - 4650.0) / 1150.0, 2.0))
+        + 0.50 * np.exp(-0.5 * np.power((freqs - 6300.0) / 1000.0, 2.0))
+        + 0.30 * np.exp(-0.5 * np.power((freqs - 1760.0) / 360.0, 2.0))
+        + 0.28 * np.exp(-0.5 * np.power((freqs - 2600.0) / 400.0, 2.0))
+    ) * hp_alv * lp_nyq
+    mag_t1 = 2.15 * spec_t1[:, np.newaxis] * env_t1[np.newaxis, :] * tex
+    mag_sq = mag_sq + mag_t1 * mag_t1
+
+    env_z = smooth_gate(t_idx, 115.0, 120.5, 131.5, 137.5, 1.8)
+    hp_z = 1.0 / (1.0 + np.exp(-(freqs - 3550.0) / 280.0))
+    spec_z = (
+        1.00 * np.exp(-0.5 * np.power((freqs - 4950.0) / 950.0, 2.0))
+        + 0.68 * np.exp(-0.5 * np.power((freqs - 6450.0) / 900.0, 2.0))
+        + 0.12 * np.exp(-0.5 * np.power((freqs - 2600.0) / 450.0, 2.0))
+    ) * hp_z * lp_nyq
+    mag_z = 2.75 * spec_z[:, np.newaxis] * env_z[np.newaxis, :] * tex
+    mag_sq = mag_sq + mag_z * mag_z
+
+    env_t2 = smooth_gate(t_idx, 162.5, 165.2, 166.8, 169.8, 1.8)
+    spec_t2 = (
+        0.88 * np.exp(-0.5 * np.power((freqs - 4350.0) / 1100.0, 2.0))
+        + 0.48 * np.exp(-0.5 * np.power((freqs - 6050.0) / 950.0, 2.0))
+        + 0.40 * np.exp(-0.5 * np.power((freqs - 2680.0) / 380.0, 2.0))
+        + 0.22 * np.exp(-0.5 * np.power((freqs - 1650.0) / 350.0, 2.0))
+    ) * hp_alv * lp_nyq
+    mag_t2 = 2.25 * spec_t2[:, np.newaxis] * env_t2[np.newaxis, :] * tex
+    mag_sq = mag_sq + mag_t2 * mag_t2
+
+    hp_k = 1.0 / (1.0 + np.exp(-(freqs - 750.0) / 220.0))
+    lp_k = 1.0 / (1.0 + np.exp((freqs - 6400.0) / 450.0))
+
+    env_k = smooth_gate(t_idx, 257.5, 260.4, 262.4, 266.5, 1.9)
+    spec_k = (
+        1.00 * np.exp(-0.5 * np.power((freqs - 2520.0) / 410.0, 2.0))
+        + 0.52 * np.exp(-0.5 * np.power((freqs - 4350.0) / 720.0, 2.0))
+        + 0.30 * np.exp(-0.5 * np.power((freqs - 1440.0) / 300.0, 2.0))
+    ) * hp_k * lp_k
+    mag_k = 4.25 * spec_k[:, np.newaxis] * env_k[np.newaxis, :] * tex
+    mag_sq = mag_sq + mag_k * mag_k
+
+    env_kh = smooth_gate(t_idx, 260.5, 263.8, 264.5, 282.0, 2.5)
+    spec_kh = (
+        0.95 * np.exp(-0.5 * np.power((freqs - 2460.0) / 450.0, 2.0))
+        + 0.55 * np.exp(-0.5 * np.power((freqs - 1420.0) / 320.0, 2.0))
+        + 0.45 * np.exp(-0.5 * np.power((freqs - 3950.0) / 700.0, 2.0))
+    ) * hp_k * lp_k
+    mag_kh = 1.68 * spec_kh[:, np.newaxis] * env_kh[np.newaxis, :] * tex
+    mag_sq = mag_sq + mag_kh * mag_kh
+
+    dc_nyq_mask = (freqs / np.sqrt(freqs * freqs + 45.0 * 45.0)) * (1.0 / (1.0 + np.exp((freqs - 7700.0) / 110.0)))
+    mag = np.sqrt(np.maximum(mag_sq, 0.0)) * dc_nyq_mask[:, np.newaxis]
+    db_spec = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    grid = np.maximum(grid, db_spec)
+    grid = np.nan_to_num(grid, nan=-80.0, posinf=0.0, neginf=-80.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

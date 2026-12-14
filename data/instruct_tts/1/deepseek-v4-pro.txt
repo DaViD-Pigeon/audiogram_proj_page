@@ -1,0 +1,145 @@
+def draw():
+    SR = 16000.0
+    HOP = 64.0
+    NFFT = 1024.0
+    NBINS = 513
+    T = 1450
+    freqs = (np.arange(NBINS, dtype=np.float32) * (SR / NFFT)).astype(np.float32)
+
+    F1 = np.full(T, 500.0, dtype=np.float32)
+    F2 = np.full(T, 1500.0, dtype=np.float32)
+    F3 = np.full(T, 2500.0, dtype=np.float32)
+    F4 = np.full(T, 3500.0, dtype=np.float32)
+    f0 = np.full(T, 120.0, dtype=np.float32)
+    amp = np.zeros(T, dtype=np.float32)
+    voicing = np.zeros(T, dtype=np.float32)
+    noiselev = np.zeros(T, dtype=np.float32)
+
+    segs = []
+    def add(start, end, typ, f1, f2, f3, f4, ff, aa):
+        segs.append((int(start), int(end), int(typ), float(f1), float(f2), float(f3), float(f4), float(ff), float(aa)))
+
+    add(0,50,0, 500,1500,2500,3500, 120, 0.0)
+    add(50,90,1, 700,1700,2500,3400, 125, 1.0)
+    add(90,125,1, 350,1450,2400,3200, 122, 0.9)
+    add(125,137,1, 400,1600,2600,3500, 112, 0.7)
+    add(137,160,0, 400,1200,2400,3200, 120, 0.0)
+    add(160,165,2, 500,1400,2400,3300, 120, 0.6)
+    add(165,200,1, 450,1000,2200,3200, 118, 1.0)
+    add(200,235,1, 350,1200,2500,3400, 114, 0.85)
+    add(235,260,1, 320,2000,2800,3600, 120, 0.8)
+    add(260,300,1, 550,1000,2400,3300, 112, 1.0)
+    add(300,320,1, 380,1000,1700,2800, 108, 0.8)
+    add(320,345,0, 450,900,2200,3200, 120, 0.0)
+    add(345,350,2, 500,1200,2400,3300, 120, 0.55)
+    add(350,400,1, 450,900,2400,3300, 118, 1.0)
+    add(400,420,1, 350,1300,2500,3400, 112, 0.8)
+    add(420,435,0, 450,1500,2200,3200, 120, 0.0)
+    add(435,440,2, 500,1550,2500,3400, 120, 0.5)
+    add(440,455,1, 550,1400,2500,3400, 110, 1.0)
+    add(455,460,0, 400,1600,2600,3500, 110, 0.0)
+    add(460,465,1, 400,1600,2600,3500, 110, 0.6)
+    add(465,510,1, 750,1200,2400,3300, 115, 1.0)
+    add(510,520,1, 420,1550,2600,3400, 110, 0.7)
+    add(520,535,1, 400,1900,2600,3500, 112, 1.0)
+    add(535,540,1, 400,1600,2600,3400, 108, 0.7)
+    add(540,555,0, 450,1500,2200,3200, 120, 0.0)
+    add(555,560,2, 500,1550,2500,3400, 120, 0.5)
+    add(560,600,1, 300,2200,2900,3700, 122, 1.0)
+    add(600,625,2, 500,1700,4000,5500, 118, 0.8)
+    add(625,640,0, 500,1700,2500,3500, 116, 0.0)
+    add(640,645,2, 500,1800,3000,4000, 116, 0.5)
+    add(645,670,1, 450,1300,1800,2800, 112, 0.8)
+    add(670,710,1, 760,1250,2400,3300, 116, 1.0)
+    add(710,735,1, 420,950,2400,3300, 110, 0.95)
+    add(735,750,0, 500,1600,2500,3500, 108, 0.0)
+    add(750,760,2, 500,1700,3000,3900, 108, 0.5)
+    add(760,785,1, 600,1400,2500,3300, 110, 0.9)
+    add(785,810,3, 400,1300,2500,3300, 108, 0.8)
+    add(810,830,3, 400,1500,2600,3400, 108, 0.7)
+    add(830,855,1, 550,1400,2500,3300, 106, 0.9)
+    add(855,885,2, 400,1300,3000,3800, 110, 0.7)
+    add(885,920,1, 760,1250,2400,3300, 112, 1.0)
+    add(920,940,1, 400,1900,2600,3500, 108, 0.9)
+    add(940,960,1, 350,1000,1600,2800, 104, 0.8)
+    add(960,1020,0, 500,1500,2500,3500, 100, 0.0)
+    add(1020,1045,1, 320,2000,2800,3600, 125, 0.8)
+    add(1045,1090,1, 350,900,2200,3200, 120, 1.0)
+    add(1090,1115,1, 350,1450,2400,3200, 118, 0.9)
+    add(1115,1155,1, 300,2200,2900,3700, 120, 1.0)
+    add(1155,1170,1, 400,1600,2600,3400, 112, 0.7)
+    add(1170,1195,1, 550,1400,2500,3300, 108, 0.9)
+    add(1195,1215,0, 450,900,2200,3200, 118, 0.0)
+    add(1215,1220,2, 500,1300,2400,3300, 118, 0.55)
+    add(1220,1270,1, 750,1200,2400,3300, 116, 1.0)
+    add(1270,1300,1, 380,1000,1700,2800, 110, 0.8)
+    add(1300,1315,0, 500,1700,2500,3500, 108, 0.0)
+    add(1315,1320,2, 500,1800,3000,3900, 108, 0.5)
+    add(1320,1350,1, 350,1450,2400,3200, 108, 0.85)
+    add(1350,1400,1, 450,1300,1800,2800, 104, 0.8)
+    add(1400,1450,0, 500,1500,2500,3500, 100, 0.0)
+
+    for start, end, typ, f1, f2, f3, f4, ff, aa in segs:
+        sl = slice(start, end)
+        F1[sl] = f1
+        F2[sl] = f2
+        F3[sl] = f3
+        F4[sl] = f4
+        f0[sl] = ff
+        if typ == 0:
+            amp[sl] = 0.0
+            voicing[sl] = 0.0
+            noiselev[sl] = 0.0
+        elif typ == 1:
+            amp[sl] = aa
+            voicing[sl] = 1.0
+            noiselev[sl] = 0.0
+        elif typ == 2:
+            amp[sl] = aa
+            voicing[sl] = 0.0
+            noiselev[sl] = 1.0
+        else:
+            amp[sl] = aa
+            voicing[sl] = 0.7
+            noiselev[sl] = 0.5
+
+    def smooth5(x):
+        k = np.full(5, 0.2, dtype=np.float32)
+        return np.convolve(x, k, mode='same').astype(np.float32)
+
+    F1 = smooth5(F1)
+    F2 = smooth5(F2)
+    F3 = smooth5(F3)
+    F4 = smooth5(F4)
+    f0 = smooth5(f0)
+
+    env = np.full((T, NBINS), 0.06, dtype=np.float32)
+    for F, B, A in ((F1, 90.0, 1.0), (F2, 140.0, 0.8), (F3, 200.0, 0.5), (F4, 260.0, 0.35)):
+        diff = freqs[None, :] - F[:, None]
+        env = env + A * np.exp(-0.5 * (diff / B) ** 2)
+    tilt = (1.0 / (1.0 + (freqs / 4000.0) ** 2)).astype(np.float32)
+    env = env * tilt[None, :]
+    env = np.maximum(env, 1e-5)
+
+    source_voiced = np.zeros((T, NBINS), dtype=np.float32)
+    hcount = 64
+    h_idx = np.arange(1, hcount + 1, dtype=np.float32).reshape(hcount, 1)
+    h_weights = (1.0 / (h_idx ** 1.1)).astype(np.float32)
+    sigma = 25.0
+    for idx in np.flatnonzero(voicing > 0.05):
+        harm = h_idx * f0[idx]
+        diff = freqs[None, :] - harm
+        comb = np.sum(h_weights * np.exp(-0.5 * (diff / sigma) ** 2), axis=0)
+        source_voiced[idx] = comb
+
+    noise_phase = np.sin(np.arange(T, dtype=np.float32)[:, None] * 12.9898 + freqs[None, :] * 0.078233) * 43758.5453
+    noise = np.mod(noise_phase, 1.0).astype(np.float32)
+    highpass = (freqs ** 3 / (freqs ** 3 + 1200.0 ** 3)).astype(np.float32)
+    noise = (noise * highpass[None, :]).astype(np.float32)
+
+    source = voicing[:, None] * source_voiced + noiselev[:, None] * noise
+    mag = amp[:, None] * source * env * 80.0
+    mag = np.maximum(mag, 1e-5)
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.T.astype(np.float32)

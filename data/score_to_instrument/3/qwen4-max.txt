@@ -1,0 +1,163 @@
+```python
+def draw():
+    sr = 16000
+    nfft = 1024
+    hop = 64
+    win = 400
+    nb = 513
+    T = 1390
+    df = sr / nfft
+
+    mag = np.zeros((nb, T), dtype=np.float64)
+    freqs = np.arange(nb, dtype=np.float64) * df
+
+    notes = [
+        (67, 0.025, 1.058, "clarinet"),
+        (79, 0.066, 0.759, "flute"),
+        (72, 0.078, 0.791, "oboe"),
+        (60, 0.095, 0.810, "bassoon"),
+        (76, 0.107, 0.738, "flute"),
+        (76, 0.738, 1.109, "flute"),
+        (79, 0.759, 1.128, "flute"),
+        (72, 0.790, 1.143, "oboe"),
+        (60, 0.810, 1.156, "bassoon"),
+        (64, 1.064, 1.261, "clarinet"),
+        (76, 1.110, 1.487, "flute"),
+        (79, 1.128, 1.544, "flute"),
+        (72, 1.143, 1.541, "oboe"),
+        (60, 1.155, 1.516, "bassoon"),
+        (64, 1.262, 1.503, "clarinet"),
+        (76, 1.486, 2.870, "flute"),
+        (64, 1.502, 2.841, "clarinet"),
+        (60, 1.517, 2.858, "bassoon"),
+        (72, 1.541, 2.817, "oboe"),
+        (79, 1.544, 2.919, "flute"),
+        (64, 2.841, 3.589, "clarinet"),
+        (72, 2.847, 3.509, "oboe"),
+        (60, 2.858, 3.654, "bassoon"),
+        (76, 2.870, 3.718, "flute"),
+        (79, 2.919, 3.485, "flute"),
+        (72, 3.532, 4.618, "oboe"),
+        (55, 4.269, 5.556, "bassoon"),
+        (62, 4.304, 5.531, "clarinet"),
+        (74, 4.629, 4.879, "oboe"),
+        (70, 4.902, 5.192, "oboe"),
+        (69, 5.191, 5.556, "oboe"),
+    ]
+
+    # base, harmonic profile, attack, release, vibrato depth, vibrato rate, noise
+    inst = {
+        "clarinet": (0.42,
+                     [1.00, 0.10, 0.60, 0.10, 0.38, 0.08, 0.22, 0.06,
+                      0.14, 0.05, 0.09, 0.04, 0.06, 0.03],
+                     0.022, 0.035, 0.0022, 5.2, 0.006),
+        "flute": (0.36,
+                  [1.00, 0.20, 0.07, 0.030, 0.015, 0.010, 0.006],
+                  0.045, 0.050, 0.0040, 5.6, 0.020),
+        "oboe": (0.30,
+                 [0.75, 1.00, 0.80, 0.62, 0.45, 0.32, 0.22, 0.16,
+                  0.11, 0.08, 0.05, 0.04],
+                 0.016, 0.030, 0.0050, 5.9, 0.008),
+        "bassoon": (0.38,
+                    [1.00, 0.55, 0.40, 0.22, 0.16, 0.11, 0.08, 0.06,
+                     0.04, 0.03, 0.02],
+                    0.034, 0.050, 0.0028, 4.8, 0.007),
+    }
+
+    offs = np.arange(-9, 10, dtype=np.float64)
+    scale = win / nfft
+
+    def kern(d):
+        u = d * scale
+        s = np.sinc(u)
+        den = 1.0 - u * u
+        ok = np.abs(den) > 1e-8
+        v = np.where(ok, s / np.where(ok, den, 1.0), 0.5)
+        return np.abs(v)
+
+    def hashn(a, b):
+        x = np.sin(a * 12.9898 + b * 78.233) * 43758.5453
+        return x - np.floor(x)
+
+    nshape = (0.60 * np.exp(-((freqs - 1800.0) / 1600.0) ** 2) +
+              0.40 * np.exp(-((freqs - 4200.0) / 2600.0) ** 2))
+
+    for idx in range(len(notes)):
+        p, on, off, ins = notes[idx]
+        base, prof, ta, tr, vd, vr, nzl = inst[ins]
+        f0 = 440.0 * (2.0 ** ((p - 69) / 12.0))
+
+        t0 = int(np.floor((on * sr - win) / hop))
+        t1 = int(np.ceil(((off + 0.22) * sr) / hop)) + 1
+        t0 = max(0, t0)
+        t1 = min(T, t1)
+        if t1 <= t0:
+            continue
+
+        fr = np.arange(t0, t1)
+        tc = (fr * hop + (win - 1) * 0.5) / sr
+        dt = tc - on
+        dur = max(off - on, 1e-3)
+
+        atk = np.clip(dt / ta, 0.0, 1.0) ** 0.8
+        rel = np.where(tc > off, np.exp(-np.maximum(tc - off, 0.0) / tr), 1.0)
+        sus = 1.0 - 0.12 * np.clip(dt / dur, 0.0, 1.0)
+        trem = 1.0 + 0.045 * np.sin(2.0 * np.pi * 4.3 * tc + idx * 1.7)
+        env = np.where(dt >= 0.0, atk * sus * rel * trem, 0.0)
+        env = np.where(rel < 0.005, 0.0, env)
+        if not np.any(env > 0.0):
+            continue
+
+        vramp = np.clip((dt - 0.12) / 0.25, 0.0, 1.0)
+        vib = vd * vramp * np.sin(2.0 * np.pi * vr * dt + idx * 0.9)
+        drift = 0.0006 * (hashn(fr * 0.037 + idx * 5.1, fr * 0.011) - 0.5)
+        fm = 1.0 + vib + drift
+
+        for hi in range(len(prof)):
+            h = hi + 1
+            ah = prof[hi]
+            if ah < 0.004:
+                continue
+            fh = f0 * h * fm
+            if np.min(fh) >= 7900.0:
+                continue
+            amp = base * ah * env
+            amp = amp * np.exp(-np.maximum(fh - 3500.0, 0.0) / 2600.0)
+            amp = amp * (1.0 + 0.07 * np.sin(2.0 * np.pi * (1.9 + 0.31 * h) * tc + h))
+            amp = np.where(fh < 7900.0, amp, 0.0)
+            if not np.any(amp > 1e-5):
+                continue
+
+            bp = fh / df
+            b0 = np.floor(bp).astype(np.int64)
+            bins = b0[:, None] + offs[None, :].astype(np.int64)
+            d = bins.astype(np.float64) - bp[:, None]
+            kv = kern(d) * (amp[:, None] * 100.0)
+
+            for j in range(offs.size):
+                b = bins[:, j]
+                m = (b >= 0) & (b < nb) & (amp > 1e-5)
+                if np.any(m):
+                    mag[b[m], fr[m]] += kv[m, j]
+
+        burst = 1.0 + 2.5 * np.exp(-np.maximum(dt, 0.0) / 0.018)
+        lv = (base * nzl * 100.0) * env[None, :] * burst[None, :] * nshape[:, None]
+        nn = hashn(freqs[:, None] * 0.731 + idx * 3.1, fr[None, :] * 0.517 + idx)
+        mag[:, fr] += lv * (0.25 + 0.75 * nn)
+
+    g = np.ones(T, dtype=np.float64)
+    g[0] = 0.0
+    g[1] = 0.35
+    g[2] = 0.75
+    g[-1] = 0.0
+    g[-2] = 0.25
+    g[-3] = 0.60
+    g[-4] = 0.85
+    mag = mag * g[None, :]
+
+    mag = np.where(np.isfinite(mag), mag, 0.0)
+    mag = np.maximum(mag, 0.0)
+    db = 20.0 * np.log10(np.maximum(mag, 1e-12) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)
+```

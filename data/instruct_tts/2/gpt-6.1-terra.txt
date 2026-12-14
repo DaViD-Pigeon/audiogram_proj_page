@@ -1,0 +1,128 @@
+def draw():
+    sr = 16000.0
+    hop = 64.0
+    freqs = np.arange(513) * (sr / 1024.0)
+
+    segments = [
+        (0.16, "sil", 0, 0, 0, 0),
+        (0.08, "v", 350, 850, 2250, 225),
+        (0.15, "v", 750, 1250, 2500, 230),
+        (0.13, "v", 400, 950, 2350, 195),
+        (0.06, "sil", 0, 0, 0, 0),
+        (0.09, "th", 0, 0, 0, 155),
+        (0.16, "v", 700, 1750, 2600, 160),
+        (0.07, "n", 350, 1400, 2500, 150),
+        (0.045, "stop", 0, 0, 0, 0),
+        (0.035, "burst", 0, 0, 0, 0),
+        (0.08, "v", 330, 2200, 2900, 150),
+        (0.13, "v", 320, 900, 2200, 140),
+        (0.12, "sil", 0, 0, 0, 0),
+        (0.075, "h", 0, 0, 0, 0),
+        (0.15, "v", 550, 1900, 2550, 175),
+        (0.10, "v", 350, 2250, 2900, 195),
+        (0.055, "sil", 0, 0, 0, 0),
+        (0.12, "v", 700, 1450, 2500, 170),
+        (0.10, "v", 400, 2100, 2750, 160),
+        (0.075, "n", 320, 1300, 2400, 150),
+        (0.11, "sh", 0, 0, 0, 0),
+        (0.14, "v", 450, 1250, 1700, 150),
+        (0.08, "v", 400, 1500, 1800, 145),
+        (0.065, "h", 0, 0, 0, 0),
+        (0.12, "v", 300, 2250, 2900, 155),
+        (0.06, "v", 350, 850, 2200, 145),
+        (0.11, "v", 450, 1050, 2300, 140),
+        (0.035, "stop", 0, 0, 0, 0),
+        (0.04, "burst", 0, 0, 0, 0),
+        (0.07, "v", 400, 1250, 2600, 145),
+        (0.12, "v", 700, 1500, 2500, 150),
+        (0.09, "v", 350, 2200, 2900, 145),
+        (0.04, "stop", 0, 0, 0, 0),
+        (0.04, "burst", 0, 0, 0, 0),
+        (0.075, "v", 330, 2200, 2900, 145),
+        (0.13, "v", 320, 900, 2200, 140),
+        (0.045, "stop", 0, 0, 0, 0),
+        (0.04, "burst", 0, 0, 0, 0),
+        (0.17, "v", 330, 850, 2200, 145),
+        (0.13, "v", 300, 900, 2200, 120),
+        (0.20, "sil", 0, 0, 0, 0)
+    ]
+
+    total = 0.0
+    for seg in segments:
+        total += seg[0]
+    frames = int(np.ceil(total * sr / hop)) + 1
+    out = np.full((513, frames), -80.0, dtype=np.float64)
+
+    starts = []
+    pos = 0.0
+    for seg in segments:
+        starts.append(pos)
+        pos += seg[0]
+
+    for j in range(frames):
+        t = j * hop / sr
+        idx = 0
+        while idx + 1 < len(segments) and t >= starts[idx] + segments[idx][0]:
+            idx += 1
+        dur, kind, f1, f2, f3, pitch = segments[idx]
+        u = (t - starts[idx]) / dur
+        u = np.clip(u, 0.0, 1.0)
+        if kind == "sil" or kind == "stop":
+            continue
+
+        if kind == "v" or kind == "n":
+            if idx > 0 and segments[idx - 1][1] in ("v", "n"):
+                prev = segments[idx - 1]
+                w = 0.5 * np.maximum(0.0, 1.0 - u / 0.35)
+                f1 = f1 * (1.0 - w) + prev[2] * w
+                f2 = f2 * (1.0 - w) + prev[3] * w
+                f3 = f3 * (1.0 - w) + prev[4] * w
+                pitch = pitch * (1.0 - w) + prev[5] * w
+            if idx + 1 < len(segments) and segments[idx + 1][1] in ("v", "n"):
+                nxt = segments[idx + 1]
+                w = 0.5 * np.maximum(0.0, (u - 0.65) / 0.35)
+                f1 = f1 * (1.0 - w) + nxt[2] * w
+                f2 = f2 * (1.0 - w) + nxt[3] * w
+                f3 = f3 * (1.0 - w) + nxt[4] * w
+                pitch = pitch * (1.0 - w) + nxt[5] * w
+            pitch = pitch * (1.0 + 0.012 * np.sin(2.0 * np.pi * 5.1 * t))
+            env = 0.08 + 0.85 * np.exp(-0.5 * ((freqs - f1) / 95.0) ** 2)
+            env += 0.65 * np.exp(-0.5 * ((freqs - f2) / 145.0) ** 2)
+            env += 0.38 * np.exp(-0.5 * ((freqs - f3) / 200.0) ** 2)
+            env += 0.12 * np.exp(-0.5 * ((freqs - 3500.0) / 400.0) ** 2)
+            env *= 1.0 / (1.0 + (freqs / 4200.0) ** 2)
+            if kind == "n":
+                env *= 0.45
+                env += 0.42 * np.exp(-0.5 * ((freqs - 280.0) / 90.0) ** 2)
+            harmonics = np.zeros_like(freqs)
+            for h in range(1, 65):
+                center = h * pitch
+                if center > 8000.0:
+                    break
+                width = 13.0 + 0.0015 * center
+                harmonics += np.exp(-0.5 * ((freqs - center) / width) ** 2)
+            fade = np.minimum(1.0, np.minimum((u + 0.04) / 0.18, (1.04 - u) / 0.18))
+            mag = 38.0 * env * harmonics * fade
+        else:
+            texture = 0.58 + 0.22 * np.sin(freqs * 0.037 + j * 1.73)
+            texture += 0.20 * np.sin(freqs * 0.091 - j * 0.83)
+            texture = np.maximum(0.08, texture)
+            if kind == "sh":
+                envelope = np.exp(-0.5 * ((freqs - 3900.0) / 1500.0) ** 2)
+                mag = 5.5 * envelope * texture
+            elif kind == "th":
+                envelope = np.exp(-0.5 * ((freqs - 4200.0) / 2200.0) ** 2)
+                mag = 2.8 * envelope * texture
+                for h in range(1, 15):
+                    mag += 0.7 * np.exp(-0.5 * ((freqs - h * pitch) / 18.0) ** 2)
+            elif kind == "h":
+                envelope = np.exp(-0.5 * ((freqs - 1800.0) / 1400.0) ** 2)
+                mag = 2.3 * envelope * texture
+            else:
+                envelope = np.exp(-0.5 * ((freqs - 3000.0) / 2000.0) ** 2)
+                mag = 8.0 * envelope * texture * np.exp(-3.0 * u)
+            mag *= np.minimum(1.0, np.minimum((u + 0.05) / 0.2, (1.05 - u) / 0.2))
+
+        out[:, j] = np.clip(20.0 * np.log10(np.maximum(mag, 0.01) / 100.0), -80.0, 0.0)
+
+    return out.astype(np.float32)

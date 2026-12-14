@@ -1,0 +1,205 @@
+def draw():
+    SR = 16000.0
+    NB = 513
+    T = 2501
+    DF = SR / 1024.0
+    DT = 64.0 / SR
+    M = np.zeros((NB, T))
+    binf = np.arange(NB) * DF
+    hsh1 = np.abs(np.sin(np.arange(NB) * 12.9898 + 78.233) * 43758.5453) % 1.0
+    hsh2 = np.abs(np.sin(np.arange(NB) * 5.4321 + 11.111) * 30117.7211) % 1.0
+
+    def fi(tsec):
+        i = int(round(tsec / DT))
+        return i if i > 0 else 0
+
+    def envl(dur, atk, rel, dec, sus):
+        n = max(2, int(round(dur / DT)))
+        k = np.arange(n) * DT
+        e = np.ones(n)
+        if atk > 1e-5:
+            e = e * np.clip(k / atk, 0.0, 1.0)
+        if dec > 1e-5:
+            e = e * (sus + (1.0 - sus) * np.exp(-k / dec))
+        nr = int(round(rel / DT))
+        if nr > 1:
+            nr = min(nr, n - 1)
+            r = np.linspace(0.0, 1.0, nr)
+            e[n - nr:] = e[n - nr:] * (0.5 + 0.5 * np.cos(np.pi * r))
+        return e
+
+    def tone(f0, t0, dur, amp, nh=10, tilt=0.85, atk=0.01, rel=0.12, dec=0.0, sus=1.0, br=0.0):
+        if f0 < 18.0:
+            return
+        i0 = fi(t0)
+        if i0 >= T:
+            return
+        n = min(max(2, int(round(dur / DT))), T - i0)
+        e = envl(dur, atk, rel, dec, sus)[:n]
+        for h in range(1, nh + 1):
+            f = f0 * h
+            if f > 7300.0:
+                break
+            b = f / DF
+            base = int(np.floor(b))
+            c = b - base
+            a = amp / (h ** tilt)
+            if br > 0.0:
+                a = a * (1.0 + br * np.exp(-0.5 * ((f - 1150.0) / 850.0) ** 2))
+            for off in range(-3, 4):
+                bi = base + off
+                if bi < 0 or bi >= NB:
+                    continue
+                w = np.exp(-0.5 * ((off - c) / 1.2) ** 2)
+                if w > 2e-3:
+                    M[bi, i0:i0 + n] += (a * w) * e
+
+    def glide(fseq, e, i0, amp, width=1.5):
+        if i0 >= T:
+            return
+        n = min(len(e), T - i0)
+        for j in range(n):
+            f = fseq[j]
+            if f < 20.0:
+                continue
+            b = f / DF
+            base = int(np.floor(b))
+            c = b - base
+            v = amp * e[j]
+            for off in range(-2, 3):
+                bi = base + off
+                if 0 <= bi < NB:
+                    M[bi, i0 + j] += v * np.exp(-0.5 * ((off - c) / width) ** 2)
+
+    def noisehit(t0, dur, amp, decay, lo, hi, tilt=1.0, pick=0.0):
+        i0 = fi(t0)
+        if i0 >= T:
+            return
+        n = min(max(2, int(round(dur / DT))), T - i0)
+        k = np.arange(n) * DT
+        e = (1.0 - np.exp(-k / 0.0025)) * np.exp(-k / decay)
+        f = np.maximum(binf, 1.0)
+        w = (1.0 / (1.0 + (lo / f) ** 2)) * (1.0 / (1.0 + (f / hi) ** 2))
+        w = w ** tilt
+        hv = hsh1 if pick < 0.5 else hsh2
+        w = w * (0.45 + 0.55 * hv)
+        M[:, i0:i0 + n] += np.outer(w, e) * amp
+
+    def bass_drum(t0, amp=1.0):
+        n = int(round(0.55 / DT))
+        k = np.arange(n) * DT
+        fd = 40.0 + 95.0 * np.exp(-k / 0.028)
+        e = (1.0 - np.exp(-k / 0.0035)) * np.exp(-k / 0.17)
+        glide(fd, e, fi(t0), 27.0 * amp)
+        glide(fd * 1.95, e * 0.30, fi(t0), 15.0 * amp, 1.3)
+        noisehit(t0, 0.10, 5.0 * amp, 0.018, 70.0, 3000.0, 0.8, 0.0)
+
+    def timpani(t0, f0, amp, dur=0.9):
+        tone(f0, t0, dur, 19.0 * amp, nh=7, tilt=1.05, atk=0.006, rel=0.35, dec=0.25, sus=0.28)
+        noisehit(t0, 0.10, 2.4 * amp, 0.022, 45.0, 1600.0, 1.0, 1.0)
+
+    def tom(t0, f0, amp):
+        n = int(round(0.40 / DT))
+        k = np.arange(n) * DT
+        fd = f0 * (1.0 + 0.45 * np.exp(-k / 0.05))
+        e = (1.0 - np.exp(-k / 0.003)) * np.exp(-k / 0.10)
+        glide(fd, e, fi(t0), 13.0 * amp, 1.4)
+        noisehit(t0, 0.07, 2.0 * amp, 0.014, 150.0, 3500.0, 1.0, 1.0)
+
+    def crash(t0, amp=1.0, dur=1.9, decay=0.55):
+        noisehit(t0, dur, 5.5 * amp, decay, 600.0, 7000.0, 0.7, 0.0)
+        noisehit(t0, dur * 0.6, 2.8 * amp, decay * 0.5, 1500.0, 7500.0, 0.6, 1.0)
+
+    def brass(t0, dur, chord, amp, atk=0.02, rel=0.14):
+        for f in chord:
+            tone(f, t0, dur, amp, nh=14, tilt=0.78, atk=atk, rel=rel, br=1.35)
+        tone(chord[0] * 0.5, t0, dur, amp * 1.15, nh=10, tilt=1.0, atk=atk, rel=rel, br=0.25)
+
+    def horn(t0, dur, f0, amp):
+        tone(f0, t0, dur, amp, nh=9, tilt=0.9, atk=0.06, rel=0.20, dec=0.5, sus=0.72, br=0.9)
+
+    Dm = [146.83, 174.61, 220.00, 293.66]
+    Bb = [116.54, 146.83, 174.61, 233.08]
+    Fc = [174.61, 220.00, 261.63, 349.23]
+    Cc = [130.81, 164.81, 196.00, 261.63]
+    Ac = [110.00, 138.59, 164.81, 220.00]
+
+    tone(73.42, 0.30, 1.90, 15.0, nh=8, tilt=0.9, atk=0.30, rel=0.30, dec=0.8, sus=0.55, br=0.35)
+    tone(110.00, 0.55, 1.60, 8.0, nh=6, tilt=0.9, atk=0.35, rel=0.30, dec=0.8, sus=0.50, br=0.30)
+    tone(146.83, 0.90, 1.20, 6.0, nh=6, tilt=0.9, atk=0.45, rel=0.30, dec=0.9, sus=0.45, br=0.30)
+
+    for i in range(8):
+        timpani(1.20 + i * 0.1125, 73.42, 0.25 + 0.10 * i, 0.45)
+
+    BEAT = 0.45
+    BAR = 4.0 * BEAT
+    bstart = [0.30 + i * BAR for i in range(6)]
+
+    pat = [(0.0, 1.0), (0.75, 0.45), (1.0, 0.60), (2.0, 0.85), (2.75, 0.50), (3.5, 0.45)]
+    for bar_i, inten in ((1, 0.85), (2, 0.95), (3, 1.05)):
+        tb = bstart[bar_i]
+        for ob, ac in pat:
+            bass_drum(tb + ob * BEAT, ac * inten)
+        tom(tb + 3.5 * BEAT, 110.0, 0.55 * inten)
+
+    bass_drum(7.50, 1.25)
+    bass_drum(8.40, 0.70)
+    timpani(7.50, 73.42, 1.15, 1.20)
+    tom(7.20, 98.0, 0.85)
+    tom(7.20 + 0.1125, 123.47, 0.80)
+
+    crash(2.10, 0.55, 1.4, 0.45)
+    crash(3.90, 0.70, 1.6, 0.50)
+    crash(5.70, 1.00, 2.0, 0.60)
+    crash(7.50, 1.20, 2.4, 0.70)
+
+    events = [
+        (2.10, 0.70, Dm, 15.0),
+        (2.55, 0.30, Dm, 9.0),
+        (2.85, 0.55, Bb, 12.5),
+        (3.30, 0.28, Bb, 8.5),
+        (3.60, 0.28, Cc, 10.0),
+        (3.90, 0.62, Fc, 14.0),
+        (4.35, 0.28, Fc, 9.0),
+        (4.65, 0.50, Cc, 12.0),
+        (5.10, 0.28, Cc, 8.5),
+        (5.40, 0.28, Dm, 11.0),
+        (5.70, 0.85, Dm, 19.0),
+        (6.30, 0.50, Bb, 13.5),
+        (6.75, 0.45, Cc, 13.0),
+        (7.20, 0.28, Ac, 14.0),
+        (7.50, 1.30, Dm, 21.0),
+        (8.40, 0.95, Dm, 11.0),
+    ]
+    for t0, dur, ch, amp in events:
+        brass(t0, dur, ch, amp)
+
+    for t0, dur, f0, amp in [
+        (3.90, 0.42, 440.00, 7.0),
+        (4.35, 0.42, 392.00, 6.5),
+        (4.80, 0.42, 349.23, 6.5),
+        (5.25, 0.40, 392.00, 6.0),
+        (5.70, 0.85, 587.33, 8.0),
+        (6.30, 0.40, 523.25, 7.0),
+        (6.75, 0.40, 466.16, 7.0),
+        (7.20, 0.28, 440.00, 7.5),
+        (7.50, 1.20, 587.33, 8.5),
+    ]:
+        horn(t0, dur, f0, amp)
+
+    for t0, dur, f0, amp in [
+        (5.70, 0.85, 73.42, 9.0),
+        (7.50, 1.30, 73.42, 11.0),
+        (8.40, 0.95, 73.42, 7.0),
+        (6.30, 0.50, 58.27, 6.0),
+        (6.75, 0.45, 65.41, 6.0),
+    ]:
+        tone(f0, t0, dur, amp, nh=8, tilt=1.1, atk=0.05, rel=0.20, br=0.2)
+
+    for t0, ac in [(2.10, 0.30), (2.775, 0.22), (3.45, 0.24), (4.125, 0.26),
+                   (4.80, 0.28), (5.475, 0.30), (6.30, 0.30), (6.975, 0.30)]:
+        tone(146.83, t0, 0.16, 4.0 + 2.0 * ac, nh=6, tilt=1.2, atk=0.01, rel=0.06, br=0.2)
+
+    db = 20.0 * np.log10(np.maximum(M, 1e-9) / 100.0)
+    np.clip(db, -80.0, 0.0, out=db)
+    return db

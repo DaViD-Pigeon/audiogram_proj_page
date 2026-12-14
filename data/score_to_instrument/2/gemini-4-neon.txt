@@ -1,0 +1,176 @@
+def _sax_harmonic_db(f, h):
+    base = -4.2 * np.log2(float(h))
+    roll = -18.0 * np.log10(1.0 + (f / 2300.0) ** 2.4)
+    f1 = 3.5 * np.exp(-0.5 * ((f - 520.0) / 180.0) ** 2)
+    f2 = 8.0 * np.exp(-0.5 * ((f - 1250.0) / 340.0) ** 2)
+    f3 = 5.5 * np.exp(-0.5 * ((f - 2450.0) / 480.0) ** 2)
+    hi_cut = -12.0 * (np.maximum(0.0, (f - 4500.0) / 2500.0) ** 1.5)
+    return base + roll + f1 + f2 + f3 + hi_cut
+
+
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    win_len = 400
+    hop = 64
+    n_bins = 513
+    n_frames = 1375
+
+    df = sr / n_fft
+    dt = hop / sr
+    win_ratio = float(win_len) / float(n_fft)
+
+    score = [
+        {"pitch": 71, "onset": 0.025, "offset": 0.177, "instrument": "saxophone"},
+        {"pitch": 72, "onset": 0.176, "offset": 0.315, "instrument": "saxophone"},
+        {"pitch": 74, "onset": 0.379, "offset": 0.571, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 0.634, "offset": 0.930, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 0.983, "offset": 1.825, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 1.865, "offset": 1.975, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 1.987, "offset": 2.167, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 2.173, "offset": 3.067, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 3.125, "offset": 3.241, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 3.275, "offset": 3.420, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 3.426, "offset": 3.815, "instrument": "saxophone"},
+        {"pitch": 74, "onset": 4.373, "offset": 4.623, "instrument": "saxophone"},
+        {"pitch": 74, "onset": 4.663, "offset": 4.936, "instrument": "saxophone"},
+        {"pitch": 76, "onset": 4.976, "offset": 5.098, "instrument": "saxophone"},
+        {"pitch": 78, "onset": 5.104, "offset": 5.238, "instrument": "saxophone"},
+        {"pitch": 79, "onset": 5.238, "offset": 5.469, "instrument": "saxophone"},
+    ]
+
+    vel_db_list = [
+        0.0, -0.5, 0.5, 0.0, 0.8, -1.2, -0.2, 0.8,
+        -1.2, -0.3, 0.3, 0.5, 0.7, -0.2, 0.2, 1.0,
+    ]
+
+    freqs = np.arange(n_bins, dtype=np.float64) * df
+    times = np.arange(n_frames, dtype=np.float64) * dt
+    power = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    k_grid = np.arange(n_bins, dtype=np.float64)[:, None]
+    t_grid = np.arange(n_frames, dtype=np.float64)[None, :]
+    z1 = np.sin(0.731 * k_grid + 1.193 * t_grid + 0.017 * k_grid * t_grid)
+    z2 = np.cos(1.419 * k_grid - 0.877 * t_grid + 0.023 * k_grid * t_grid)
+    z3 = np.sin(2.317 * k_grid + 1.931 * t_grid - 0.011 * k_grid * t_grid)
+    z4 = np.cos(0.413 * k_grid + 2.617 * t_grid + 0.031 * k_grid * t_grid)
+    tex = np.sqrt(0.5 * ((z1 + z3) ** 2 + (z2 + z4) ** 2))
+
+    breath_spec = (freqs / 1800.0) / (1.0 + (freqs / 2200.0) ** 2.2)
+    breath_spec = breath_spec * (
+        1.0
+        + 0.45 * np.exp(-0.5 * ((freqs - 1250.0) / 380.0) ** 2)
+        + 0.40 * np.exp(-0.5 * ((freqs - 2450.0) / 520.0) ** 2)
+    )
+    chiff_spec = ((freqs / 1600.0) ** 1.4) / (1.0 + (freqs / 2600.0) ** 2.8)
+
+    n_notes = len(score)
+    for idx, note in enumerate(score):
+        pitch = note["pitch"]
+        onset = note["onset"]
+        offset = note["offset"]
+        dur = offset - onset
+        vel_db = vel_db_list[idx]
+
+        prev_gap = (onset - score[idx - 1]["offset"]) if idx > 0 else 1.0
+        next_gap = (score[idx + 1]["onset"] - offset) if idx < n_notes - 1 else 1.0
+        is_legato_in = prev_gap <= 0.020
+        is_legato_out = next_gap <= 0.020
+
+        pre = 0.004
+        post = 0.004 if idx == n_notes - 1 else 0.005
+
+        t_att = min(0.018, 0.25 * dur) if is_legato_in else min(0.026, 0.28 * dur)
+        t_rel = min(0.020, 0.25 * dur) if is_legato_out else min(0.036, 0.30 * dur)
+
+        i0 = max(0, int(np.floor((onset - pre) / dt)))
+        i1 = min(n_frames, int(np.ceil((offset + post) / dt)) + 1)
+        if i0 >= i1:
+            continue
+
+        t_sub = times[i0:i1]
+        tau = t_sub - onset
+
+        x_att = np.clip((tau + pre) / (t_att + pre), 0.0, 1.0)
+        att = 0.5 * (1.0 - np.cos(np.pi * x_att))
+
+        x_rel = np.clip((offset + post - t_sub) / (t_rel + post), 0.0, 1.0)
+        rel = 0.5 * (1.0 - np.cos(np.pi * x_rel))
+
+        p = np.clip(tau / dur, 0.0, 1.0)
+        if dur > 0.35:
+            shape = 0.86 + 0.18 * np.sin(np.pi * (p ** 0.75))
+        else:
+            shape = 0.94 + 0.08 * np.sin(np.pi * p)
+
+        env = att * rel * shape
+
+        f0 = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+        if is_legato_in and idx > 0:
+            pitch_diff = pitch - score[idx - 1]["pitch"]
+            glide_cents = -np.sign(pitch_diff) * min(18.0, 5.0 * abs(pitch_diff))
+            scoop_cents = glide_cents * np.exp(-np.maximum(0.0, tau) / 0.012)
+        else:
+            scoop_cents = -11.0 * np.exp(-np.maximum(0.0, tau) / 0.016)
+
+        if dur > 0.32:
+            vib_rate = 5.3 + 0.15 * (idx % 3)
+            vib_on = np.clip((tau - 0.11) / 0.18, 0.0, 1.0)
+            vib_on = 0.5 * (1.0 - np.cos(np.pi * vib_on))
+            vib_off = np.clip((offset - t_sub) / 0.09, 0.0, 1.0)
+            vib_env = vib_on * vib_off
+            vib_phase = 2.0 * np.pi * vib_rate * np.maximum(0.0, tau - 0.11)
+            vib_cents = 18.0 * vib_env * np.sin(vib_phase)
+            tremolo_db = 0.7 * vib_env * np.sin(vib_phase + 0.5)
+        else:
+            vib_cents = 0.0
+            tremolo_db = 0.0
+
+        f0_t = f0 * (2.0 ** ((scoop_cents + vib_cents) / 1200.0))
+
+        h = 1
+        while h * f0 < 7850.0:
+            fh_t = h * f0_t
+            kc_t = fh_t / df
+            k_lo = max(0, int(np.floor(np.min(kc_t) - 13.0)))
+            k_hi = min(n_bins, int(np.ceil(np.max(kc_t) + 13.0)) + 1)
+            if k_lo < k_hi:
+                delay_h = min(0.014, 0.0018 * (h - 1))
+                x_att_h = np.clip((tau + pre - delay_h) / (t_att + pre), 0.0, 1.0)
+                att_h = 0.5 * (1.0 - np.cos(np.pi * x_att_h))
+                exp_h = 1.0 + 0.065 * min(h - 1, 9)
+                env_h = (att_h * rel * shape) ** exp_h
+
+                amp_db_t = -18.5 + vel_db + tremolo_db + _sax_harmonic_db(fh_t, h)
+                amp_t = (10.0 ** (amp_db_t / 20.0)) * env_h
+
+                k_vec = np.arange(k_lo, k_hi, dtype=np.float64)[:, None]
+                u = (k_vec - kc_t[None, :]) * win_ratio
+                mask = np.abs(u) < 5.0
+                w = np.where(
+                    mask,
+                    np.abs(np.sinc(u) + 0.5 * np.sinc(u - 1.0) + 0.5 * np.sinc(u + 1.0)),
+                    0.0,
+                )
+                power[k_lo:k_hi, i0:i1] += (w * amp_t[None, :]) ** 2
+            h += 1
+
+        vel_lin = 10.0 ** (vel_db / 20.0)
+        breath_amp = 0.0014 * vel_lin * env
+        breath_mag = breath_spec[:, None] * breath_amp[None, :] * tex[:, i0:i1]
+        power[:, i0:i1] += breath_mag ** 2
+
+        if not is_legato_in:
+            chiff_ramp = np.clip((tau + pre) / 0.005, 0.0, 1.0)
+            chiff_env = (
+                np.exp(-0.5 * ((tau - 0.005) / 0.007) ** 2)
+                * chiff_ramp
+                * (tau <= 0.032)
+            )
+            chiff_amp = 0.0038 * vel_lin * chiff_env
+            chiff_mag = chiff_spec[:, None] * chiff_amp[None, :] * tex[:, i0:i1]
+            power[:, i0:i1] += chiff_mag ** 2
+
+    mag = 100.0 * np.sqrt(power)
+    spec_db = 20.0 * np.log10(np.maximum(mag, 1e-10) / 100.0)
+    return np.clip(spec_db, -80.0, 0.0)

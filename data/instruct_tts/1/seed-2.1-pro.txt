@@ -1,0 +1,329 @@
+def draw():
+    fs = 16000
+    nfft = 1024
+    hop = 64
+    n_bins = 513
+
+    segments = []
+
+    def add(label, dur, p0, p1):
+        segments.append((label, dur, p0, p1))
+
+    add("SIL", 25, 100, 100)
+
+    add("AE", 24, 112, 106)
+    add("N", 12, 106, 100)
+    add("DCL", 6, 100, 98)
+    add("D", 3, 98, 98)
+    add("SEP", 2, 100, 100)
+
+    add("PCL", 9, 100, 100)
+    add("P", 4, 100, 100)
+    add("PASP", 4, 108, 118)
+    add("UH", 16, 128, 120)
+    add("L", 14, 120, 110)
+    add("SEP", 2, 110, 112)
+
+    add("Y", 8, 116, 118)
+    add("AO", 12, 118, 108)
+    add("R", 14, 108, 102)
+    add("SEP", 2, 102, 104)
+
+    add("PCL", 8, 104, 104)
+    add("P", 4, 104, 104)
+    add("PASP", 3, 112, 120)
+    add("OW", 20, 124, 114)
+    add("L", 10, 114, 110)
+    add("KCL", 7, 110, 108)
+    add("K_POL", 5, 108, 108)
+    add("AX", 12, 106, 102)
+
+    add("DCL", 7, 102, 100)
+    add("D", 3, 100, 100)
+    add("AA", 18, 110, 106)
+    add("TCL", 7, 106, 104)
+    add("T", 4, 104, 104)
+    add("IH", 14, 104, 100)
+    add("DCL", 7, 100, 98)
+    add("D", 3, 98, 98)
+    add("SEP", 2, 98, 100)
+
+    add("KCL", 9, 100, 100)
+    add("K_KEY", 5, 100, 100)
+    add("IY", 22, 120, 116)
+    add("S", 18, 116, 110)
+    add("TCL", 6, 110, 108)
+    add("T", 3, 108, 108)
+    add("ER", 22, 108, 100)
+    add("SEP", 3, 100, 102)
+
+    add("AW", 28, 110, 100)
+    add("TCL", 9, 100, 98)
+    add("T", 4, 98, 98)
+    add("SEP", 3, 98, 96)
+
+    add("AH", 9, 96, 96)
+    add("V", 10, 96, 94)
+    add("SEP", 1, 94, 94)
+
+    add("DH", 10, 94, 94)
+    add("AX", 8, 94, 92)
+    add("SEP", 1, 92, 96)
+
+    add("F", 12, 100, 104)
+    add("AY", 24, 116, 102)
+    add("ER", 18, 100, 88)
+    add("SIL", 32, 88, 88)
+
+    add("Y", 8, 124, 130)
+    add("UW", 30, 132, 124)
+    add("SIL", 45, 120, 120)
+
+    add("N", 12, 110, 112)
+    add("IY", 24, 114, 104)
+    add("DCL", 8, 102, 100)
+    add("D", 3, 100, 100)
+    add("SEP", 2, 100, 98)
+
+    add("AX", 10, 96, 94)
+    add("SEP", 1, 94, 96)
+
+    add("PCL", 9, 96, 96)
+    add("P", 4, 96, 96)
+    add("PASP", 4, 100, 106)
+    add("AA2", 22, 108, 100)
+    add("R", 12, 100, 94)
+    add("TCL", 8, 94, 92)
+    add("T", 3, 92, 92)
+    add("N", 14, 92, 90)
+    add("ER", 22, 90, 84)
+    add("SIL", 35, 84, 84)
+
+    T = 0
+    for seg in segments:
+        T += seg[1]
+
+    f = np.arange(n_bins, dtype=np.float64) * (fs / nfft)
+
+    traj = dict()
+    traj["AE"] = ((780.0, 1700.0, 2500.0), (680.0, 1550.0, 2450.0))
+    traj["N"] = ((260.0, 1300.0, 2500.0), (260.0, 1300.0, 2500.0))
+    traj["UH"] = ((450.0, 1100.0, 2300.0), (420.0, 1000.0, 2300.0))
+    traj["L"] = ((380.0, 1000.0, 2700.0), (360.0, 1000.0, 2700.0))
+    traj["Y"] = ((320.0, 2000.0, 2800.0), (300.0, 2100.0, 2900.0))
+    traj["AO"] = ((600.0, 900.0, 2400.0), (560.0, 950.0, 2350.0))
+    traj["R"] = ((360.0, 1300.0, 1650.0), (340.0, 1300.0, 1600.0))
+    traj["OW"] = ((500.0, 900.0, 2400.0), (370.0, 1100.0, 2500.0))
+    traj["AX"] = ((500.0, 1500.0, 2500.0), (480.0, 1400.0, 2500.0))
+    traj["AA"] = ((750.0, 1300.0, 2400.0), (700.0, 1200.0, 2400.0))
+    traj["IH"] = ((430.0, 1900.0, 2600.0), (400.0, 1800.0, 2600.0))
+    traj["IY"] = ((310.0, 2250.0, 3000.0), (300.0, 2200.0, 3000.0))
+    traj["ER"] = ((450.0, 1350.0, 1700.0), (420.0, 1300.0, 1600.0))
+    traj["AW"] = ((720.0, 1300.0, 2400.0), (380.0, 850.0, 2400.0))
+    traj["AH"] = ((640.0, 1200.0, 2500.0), (600.0, 1150.0, 2500.0))
+    traj["V"] = ((420.0, 1100.0, 2400.0), (400.0, 1050.0, 2400.0))
+    traj["DH"] = ((340.0, 1900.0, 2800.0), (320.0, 1900.0, 2800.0))
+    traj["AY"] = ((760.0, 1450.0, 2500.0), (320.0, 2050.0, 2900.0))
+    traj["UW"] = ((340.0, 900.0, 2200.0), (300.0, 800.0, 2200.0))
+    traj["AA2"] = ((740.0, 1200.0, 2400.0), (700.0, 1100.0, 2400.0))
+
+    vamp = dict()
+    vamp["AE"] = 42.0
+    vamp["N"] = 32.0
+    vamp["UH"] = 52.0
+    vamp["L"] = 38.0
+    vamp["Y"] = 34.0
+    vamp["AO"] = 40.0
+    vamp["R"] = 36.0
+    vamp["OW"] = 48.0
+    vamp["AX"] = 30.0
+    vamp["AA"] = 46.0
+    vamp["IH"] = 38.0
+    vamp["IY"] = 48.0
+    vamp["ER"] = 36.0
+    vamp["AW"] = 48.0
+    vamp["AH"] = 32.0
+    vamp["V"] = 18.0
+    vamp["DH"] = 18.0
+    vamp["AY"] = 52.0
+    vamp["UW"] = 50.0
+    vamp["AA2"] = 50.0
+
+    noise_params = dict()
+    noise_params["P"] = (6.5, "p", 1.0)
+    noise_params["PASP"] = (2.5, "asp", 2.0)
+    noise_params["K_POL"] = (6.5, "kpol", 3.0)
+    noise_params["K_KEY"] = (8.0, "kkey", 4.0)
+    noise_params["T"] = (10.0, "t", 5.0)
+    noise_params["D"] = (3.5, "d", 6.0)
+    noise_params["S"] = (9.0, "s", 7.0)
+    noise_params["F"] = (2.0, "f", 8.0)
+    noise_params["V"] = (1.0, "v", 9.0)
+    noise_params["DH"] = (2.0, "dh", 10.0)
+
+    def seg_gain(label, j, dur):
+        if label in ("SIL", "SEP", "PCL", "KCL", "DCL", "TCL"):
+            return 0.0
+        if label in ("S", "F", "V", "DH"):
+            return min(1.0, (j + 1.0) / 4.0) * min(1.0, (dur - j) / 4.0)
+        if label in ("P", "K_POL", "K_KEY", "T", "D"):
+            return float(np.exp(-0.65 * j))
+        if label == "PASP":
+            return 0.85 * min(1.0, (j + 1.0) / 2.0) * min(1.0, (dur - j) / 3.0)
+        return min(1.0, (j + 1.0) / 3.0) * min(1.0, (dur - j) / 3.0)
+
+    def formant_envelope(freq, f1, f2, f3, kind):
+        e = np.full_like(freq, 0.32)
+        if kind == "vowel":
+            e = e + 2.10 * np.exp(-((freq - f1) ** 2) / (2.0 * 105.0 ** 2))
+            e = e + 1.35 * np.exp(-((freq - f2) ** 2) / (2.0 * 130.0 ** 2))
+            e = e + 0.75 * np.exp(-((freq - f3) ** 2) / (2.0 * 190.0 ** 2))
+        elif kind == "vfric":
+            e = np.full_like(freq, 0.18)
+            e = e + 1.10 * np.exp(-((freq - f1) ** 2) / (2.0 * 100.0 ** 2))
+            e = e + 0.55 * np.exp(-((freq - f2) ** 2) / (2.0 * 140.0 ** 2))
+            e = e + 0.15 * np.exp(-((freq - f3) ** 2) / (2.0 * 220.0 ** 2))
+        elif kind == "glide":
+            e = np.full_like(freq, 0.30)
+            e = e + 1.50 * np.exp(-((freq - f1) ** 2) / (2.0 * 110.0 ** 2))
+            e = e + 1.15 * np.exp(-((freq - f2) ** 2) / (2.0 * 140.0 ** 2))
+            e = e + 0.60 * np.exp(-((freq - f3) ** 2) / (2.0 * 200.0 ** 2))
+        elif kind == "nasal":
+            e = np.full_like(freq, 0.25)
+            e = e + 1.00 * np.exp(-((freq - f1) ** 2) / (2.0 * 120.0 ** 2))
+            e = e + 0.60 * np.exp(-((freq - f2) ** 2) / (2.0 * 150.0 ** 2))
+            e = e + 0.40 * np.exp(-((freq - f3) ** 2) / (2.0 * 220.0 ** 2))
+            e = e - 0.45 * np.exp(-((freq - 850.0) ** 2) / (2.0 * 170.0 ** 2))
+            e = np.maximum(e, 0.10)
+        elif kind == "l":
+            e = np.full_like(freq, 0.30)
+            e = e + 1.30 * np.exp(-((freq - f1) ** 2) / (2.0 * 110.0 ** 2))
+            e = e + 0.80 * np.exp(-((freq - f2) ** 2) / (2.0 * 130.0 ** 2))
+            e = e + 0.50 * np.exp(-((freq - f3) ** 2) / (2.0 * 200.0 ** 2))
+        elif kind == "r":
+            e = np.full_like(freq, 0.30)
+            e = e + 1.30 * np.exp(-((freq - f1) ** 2) / (2.0 * 110.0 ** 2))
+            e = e + 0.90 * np.exp(-((freq - f2) ** 2) / (2.0 * 130.0 ** 2))
+            e = e + 1.15 * np.exp(-((freq - f3) ** 2) / (2.0 * 170.0 ** 2))
+        return e
+
+    def friction_shape(freq, typ):
+        if typ == "s":
+            x = 0.10 + 1.10 / (1.0 + np.exp(-(freq - 3300.0) / 450.0))
+            x = x + 0.70 * np.exp(-((freq - 6800.0) ** 2) / (2.0 * 1100.0 ** 2))
+        elif typ == "f":
+            x = 0.12 + 0.90 * np.exp(-((freq - 1500.0) ** 2) / (2.0 * 1200.0 ** 2))
+            x = x + 0.12 / (1.0 + np.exp(-(freq - 4500.0) / 800.0))
+        elif typ == "v":
+            x = 0.08 + 0.80 * np.exp(-((freq - 1100.0) ** 2) / (2.0 * 800.0 ** 2))
+        elif typ == "dh":
+            x = 0.12 + 0.80 / (1.0 + np.exp(-(freq - 2600.0) / 700.0))
+            x = x + 0.40 * np.exp(-((freq - 5800.0) ** 2) / (2.0 * 1700.0 ** 2))
+        elif typ == "p":
+            x = 0.08 + 1.00 * np.exp(-((freq - 1700.0) ** 2) / (2.0 * 1200.0 ** 2))
+            x = x + 0.15 / (1.0 + np.exp(-(freq - 4000.0) / 800.0))
+        elif typ == "asp":
+            x = 0.12 + 0.80 * np.exp(-((freq - 2800.0) ** 2) / (2.0 * 1700.0 ** 2))
+        elif typ == "kpol":
+            x = 0.08 + 1.00 * np.exp(-((freq - 2500.0) ** 2) / (2.0 * 1300.0 ** 2))
+        elif typ == "kkey":
+            x = 0.08 + 1.00 * np.exp(-((freq - 3600.0) ** 2) / (2.0 * 1300.0 ** 2))
+            x = x + 0.25 * np.exp(-((freq - 6500.0) ** 2) / (2.0 * 1000.0 ** 2))
+        elif typ == "t":
+            x = 0.12 + 1.00 * np.exp(-((freq - 5500.0) ** 2) / (2.0 * 1700.0 ** 2))
+            x = x + 0.35 * np.exp(-((freq - 3000.0) ** 2) / (2.0 * 1000.0 ** 2))
+        elif typ == "d":
+            x = 0.08 + 0.80 * np.exp(-((freq - 2200.0) ** 2) / (2.0 * 1400.0 ** 2))
+        else:
+            x = np.zeros_like(freq)
+        return x
+
+    def noise_texture(k, t, seed):
+        v = k * 12.9898 + t * 78.233 + seed * 43.127
+        h = np.mod(np.sin(v) * 43758.5453123, 1.0)
+        return 0.40 + 0.60 * h
+
+    mag = np.zeros((n_bins, T), dtype=np.float64)
+    cursor = 0
+
+    for seg in segments:
+        label, dur, p0, p1 = seg
+        start = cursor
+        end = start + dur
+
+        if label in vamp:
+            start_formants, end_formants = traj[label]
+            if label == "N":
+                kind = "nasal"
+            elif label == "L":
+                kind = "l"
+            elif label == "R":
+                kind = "r"
+            elif label == "Y":
+                kind = "glide"
+            elif label == "V" or label == "DH":
+                kind = "vfric"
+            else:
+                kind = "vowel"
+
+            for j in range(dur):
+                frac = (j + 0.5) / float(dur)
+                f0 = p0 + (p1 - p0) * frac
+                f0 = f0 + 1.1 * np.sin(2.0 * np.pi * 4.3 * (start + j) * hop / fs)
+                if f0 < 75.0:
+                    f0 = 75.0
+                if f0 > 170.0:
+                    f0 = 170.0
+
+                f1 = start_formants[0] + (end_formants[0] - start_formants[0]) * frac
+                f2 = start_formants[1] + (end_formants[1] - start_formants[1]) * frac
+                f3 = start_formants[2] + (end_formants[2] - start_formants[2]) * frac
+
+                nmax = int(np.floor(7800.0 / f0))
+                n = np.arange(1, nmax + 1, dtype=np.float64)
+                hf = n * f0
+                source = vamp[label] * np.power(n, -0.65)
+                env = formant_envelope(f, f1, f2, f3, kind)
+                delta = f[:, None] - hf[None, :]
+                lines = source[None, :] * np.exp(-0.5 * (delta / 26.0) ** 2)
+                comp = np.sum(lines, axis=1) * env
+                g = seg_gain(label, j, dur)
+                mag[:, start + j] = mag[:, start + j] + g * comp
+
+        if label == "DCL":
+            for j in range(dur):
+                frac = (j + 0.5) / float(dur)
+                f0 = p0 + (p1 - p0) * frac
+                f0 = f0 + 0.8 * np.sin(2.0 * np.pi * 4.0 * (start + j) * hop / fs)
+                if f0 < 75.0:
+                    f0 = 75.0
+                if f0 > 170.0:
+                    f0 = 170.0
+
+                nmax = int(np.floor(650.0 / f0))
+                n = np.arange(1, nmax + 1, dtype=np.float64)
+                hf = n * f0
+                source = 4.0 * np.power(n, -0.40)
+                env = 0.12 + 0.75 * np.exp(-((f - 230.0) ** 2) / (2.0 * 170.0 ** 2))
+                delta = f[:, None] - hf[None, :]
+                lines = source[None, :] * np.exp(-0.5 * (delta / 26.0) ** 2)
+                comp = np.sum(lines, axis=1) * env
+                g = 0.90 * min(1.0, (j + 1.0) / 2.0) * min(1.0, (dur - j) / 2.0)
+                mag[:, start + j] = mag[:, start + j] + g * comp
+
+        if label in noise_params:
+            amp, typ, seed = noise_params[label]
+            g = np.array([seg_gain(label, j, dur) for j in range(dur)], dtype=np.float64)
+            k_idx = np.arange(n_bins, dtype=np.float64)[:, None]
+            t_idx = np.arange(start, end, dtype=np.float64)[None, :]
+            texture = noise_texture(k_idx, t_idx, seed)
+            shape = friction_shape(f, typ)[:, None]
+            mag[:, start:end] = mag[:, start:end] + amp * shape * texture * g[None, :]
+
+        cursor = end
+
+    floor = 1.0e-12
+    db = 20.0 * np.log10(np.maximum(mag, floor) / 100.0)
+    db = np.where(mag > 0.0, db, -80.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)

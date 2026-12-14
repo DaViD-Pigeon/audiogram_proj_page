@@ -1,0 +1,124 @@
+def draw():
+    F = 513
+    T = 1210
+    fs = 16000.0
+    nfft = 1024.0
+    hop = 64.0
+    k = np.arange(F, dtype=np.float64).reshape(F, 1)
+    n = np.arange(T, dtype=np.float64).reshape(1, T)
+    f = k * (fs / nfft)
+    t = n * (hop / fs)
+    pi2 = 2.0 * np.pi
+    bk = np.floor(k / 2.0)
+    bn = np.floor(n / 3.0)
+    sk = np.floor(k / 7.0)
+    sn = np.floor(n / 11.0)
+
+    def smoothstep(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def db_to_mag(db):
+        return 100.0 * np.power(10.0, db / 20.0)
+
+    def env_db(e):
+        return 20.0 * np.log10(np.maximum(e, 1.0e-4))
+
+    def hash01(aa, bb, cc, ki=None, ni=None):
+        if ki is None:
+            ki = k
+        if ni is None:
+            ni = n
+        x = (12.9898 + aa) * ki + (78.233 + bb) * ni + cc * np.sin(0.071 * ki + 0.043 * ni + aa + bb)
+        y = np.sin(x) * 43758.5453123
+        return y - np.floor(y)
+
+    def burst(t0, atk, dec, strength):
+        x = t - t0
+        rise = smoothstep(x / atk)
+        fall = np.exp(-np.maximum(x - atk, 0.0) / dec)
+        e = strength * rise * fall
+        e = np.where((x >= 0.0) & (x < atk + 6.0 * dec), e, 0.0)
+        return e, (e > 1.0e-4)
+
+    fine = 6.0 * (hash01(0.0, 0.0, 1.3, bk, bn) - 0.5)
+    fine += 2.0 * (hash01(3.1, 8.7, 0.6, k, n) - 0.5)
+    coarse = 2.0 * (hash01(10.0, 2.0, 0.35, sk, sn) - 0.5)
+
+    hp = 1.0 - np.exp(-f / 420.0)
+    hiss_shape = -80.0 + 45.0 * hp
+    hiss_shape += 7.0 * np.exp(-((f - 3200.0) / 2200.0) ** 2)
+    hiss_shape -= 5.0 * (f / 8000.0) ** 2
+    resonances = 2.2 * np.exp(-((f - 900.0) / 140.0) ** 2)
+    resonances += 1.6 * np.exp(-((f - 1750.0) / 220.0) ** 2)
+    resonances += 1.3 * np.exp(-((f - 4300.0) / 450.0) ** 2)
+    flow = 1.7 * np.sin(pi2 * 2.9 * t + 0.0011 * f)
+    flow += 1.1 * np.sin(pi2 * 6.7 * t - 0.0007 * f + 0.9)
+    flow += 0.7 * np.sin(pi2 * 12.1 * t + 0.0020 * f + 2.1)
+    hiss_db = hiss_shape + resonances + flow + fine + coarse
+
+    attack = smoothstep((t - 0.36) / 0.38)
+    close_start = 4.02
+    close_end_h = 4.25 + 0.11 * np.exp(-f / 1000.0)
+    decay_h = 1.0 - smoothstep((t - close_start) / (close_end_h - close_start))
+    env_h = attack * decay_h
+    hiss_mag = np.where(env_h > 1.0e-4, db_to_mag(hiss_db + env_db(env_h)), 0.0)
+
+    low_shape = -46.0
+    low_shape += 7.0 * np.exp(-((f - 220.0) / 150.0) ** 2)
+    low_shape += 4.0 * np.exp(-((f - 480.0) / 220.0) ** 2)
+    low_shape -= 14.0 * (1.0 - np.exp(-f / 600.0))
+    low_shape -= 50.0 * (f / (f + 1800.0)) ** 4
+    wander = 250.0 + 80.0 * np.sin(pi2 * 0.8 * t + 0.4) + 35.0 * np.sin(pi2 * 2.3 * t)
+    low_res = 4.5 * np.exp(-((f - wander) / 85.0) ** 2)
+    low_res += 2.3 * np.exp(-((f - 2.0 * wander) / 140.0) ** 2)
+    gurgle = 2.5 * np.sin(pi2 * 1.6 * t + 0.003 * f + 1.1)
+    gurgle += 1.8 * np.sin(pi2 * 4.4 * t - 0.0014 * f)
+    gurgle += 0.9 * np.sin(pi2 * 9.3 * t + 0.0009 * f + 2.0)
+    low_db = low_shape + low_res + gurgle + 0.35 * fine + 0.4 * coarse
+
+    attack_l = smoothstep((t - 0.36) / 0.43)
+    close_end_l = 4.34 + 0.12 * np.exp(-f / 500.0)
+    decay_l = 1.0 - smoothstep((t - close_start) / (close_end_l - close_start))
+    env_l = attack_l * decay_l
+    low_mag = np.where(env_l > 1.0e-4, db_to_mag(low_db + env_db(env_l)), 0.0)
+
+    spatter = 4.0 * (hash01(5.7, 1.9, 0.8, bk, bn) - 0.5) + 0.5 * coarse
+    splash_shape = -24.0
+    splash_shape += 3.5 * np.exp(-((f - 2000.0) / 1300.0) ** 2)
+    splash_shape -= 5.0 * (f / 8000.0) ** 1.6
+    splash_shape -= 8.0 * np.exp(-f / 180.0)
+    splash_shape += spatter
+
+    events = [
+        (0.61, 0.010, 0.055, 0.75),
+        (0.98, 0.005, 0.035, 0.38),
+        (1.36, 0.006, 0.050, 0.55),
+        (1.84, 0.004, 0.032, 0.30),
+        (2.23, 0.008, 0.065, 0.68),
+        (2.69, 0.005, 0.040, 0.42),
+        (3.12, 0.006, 0.048, 0.50),
+        (3.58, 0.004, 0.030, 0.32),
+        (3.91, 0.007, 0.055, 0.62),
+        (4.43, 0.003, 0.025, 0.34),
+        (4.54, 0.003, 0.015, 0.20),
+    ]
+    splash_mag2 = np.zeros((F, T), dtype=np.float64)
+    for t0, atk, dec, strength in events:
+        e, g = burst(t0, atk, dec, strength)
+        m = db_to_mag(splash_shape + env_db(e))
+        splash_mag2 += np.where(g, m * m, 0.0)
+
+    clunk_shape = -30.0
+    clunk_shape += 12.0 * np.exp(-((f - 170.0) / 130.0) ** 2)
+    clunk_shape += 5.0 * np.exp(-((f - 750.0) / 350.0) ** 2)
+    clunk_shape -= 7.0 * (f / 8000.0) ** 2
+    clunk_shape += 0.5 * spatter
+    e, g = burst(0.37, 0.006, 0.045, 0.75)
+    clunk_mag = np.where(g, db_to_mag(clunk_shape + env_db(e)), 0.0)
+
+    total = np.sqrt(hiss_mag * hiss_mag + low_mag * low_mag + splash_mag2 + clunk_mag * clunk_mag)
+    out = 20.0 * np.log10(np.maximum(total, 0.01) / 100.0)
+    silence = (t < 0.34) | (t > 4.64)
+    out = np.where(silence, -80.0, out)
+    return np.clip(out, -80.0, 0.0)

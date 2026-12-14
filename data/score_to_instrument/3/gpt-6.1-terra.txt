@@ -1,0 +1,74 @@
+def draw():
+    grid = np.full((513, 1390), -80.0)
+    power = np.zeros((513, 1390))
+    times = np.arange(1390) * 0.004
+    freqs = np.arange(513) * 15.625
+
+    notes = [
+        (67, 0.025, 1.058, "clarinet"),
+        (79, 0.066, 0.759, "flute"),
+        (72, 0.078, 0.791, "oboe"),
+        (60, 0.095, 0.810, "bassoon"),
+        (76, 0.107, 0.738, "flute"),
+        (76, 0.738, 1.109, "flute"),
+        (79, 0.759, 1.128, "flute"),
+        (72, 0.790, 1.143, "oboe"),
+        (60, 0.810, 1.156, "bassoon"),
+        (64, 1.064, 1.261, "clarinet"),
+        (76, 1.110, 1.487, "flute"),
+        (79, 1.128, 1.544, "flute"),
+        (72, 1.143, 1.541, "oboe"),
+        (60, 1.155, 1.516, "bassoon"),
+        (64, 1.262, 1.503, "clarinet"),
+        (76, 1.486, 2.870, "flute"),
+        (64, 1.502, 2.841, "clarinet"),
+        (60, 1.517, 2.858, "bassoon"),
+        (72, 1.541, 2.817, "oboe"),
+        (79, 1.544, 2.919, "flute"),
+        (64, 2.841, 3.589, "clarinet"),
+        (72, 2.847, 3.509, "oboe"),
+        (60, 2.858, 3.654, "bassoon"),
+        (76, 2.870, 3.718, "flute"),
+        (79, 2.919, 3.485, "flute"),
+        (72, 3.532, 4.618, "oboe"),
+        (55, 4.269, 5.556, "bassoon"),
+        (62, 4.304, 5.531, "clarinet"),
+        (74, 4.629, 4.879, "oboe"),
+        (70, 4.902, 5.192, "oboe"),
+        (69, 5.191, 5.556, "oboe"),
+    ]
+
+    profiles = {
+        "flute": (23.0, [1.0, 0.25, 0.08, 0.035, 0.015, 0.008]),
+        "clarinet": (20.0, [1.0, 0.12, 0.55, 0.09, 0.30, 0.06, 0.16, 0.045, 0.08, 0.025, 0.04]),
+        "oboe": (16.0, [1.0, 0.72, 0.48, 0.29, 0.18, 0.11, 0.07, 0.04, 0.025]),
+        "bassoon": (19.0, [1.0, 0.62, 0.38, 0.25, 0.16, 0.10, 0.065, 0.04, 0.025, 0.015]),
+    }
+
+    for pitch, onset, offset, instrument in notes:
+        amplitude, harmonics = profiles[instrument]
+        start = max(0, int((onset - 0.02) / 0.004))
+        end = min(1390, int((offset + 0.02) / 0.004) + 1)
+        t = times[start:end]
+        attack = 0.035 if instrument == "flute" else 0.025
+        release = 0.045
+        env = np.clip((t - onset + 0.008) / attack, 0.0, 1.0)
+        env *= np.clip((offset - t) / release, 0.0, 1.0)
+        env *= 0.97 + 0.03 * np.sin(2.0 * np.pi * 4.7 * (t - onset))
+        f0 = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+        vibrato = 0.0015 * np.sin(2.0 * np.pi * 5.1 * (t - onset))
+        vibrato *= np.clip((t - onset - 0.12) / 0.25, 0.0, 1.0)
+
+        for h in range(1, len(harmonics) + 1):
+            center = f0 * h * (1.0 + vibrato)
+            if f0 * h > 7900.0:
+                break
+            low = max(0, int((f0 * h - 150.0) / 15.625))
+            high = min(513, int((f0 * h + 150.0) / 15.625) + 1)
+            x = (freqs[low:high, np.newaxis] - center[np.newaxis, :]) * 0.025
+            lobe = np.abs(np.sinc(x) + 0.5 * np.sinc(x - 1.0) + 0.5 * np.sinc(x + 1.0))
+            contribution = amplitude * harmonics[h - 1] * lobe * env[np.newaxis, :]
+            power[low:high, start:end] += contribution * contribution
+
+    grid[:] = np.clip(20.0 * np.log10(np.maximum(np.sqrt(power), 0.01) / 100.0), -80.0, 0.0)
+    return grid

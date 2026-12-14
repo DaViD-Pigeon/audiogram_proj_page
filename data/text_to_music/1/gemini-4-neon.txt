@@ -1,0 +1,358 @@
+def draw():
+    T = 2501
+    F = 513
+    df = 15.625
+    bins_all = np.arange(F, dtype=np.float64)
+    power = np.zeros((F, T), dtype=np.float64)
+
+    def hann_lobe(dk):
+        x = dk * (400.0 / 1024.0)
+        mask = np.abs(x) < 2.0
+        out = np.zeros_like(x, dtype=np.float64)
+        xm = x[mask]
+        out[mask] = np.sinc(xm) + 0.5 * np.sinc(xm - 1.0) + 0.5 * np.sinc(xm + 1.0)
+        return np.maximum(out, 0.0)
+
+    def add_partial(t0, freqs_t, amps_t):
+        n_t = len(freqs_t)
+        t_start = max(0, int(t0))
+        t_end = min(T, int(t0) + n_t)
+        if t_start >= t_end:
+            return
+        s0 = t_start - int(t0)
+        s1 = s0 + (t_end - t_start)
+        f_seg = freqs_t[s0:s1]
+        a_seg = amps_t[s0:s1]
+        k_c = f_seg / df
+        k_lo = int(np.floor(np.min(k_c))) - 6
+        k_hi = int(np.ceil(np.max(k_c))) + 7
+        if k_hi <= 0 or k_lo >= F:
+            return
+        k0 = max(0, k_lo)
+        k1 = min(F, k_hi)
+        dk = bins_all[k0:k1, None] - k_c[None, :]
+        mag = hann_lobe(dk) * a_seg[None, :]
+        power[k0:k1, t_start:t_end] += mag * mag
+
+    def make_speckle(k0, k1, t_start, t_end, seed):
+        k_grid = np.arange(k0 - 1, k1 + 1, dtype=np.float64)[:, None]
+        t_grid = np.arange(t_start - 1, t_end + 1, dtype=np.float64)[None, :]
+        raw = np.sin(k_grid * 12.9898 + t_grid * 78.233 + seed * 37.719) * 43758.5453
+        u = raw - np.floor(raw)
+        r = np.sqrt(-np.log(np.maximum(u, 0.015)))
+        rt = 0.25 * r[:, :-2] + 0.50 * r[:, 1:-1] + 0.25 * r[:, 2:]
+        rtf = 0.20 * rt[:-2, :] + 0.60 * rt[1:-1, :] + 0.20 * rt[2:, :]
+        return np.clip(0.95 + 1.85 * (rtf - 0.88), 0.15, 2.2)
+
+    def add_kick(t0, amp, seed):
+        n_t = 92
+        t = np.arange(n_t, dtype=np.float64)
+        f0_t = 48.0 + 135.0 * np.exp(-t / 4.2) + 8.0 * np.exp(-t / 28.0)
+        att = 1.0 - np.exp(-t / 0.7)
+        a1 = amp * 46.0 * att * np.exp(-t / 34.0)
+        a2 = amp * 8.5 * att * np.exp(-t / 10.0)
+        add_partial(t0, f0_t, a1)
+        add_partial(t0, f0_t * 2.0, a2)
+
+        c_len = 10
+        t_start = max(0, int(t0))
+        t_end = min(T, int(t0) + c_len)
+        if t_start < t_end:
+            s0 = t_start - int(t0)
+            s1 = s0 + (t_end - t_start)
+            tc = np.arange(c_len, dtype=np.float64)[s0:s1]
+            k0, k1 = 14, 115
+            fc = bins_all[k0:k1] * df
+            env_f = np.exp(-0.5 * ((fc - 680.0) / 420.0) ** 2)
+            env_t = (1.0 - np.exp(-tc / 0.5)) * np.exp(-tc / 2.2)
+            sp = make_speckle(k0, k1, t_start, t_end, seed)
+            mag = (amp * 3.4) * env_f[:, None] * env_t[None, :] * sp
+            power[k0:k1, t_start:t_end] += mag * mag
+
+    def add_clap(t0, amp, tail_frames, seed):
+        n_t = int(14 + tail_frames * 3.6)
+        t_start = max(0, int(t0))
+        t_end = min(T, int(t0) + n_t)
+        if t_start >= t_end:
+            return
+        s0 = t_start - int(t0)
+        s1 = s0 + (t_end - t_start)
+        t = np.arange(n_t, dtype=np.float64)[s0:s1]
+
+        env_t = np.zeros_like(t)
+        slaps = ((0.0, 0.78), (2.7, 0.92), (5.4, 0.86), (8.1, 1.00))
+        for off, a_s in slaps:
+            dt = t - off
+            slap = np.where(dt >= 0.0, (1.0 - np.exp(-np.maximum(dt, 0.0) / 0.55)) * np.exp(-np.maximum(dt, 0.0) / 2.1), 0.0)
+            env_t += a_s * slap
+
+        dt_tail = t - 8.0
+        tail = np.where(dt_tail >= 0.0, (1.0 - np.exp(-np.maximum(dt_tail, 0.0) / 2.0)) * np.exp(-np.maximum(dt_tail, 0.0) / tail_frames), 0.0)
+        env_t = env_t + 0.44 * tail
+
+        k0, k1 = 26, 455
+        f_seg = bins_all[k0:k1] * df
+        hp = 1.0 / (1.0 + (680.0 / np.maximum(f_seg, 1.0)) ** 4)
+        lp = 1.0 / (1.0 + (f_seg / 4900.0) ** 3)
+        formant = (
+            0.42
+            + 0.98 * np.exp(-0.5 * ((f_seg - 1160.0) / 310.0) ** 2)
+            + 0.82 * np.exp(-0.5 * ((f_seg - 2280.0) / 660.0) ** 2)
+            + 0.36 * np.exp(-0.5 * ((f_seg - 3650.0) / 820.0) ** 2)
+        )
+        env_f = hp * lp * formant
+        damp = np.exp(-np.maximum(t[None, :] - 8.0, 0.0) * (f_seg[:, None] / 125000.0))
+        sp = make_speckle(k0, k1, t_start, t_end, seed)
+        mag = (amp * 9.5) * env_f[:, None] * env_t[None, :] * damp * sp
+        power[k0:k1, t_start:t_end] += mag * mag
+
+    def add_hihat(t0, amp, decay_frames, seed):
+        n_t = int(decay_frames * 4.0 + 8)
+        t_start = max(0, int(t0))
+        t_end = min(T, int(t0) + n_t)
+        if t_start >= t_end:
+            return
+        s0 = t_start - int(t0)
+        s1 = s0 + (t_end - t_start)
+        t = np.arange(n_t, dtype=np.float64)[s0:s1]
+        env_t = (1.0 - np.exp(-t / 0.6)) * np.exp(-t / decay_frames)
+
+        k0, k1 = 250, 511
+        f_seg = bins_all[k0:k1] * df
+        hp = 1.0 / (1.0 + (4400.0 / np.maximum(f_seg, 1.0)) ** 5)
+        lp = 1.0 / (1.0 + (f_seg / 7750.0) ** 8)
+        metal = (
+            0.55
+            + 0.65 * np.exp(-0.5 * ((f_seg - 4860.0) / 140.0) ** 2)
+            + 0.70 * np.exp(-0.5 * ((f_seg - 5610.0) / 160.0) ** 2)
+            + 0.68 * np.exp(-0.5 * ((f_seg - 6390.0) / 170.0) ** 2)
+            + 0.58 * np.exp(-0.5 * ((f_seg - 7140.0) / 180.0) ** 2)
+        )
+        env_f = hp * lp * metal
+        sp = make_speckle(k0, k1, t_start, t_end, seed)
+        mag = (amp * 3.6) * env_f[:, None] * env_t[None, :] * sp
+        power[k0:k1, t_start:t_end] += mag * mag
+
+    def add_bass_note(t0, freq, dur_frames, accent, bar_open):
+        n_t = int(dur_frames + 18)
+        t = np.arange(n_t, dtype=np.float64)
+        att = 1.0 - np.exp(-t / 1.4)
+        dec = np.exp(-t / (dur_frames * 0.95 + 10.0))
+        rel = np.where(t > dur_frames, np.exp(-(t - dur_frames) / 3.8), 1.0)
+        amp_env = att * dec * rel * (0.76 + 0.30 * accent)
+
+        fc_base = 240.0 + 340.0 * bar_open
+        fc_peak = fc_base + (500.0 + 620.0 * accent)
+        fc_t = fc_base + (fc_peak - fc_base) * np.exp(-t / 14.0)
+        pitch_settle = 1.0 + 0.008 * np.exp(-t / 2.0)
+
+        for h in range(1, 15):
+            fh = freq * h
+            if fh >= 7600.0:
+                break
+            w_saw = 1.0 / (h ** 0.85)
+            ratio = fh / fc_t
+            lpf = 1.0 / np.sqrt((1.0 - ratio * ratio) ** 2 + (ratio / 2.2) ** 2)
+            a_h = 26.0 * w_saw * lpf * amp_env
+            add_partial(t0, fh * pitch_settle, a_h)
+
+    def add_pluck_note(t0, freq, amp):
+        n_t = 58
+        t = np.arange(n_t, dtype=np.float64)
+        att = 1.0 - np.exp(-t / 1.1)
+
+        partials = (
+            (1.0, 1.00, 22.0),
+            (2.0, 0.16, 10.0),
+            (3.0, 0.44, 15.0),
+            (5.0, 0.23, 10.0),
+            (7.0, 0.10, 7.0),
+            (2.414, 0.24, 6.5),
+        )
+        for mult, weight, tau in partials:
+            fh = freq * mult
+            if fh >= 7600.0:
+                continue
+            f_t = np.full(n_t, fh, dtype=np.float64)
+            a_t = (amp * 15.5 * weight) * att * np.exp(-t / tau)
+            add_partial(t0, f_t, a_t)
+
+    def add_lead_gesture(t0, f_start, f_end, dur_frames, glide_center, glide_width, amp, vib_depth):
+        n_t = int(dur_frames + 22)
+        t = np.arange(n_t, dtype=np.float64)
+        g = 1.0 / (1.0 + np.exp(-(t - glide_center) / glide_width))
+        f_base = f_start + (f_end - f_start) * g
+        vib_env = 1.0 - np.exp(-t / 18.0)
+        vib = 1.0 + vib_depth * vib_env * np.sin(2.0 * np.pi * 5.6 * (t * 0.004))
+        f_t = f_base * vib
+
+        att = 1.0 - np.exp(-t / 3.8)
+        rel = np.where(t > dur_frames, np.exp(-(t - dur_frames) / 6.5), 1.0)
+        trem = 0.88 + 0.12 * np.sin(2.0 * np.pi * 3.2 * (t * 0.004))
+        amp_env = att * rel * trem
+
+        fc_t = 1050.0 + 380.0 * np.sin(2.0 * np.pi * 0.85 * ((t + t0) * 0.004))
+        for h in range(1, 7):
+            fh_t = f_t * h
+            if np.min(fh_t) >= 7600.0:
+                break
+            formant = 0.42 + 0.95 * np.exp(-0.5 * ((fh_t - fc_t) / 480.0) ** 2)
+            a_h = (amp * 12.2 / (h ** 0.95)) * formant * amp_env
+            add_partial(t0, fh_t, a_h)
+
+    def add_bleep(t0, f_start, f_end, dur_frames, amp, bend_tau=10.0):
+        n_t = int(dur_frames + 14)
+        t = np.arange(n_t, dtype=np.float64)
+        f_t = f_end + (f_start - f_end) * np.exp(-t / bend_tau)
+        att = 1.0 - np.exp(-t / 0.9)
+        dec = np.exp(-t / (dur_frames * 0.65 + 4.0))
+        rel = np.where(t > dur_frames, np.exp(-(t - dur_frames) / 3.5), 1.0)
+        env = att * dec * rel
+
+        for h, w, d_mult in ((1, 1.0, 1.0), (2, 0.28, 0.7), (3, 0.12, 0.5)):
+            fh_t = f_t * h
+            if np.min(fh_t) >= 7600.0:
+                continue
+            a_h = (amp * 10.5 * w) * env * np.exp(-t * (1.0 - d_mult) / 20.0)
+            add_partial(t0, fh_t, a_h)
+
+    start_frame = 90
+    step = 32
+
+    # 1. Electro Kick (4 bars + final downbeat)
+    for bar in range(4):
+        k_steps = [0, 6, 10]
+        if bar in (0, 2):
+            k_steps.append(14)
+        elif bar == 3:
+            k_steps.append(13)
+        for s_in_bar in k_steps:
+            idx = bar * 16 + s_in_bar
+            t0 = start_frame + idx * step
+            amp = 1.0 if s_in_bar in (0, 10) else 0.86
+            add_kick(t0, amp, seed=1.1 + idx * 0.37)
+
+    # 2. Prominent Electro Handclaps (backbeats + syncopated fills)
+    for bar in range(4):
+        c_events = [(4, 1.00, 32.0), (12, 1.05, 34.0)]
+        if bar == 0:
+            c_events.append((15, 0.48, 18.0))
+        elif bar == 1:
+            c_events.extend([(14, 0.66, 20.0), (15, 0.52, 18.0)])
+        elif bar == 2:
+            c_events.extend([(7, 0.56, 20.0), (15, 0.64, 22.0)])
+        elif bar == 3:
+            c_events.extend([(7, 0.52, 18.0), (14, 0.76, 22.0), (15, 0.88, 26.0)])
+        for s_in_bar, amp, tail in c_events:
+            idx = bar * 16 + s_in_bar
+            t0 = start_frame + idx * step
+            add_clap(t0, amp, tail, seed=10.3 + idx * 0.73)
+
+    # 3. Crisp Metallic Electro Hi-Hats
+    for bar in range(4):
+        for s_in_bar in range(16):
+            idx = bar * 16 + s_in_bar
+            t0 = start_frame + idx * step
+            is_open = (s_in_bar == 14 and bar in (0, 2)) or (s_in_bar == 6 and bar == 3)
+            if is_open:
+                add_hihat(t0, 0.92, 30.0, seed=40.7 + idx * 0.51)
+            else:
+                if s_in_bar % 4 == 2:
+                    amp = 0.78
+                elif s_in_bar % 2 == 0:
+                    amp = 0.52
+                else:
+                    amp = 0.34 if bar >= 1 else 0.22
+                add_hihat(t0, amp, 7.5, seed=40.7 + idx * 0.51)
+
+    # 4. Synth Loop 1: Repetitive Acid-Electro Bass Ostinato (D Phrygian)
+    bass_pattern = (
+        (0, 73.42, 1.35, 1.00),
+        (2, 73.42, 0.90, 0.65),
+        (3, 87.31, 1.10, 0.85),
+        (5, 73.42, 0.90, 0.60),
+        (6, 77.78, 1.30, 0.95),
+        (8, 73.42, 1.20, 0.90),
+        (10, 110.00, 1.00, 0.85),
+        (11, 98.00, 0.90, 0.70),
+        (12, 87.31, 1.30, 0.90),
+        (14, 77.78, 1.15, 0.82),
+    )
+    for bar in range(4):
+        bar_open = bar / 3.0
+        for s_in_bar, freq, dur_s, acc in bass_pattern:
+            idx = bar * 16 + s_in_bar
+            t0 = start_frame + idx * step
+            add_bass_note(t0, freq, dur_s * step, acc, bar_open)
+
+    # 5. Synth Loop 2: Experimental Polymetric 5-Step Pluck Cycle
+    pluck_cycle = (293.66, 440.00, 622.25, 349.23, 466.16)
+    for idx in range(64):
+        freq = pluck_cycle[idx % 5]
+        if idx < 16:
+            gain = 0.30 + 0.36 * (idx / 16.0)
+        elif idx < 32:
+            gain = 0.82
+        elif idx < 48:
+            gain = 0.94
+        else:
+            gain = 1.00
+        accent = 1.12 if (idx % 5 == 0) else 0.92
+        t0 = start_frame + idx * step
+        add_pluck_note(t0, freq, gain * accent)
+
+    # 6. Synth Loop 3: Experimental 12-Step Gliding Modular Lead (Starts Bar 2, 4 cycles)
+    cycle_gains = (0.74, 0.94, 1.00, 1.06)
+    for c_idx in range(4):
+        c_step = 16 + c_idx * 12
+        t_base = start_frame + c_step * step
+        cg = cycle_gains[c_idx]
+        add_lead_gesture(t_base, 440.00, 466.16, 4.1 * step, 2.0 * step, 12.0, cg * 0.95, 0.0065)
+        add_lead_gesture(t_base + int(5.0 * step), 392.00, 349.23, 3.1 * step, 1.5 * step, 10.0, cg * 0.88, 0.0055)
+        add_lead_gesture(t_base + int(9.0 * step), 622.25, 587.33, 2.2 * step, 0.9 * step, 7.0, cg * 0.82, 0.0040)
+
+    # 7. Synth Loop 4: High Experimental Modular Bleep / Chord Loop (Starts Bar 3, 8-step cycle)
+    for h_idx in range(4):
+        h_step = 32 + h_idx * 8
+        t_base = start_frame + h_step * step
+        g_b = 0.85 if h_idx < 2 else 1.02
+
+        add_bleep(t_base, 587.33, 587.33, 2.1 * step, g_b * 0.90)
+        add_bleep(t_base, 880.00, 880.00, 2.1 * step, g_b * 0.72)
+        add_bleep(t_base + 3 * step, 587.33, 587.33, 1.5 * step, g_b * 0.30)
+        add_bleep(t_base + 3 * step, 880.00, 880.00, 1.5 * step, g_b * 0.24)
+
+        add_bleep(t_base + 3 * step, 1244.51, 1174.66, 1.4 * step, g_b * 0.78, bend_tau=8.0)
+
+        add_bleep(t_base + 6 * step, 698.46, 698.46, 1.7 * step, g_b * 0.82)
+        add_bleep(t_base + 6 * step, 1046.50, 1046.50, 1.7 * step, g_b * 0.64)
+
+    # 8. Clean Musical Resolution on Bar 5 Downbeat (step 64) + Smooth Tail
+    t_end_hit = start_frame + 64 * step
+    add_kick(t_end_hit, 1.00, seed=99.1)
+    add_clap(t_end_hit, 0.86, 46.0, seed=105.7)
+    add_hihat(t_end_hit, 0.80, 34.0, seed=111.3)
+    add_bass_note(t_end_hit, 73.42, 130.0, 0.90, 0.55)
+    add_pluck_note(t_end_hit, 293.66, 0.95)
+    add_pluck_note(t_end_hit, 440.00, 0.75)
+
+    n_res = 200
+    t_res = np.arange(n_res, dtype=np.float64)
+    res_att = 1.0 - np.exp(-t_res / 3.0)
+    res_dec = np.exp(-t_res / 62.0)
+    for freq_r, amp_r in ((293.66, 9.5), (349.23, 8.0), (440.00, 8.8), (587.33, 7.5), (880.00, 5.2)):
+        for h, hw in ((1, 1.0), (2, 0.30), (3, 0.14)):
+            fh = freq_r * h
+            if fh < 7600.0:
+                add_partial(t_end_hit, np.full(n_res, fh, dtype=np.float64), (amp_r * hw) * res_att * (res_dec ** (0.7 + 0.3 * h)))
+
+    # Smooth trailing fade to guarantee clean trailing silence
+    fade_s, fade_e = 2310, 2385
+    fade_win = 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, fade_e - fade_s)))
+    power[:, fade_s:fade_e] *= (fade_win * fade_win)[None, :]
+    power[:, fade_e:] = 0.0
+    power[:, :75] = 0.0
+
+    mag = np.sqrt(np.maximum(power, 0.0))
+    db = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return np.clip(db, -80.0, 0.0)

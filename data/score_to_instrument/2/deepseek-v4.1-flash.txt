@@ -1,0 +1,127 @@
+def draw():
+    F = 513
+    T = 1375
+    sr = 16000.0
+    hop = 64.0
+    fps = sr / hop
+    bin_hz = sr / 1024.0
+
+    grid = np.full((F, T), -80.0, dtype=np.float64)
+    M = np.zeros((F, T), dtype=np.float64)
+
+    score = (
+        (71, 0.025, 0.177),
+        (72, 0.176, 0.315),
+        (74, 0.379, 0.571),
+        (71, 0.634, 0.930),
+        (69, 0.983, 1.825),
+        (67, 1.865, 1.975),
+        (71, 1.987, 2.167),
+        (69, 2.173, 3.067),
+        (67, 3.125, 3.241),
+        (71, 3.275, 3.420),
+        (69, 3.426, 3.815),
+        (74, 4.373, 4.623),
+        (74, 4.663, 4.936),
+        (76, 4.976, 5.098),
+        (78, 5.104, 5.238),
+        (79, 5.238, 5.469),
+    )
+
+    for pitch, onset, offset in score:
+        f0 = 440.0 * np.power(2.0, (pitch - 69.0) / 12.0)
+        n0 = int(np.floor(onset * fps))
+        n1 = int(np.ceil(offset * fps))
+        if n0 < 0:
+            n0 = 0
+        if n1 > T:
+            n1 = T
+        if n1 <= n0:
+            continue
+
+        H = int(np.floor(7600.0 / f0))
+        if H < 1:
+            H = 1
+        if H > 36:
+            H = 36
+
+        hs = np.arange(1.0, H + 1.0)
+        fhs = f0 * hs
+
+        form = (
+            0.22
+            + 1.20 * np.exp(-np.power((fhs - 1350.0) / 650.0, 2.0))
+            + 0.85 * np.exp(-np.power((fhs - 2700.0) / 950.0, 2.0))
+            + 0.65 * np.exp(-np.power((fhs - 520.0) / 420.0, 2.0))
+            + 0.18 * np.exp(-np.power((fhs - 4200.0) / 1400.0, 2.0))
+        )
+
+        w = form / np.power(hs, 0.65)
+        w = w + 0.35 * np.exp(-np.power((fhs - 260.0) / 180.0, 2.0)) / hs
+        wsum = np.sum(w)
+        if wsum > 0.0:
+            w = w / wsum
+        else:
+            w = np.full(H, 1.0 / H, dtype=np.float64)
+
+        A = 185.0 - 3.5 * (pitch - 67)
+        if A < 95.0:
+            A = 95.0
+
+        dur = offset - onset
+        attack = 0.012
+        release = 0.030
+        if attack > 0.25 * dur:
+            attack = 0.25 * dur
+        if release > 0.30 * dur:
+            release = 0.30 * dur
+        if attack < 0.002:
+            attack = 0.002
+        if release < 0.003:
+            release = 0.003
+
+        vib_rate = 5.0 + 0.15 * ((pitch - 60) % 7)
+        vib_depth = 0.0035
+        if dur < 0.16:
+            vib_depth = 0.0018
+        phase = 0.7 * pitch
+
+        for n in range(n0, n1):
+            t = (n + 0.5) / fps
+            if t <= onset or t >= offset:
+                continue
+
+            att = (t - onset) / attack
+            rel = (offset - t) / release
+            g = att
+            if rel < g:
+                g = rel
+            if g > 1.0:
+                g = 1.0
+            if g <= 0.0:
+                continue
+            g = g * g * (3.0 - 2.0 * g)
+
+            mod = 0.90 + 0.10 * np.sin(2.0 * np.pi * vib_rate * (t - onset) + phase)
+            vib = vib_depth * np.sin(2.0 * np.pi * vib_rate * (t - onset) + 0.3 * phase)
+
+            for idx in range(H):
+                fh = fhs[idx] * (1.0 + vib)
+                if fh <= 20.0 or fh >= 7900.0:
+                    continue
+
+                center = fh / bin_hz
+                amp = A * w[idx] * g * mod
+                kc = int(np.floor(center))
+
+                for d in range(-3, 4):
+                    k = kc + d
+                    if k < 0 or k >= F:
+                        continue
+                    dd = (k - center) / 0.85
+                    M[k, n] += amp * np.exp(-0.5 * dd * dd)
+
+    M = np.clip(M, 0.0, 100.0)
+    grid = 20.0 * np.log10(np.maximum(M / 100.0, 0.0001))
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

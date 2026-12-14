@@ -1,0 +1,157 @@
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    n_bins = 513
+    freqs = np.arange(n_bins, dtype=np.float64) * (sr / n_fft)
+    lead = 40
+    trail = 60
+    segs = []
+
+    def add_seg(dur, kind, f0a=0.0, f0b=0.0, fa=None, fb=None, amp=1.0, center=0.0, band=0.0):
+        s = dict()
+        s["dur"] = dur
+        s["kind"] = kind
+        s["f0a"] = f0a
+        s["f0b"] = f0b
+        s["fa"] = fa
+        s["fb"] = fb
+        s["amp"] = amp
+        s["center"] = center
+        s["band"] = band
+        segs.append(s)
+
+    add_seg(8, "voiced", 190.0, 180.0, [300.0, 700.0, 2200.0], None, 0.65)
+    add_seg(50, "diph", 210.0, 150.0, [760.0, 1200.0, 2500.0], [450.0, 900.0, 2300.0], 1.0)
+    add_seg(18, "pause")
+
+    add_seg(16, "fric", 0.0, 0.0, None, None, 0.55, 5500.0, 1500.0)
+    add_seg(32, "voiced", 145.0, 135.0, [700.0, 1700.0, 2500.0], None, 1.0)
+    add_seg(18, "nasal", 135.0, 125.0, [250.0, 1000.0, 2300.0], None, 0.75)
+    add_seg(16, "stop", 0.0, 0.0, None, None, 0.55, 2500.0, 1800.0)
+    add_seg(10, "voiced", 135.0, 130.0, [300.0, 2200.0, 3000.0], None, 0.62)
+    add_seg(30, "voiced", 130.0, 120.0, [350.0, 800.0, 2300.0], None, 0.95)
+    add_seg(24, "pause")
+
+    add_seg(12, "breath", 0.0, 0.0, [500.0, 1500.0, 2500.0], None, 0.40)
+    add_seg(42, "diph", 170.0, 200.0, [500.0, 2000.0, 2600.0], [400.0, 2400.0, 3000.0], 1.0)
+    add_seg(14, "pause")
+
+    add_seg(40, "diph", 160.0, 140.0, [800.0, 1200.0, 2500.0], [400.0, 2200.0, 3000.0], 1.0)
+    add_seg(20, "nasal", 140.0, 130.0, [250.0, 1000.0, 2200.0], None, 0.78)
+    add_seg(22, "fric", 0.0, 0.0, None, None, 0.70, 3600.0, 1200.0)
+    add_seg(38, "voiced", 140.0, 125.0, [500.0, 1400.0, 1800.0], None, 0.95)
+    add_seg(10, "breath", 0.0, 0.0, [400.0, 1800.0, 2600.0], None, 0.35)
+    add_seg(24, "voiced", 145.0, 135.0, [300.0, 2300.0, 3000.0], None, 0.95)
+    add_seg(10, "voiced", 130.0, 125.0, [300.0, 600.0, 2200.0], None, 0.60)
+    add_seg(24, "voiced", 125.0, 115.0, [450.0, 900.0, 2300.0], None, 0.90)
+    add_seg(14, "stop", 0.0, 0.0, None, None, 0.50, 2000.0, 1800.0)
+    add_seg(12, "voiced", 130.0, 125.0, [350.0, 1200.0, 2600.0], None, 0.65)
+    add_seg(32, "diph", 140.0, 120.0, [800.0, 1200.0, 2500.0], [400.0, 2200.0, 3000.0], 1.0)
+    add_seg(16, "stop", 0.0, 0.0, None, None, 0.52, 2500.0, 1800.0)
+    add_seg(10, "voiced", 130.0, 125.0, [300.0, 2200.0, 3000.0], None, 0.60)
+    add_seg(28, "voiced", 125.0, 110.0, [350.0, 800.0, 2300.0], None, 0.90)
+    add_seg(16, "stop", 0.0, 0.0, None, None, 0.52, 3000.0, 1800.0)
+    add_seg(34, "voiced", 120.0, 105.0, [350.0, 800.0, 2300.0], None, 0.95)
+
+    T = lead + trail
+    for s in segs:
+        T += s["dur"]
+    if T < 200:
+        T = 200
+    if T > 1500:
+        T = 1500
+
+    mag = np.full((n_bins, T), 0.01, dtype=np.float64)
+    cursor = lead
+
+    for s in segs:
+        dur = s["dur"]
+        kind = s["kind"]
+        for i in range(dur):
+            frame = cursor + i
+            if frame < 0 or frame >= T:
+                continue
+            if dur > 1:
+                pos = i / (dur - 1.0)
+            else:
+                pos = 0.5
+            env = np.sin(np.pi * pos)
+            if env < 0.02:
+                env = 0.02
+
+            if kind == "voiced" or kind == "diph" or kind == "nasal":
+                amp = s["amp"] * (0.35 + 0.65 * env)
+                f0 = s["f0a"] * (1.0 - pos) + s["f0b"] * pos
+                if f0 < 70.0:
+                    f0 = 70.0
+                fa = s["fa"]
+                if s["fb"] is None:
+                    f1 = fa[0]
+                    f2 = fa[1]
+                    f3 = fa[2]
+                else:
+                    fb = s["fb"]
+                    f1 = fa[0] * (1.0 - pos) + fb[0] * pos
+                    f2 = fa[1] * (1.0 - pos) + fb[1] * pos
+                    f3 = fa[2] * (1.0 - pos) + fb[2] * pos
+                hmax = int(np.floor(7600.0 / f0))
+                if hmax > 70:
+                    hmax = 70
+                if hmax < 1:
+                    hmax = 1
+                for h in range(1, hmax + 1):
+                    hf = h * f0
+                    if hf > 7900.0:
+                        break
+                    e = 0.06
+                    e += 1.00 * np.exp(-0.5 * ((hf - f1) / 100.0) ** 2)
+                    e += 0.60 * np.exp(-0.5 * ((hf - f2) / 150.0) ** 2)
+                    e += 0.32 * np.exp(-0.5 * ((hf - f3) / 220.0) ** 2)
+                    harm = 60.0 * amp * e / (h ** 0.70)
+                    mag[:, frame] += harm * np.exp(-0.5 * ((freqs - hf) / 20.0) ** 2)
+
+            elif kind == "fric":
+                amp = s["amp"] * (0.35 + 0.65 * env)
+                center = s["center"]
+                band = s["band"]
+                tex = 0.5 + 0.5 * np.sin(freqs * 0.013 + frame * 0.71) * np.sin(freqs * 0.0047 - frame * 0.37)
+                shape = np.exp(-0.5 * ((freqs - center) / band) ** 2)
+                shape += 0.35 * np.exp(-0.5 * ((freqs - center * 1.35) / (band * 1.20)) ** 2)
+                shape += 0.15 * (freqs / 8000.0)
+                mag[:, frame] += 20.0 * amp * tex * shape
+
+            elif kind == "breath":
+                amp = s["amp"] * (0.30 + 0.70 * env)
+                fa = s["fa"]
+                f1 = fa[0]
+                f2 = fa[1]
+                f3 = fa[2]
+                tex = 0.45 + 0.55 * np.sin(freqs * 0.019 + frame * 0.90) * np.sin(freqs * 0.0061 - frame * 0.40)
+                shape = 0.20 + 1.00 * np.exp(-0.5 * ((freqs - f1) / 180.0) ** 2)
+                shape += 0.60 * np.exp(-0.5 * ((freqs - f2) / 260.0) ** 2)
+                shape += 0.35 * np.exp(-0.5 * ((freqs - f3) / 420.0) ** 2)
+                mag[:, frame] += 9.0 * amp * tex * shape
+
+            elif kind == "stop":
+                if pos >= 0.45:
+                    bp = (pos - 0.45) / 0.55
+                    amp = s["amp"] * ((1.0 - bp) ** 1.4)
+                    center = s["center"]
+                    band = s["band"]
+                    tex = 0.5 + 0.5 * np.sin(freqs * 0.021 + frame * 1.30) * np.sin(freqs * 0.0053 + 0.40)
+                    shape = np.exp(-0.5 * ((freqs - center) / (band * 0.85)) ** 2)
+                    shape += 0.45 * np.exp(-0.5 * ((freqs - center * 0.55) / (band * 1.30)) ** 2)
+                    shape += 0.10 * (freqs / 8000.0)
+                    mag[:, frame] += 16.0 * amp * tex * shape
+
+            elif kind == "pause":
+                pass
+
+        cursor += dur
+
+    mag = np.maximum(mag, 0.01)
+    mag = np.minimum(mag, 100.0)
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db = np.nan_to_num(db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return db.astype(np.float32)

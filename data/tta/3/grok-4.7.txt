@@ -1,0 +1,48 @@
+def draw():
+    grid = np.full((513, 1210), -80.0)
+    kk = np.arange(513, dtype=np.float64)
+    tt = np.arange(1210, dtype=np.float64)
+    freq = kk * (16000.0 / 1024.0)
+    spec = -15.0 - 25.0 * np.exp(-freq / 650.0) + 9.0 * np.exp(-((freq - 4200.0) / 2100.0) ** 2) - 0.00045 * freq
+    kk_col = kk[:, np.newaxis]
+    tt_row = tt[np.newaxis, :]
+    mod = np.sin(kk_col * 0.48 + tt_row * 0.29) * 3.0
+    mod = mod + np.sin(kk_col * 1.32 + tt_row * 0.61) * 2.8
+    mod = mod + np.sin(kk_col * 2.65 + tt_row * 1.05) * 2.5
+    mod = mod + np.cos(kk_col * 0.77 + tt_row * 1.63) * 2.2
+    mod = mod + np.sin(kk_col * 5.2 + tt_row * 0.47) * 2.0
+    mod = mod + np.sin(kk_col * 9.1 + tt_row * 4.3) * 1.8
+    mod = mod + np.cos(kk_col * 3.8 + tt_row * 2.7) * 1.7
+    mod = mod + np.sin(kk_col * 0.11 * tt_row) * 2.5
+    mod = mod + np.cos(kk_col * 0.19 * tt_row + 1.1) * 2.2
+    mod = mod + np.sin(kk_col * 12.4 + tt_row * 7.3) * 1.5
+    mod = mod + np.sin(kk_col * 6.7 + tt_row * 0.19) * 1.6
+    mod = mod + np.sin(kk_col * 15.7 + tt_row * 9.2) * 1.4
+    mod = mod + np.cos(kk_col * 11.3 + tt_row * 6.5) * 1.3
+    env = np.zeros(1210)
+    for i in range(1210):
+        ti = float(i)
+        if ti < 70.0:
+            e = 0.0
+        elif ti < 170.0:
+            x = (ti - 70.0) / 100.0
+            e = x * x * (3.0 - 2.0 * x)
+        elif ti < 1040.0:
+            e = 0.75 + 0.25 * np.sin(ti * 0.045) * np.sin(ti * 0.019 + 1.2)
+        elif ti < 1160.0:
+            x = (ti - 1040.0) / 120.0
+            base = (1.0 - x) * (1.0 - x) * (1.0 + 2.0 * x)
+            e = base * (0.7 + 0.3 * np.sin(ti * 0.08))
+            if e < 0.0:
+                e = 0.0
+        else:
+            e = 0.0
+        if e > 1.0:
+            e = 1.0
+        env[i] = e
+    env_db = 20.0 * np.log10(np.maximum(env, 0.0001))
+    full = spec[:, np.newaxis] + mod
+    full = np.minimum(full, 0.0)
+    total = full + env_db[np.newaxis, :]
+    grid = np.clip(total, -80.0, 0.0)
+    return grid

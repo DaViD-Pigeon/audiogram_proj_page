@@ -1,0 +1,79 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+    n_bins = 513
+    n_frames = 1451
+    sr = 16000.0
+    n_fft = 1024.0
+    f = np.arange(n_bins, dtype=np.float64) * (sr / n_fft)
+    mag = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    start = 96
+    end = 1330
+    active_len = end - start
+
+    for j in range(start, end):
+        if j < start + 45:
+            fade = (j - start + 1) / 45.0
+        elif j > end - 80:
+            fade = (end - j) / 80.0
+        else:
+            fade = 1.0
+        if fade < 0.0:
+            fade = 0.0
+        if fade > 1.0:
+            fade = 1.0
+
+        mod = 0.72 + 0.20 * np.sin(j * 0.071) + 0.12 * np.sin(j * 0.173 + 1.2) + 0.08 * np.sin(j * 0.031 + 0.4)
+        if mod < 0.35:
+            mod = 0.35
+
+        a = np.sin(f * 0.0117 + j * 1.37 + np.sin(f * 0.0031 + j * 0.071) * 4.7) * 43758.5453
+        tex = a - np.floor(a)
+        b = 0.5 * np.sin(f * 0.0043 - j * 0.91 + 2.1) + 0.5
+        tex = 0.15 + 0.85 * (0.65 * tex + 0.35 * b)
+
+        fnorm = f / 8000.0
+        prof = (0.18 + 0.95 * (fnorm ** 0.7)) * (1.0 - 0.45 * np.exp(-f / 250.0))
+        base = (0.22 + 1.35 * (tex ** 1.6)) * prof * fade * mod
+        mag[:, j] += base
+
+    def rnd(i, salt):
+        x = np.sin(i * 12.9898 + salt * 78.233 + 0.123) * 43758.5453
+        return x - np.floor(x)
+
+    n_events = 720
+    for e in range(n_events):
+        u = rnd(e, 1.0)
+        v = rnd(e, 2.0)
+        w = rnd(e, 3.0)
+        pos = start + (e + 0.7 * (u - 0.5)) * (active_len / n_events)
+        frame0 = int(np.floor(pos))
+
+        amp = 1.5 + 32.0 * (v ** 2.2)
+        if rnd(e, 4.0) > 0.94:
+            amp = amp * 1.65
+
+        center = 280.0 + 7480.0 * (w ** 1.35)
+        sigma = 170.0 + 1850.0 * rnd(e, 5.0)
+        tau = 1.6 + 17.0 * (rnd(e, 6.0) ** 1.8)
+        L = int(np.ceil(tau * 5.0)) + 1
+        tt = np.arange(L, dtype=np.float64)
+        env = np.exp(-tt / tau)
+        if L > 0:
+            env[0] = 0.62
+
+        prof = np.exp(-0.5 * ((f - center) / sigma) ** 2)
+        splash = 0.11 * (0.25 + 0.75 * (f / 8000.0) ** 0.5)
+        prof = prof + splash
+
+        for k in range(L):
+            j = frame0 + k
+            if j >= start and j < end:
+                mag[:, j] += amp * env[k] * prof
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-12) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[:, :start] = -80.0
+    db[:, end:] = -80.0
+    grid[:, :] = db
+    return grid.astype(np.float32)

@@ -1,0 +1,62 @@
+def draw():
+    grid = np.full((513, 1210), -80.0)
+    freq = np.arange(513) * (16000.0 / 1024.0)
+    t = np.arange(1210)
+
+    def hash_noise(rows, cols, seed):
+        i = np.arange(rows)[:, None]
+        j = np.arange(cols)[None, :]
+        val = np.sin(i * 12.9898 + j * 78.233 + seed * 17.431) * 43758.5453
+        val = val - np.floor(val)
+        return val
+
+    def band_amp(freq, center, width, peak_db):
+        peak = np.power(10.0, peak_db / 20.0)
+        return peak * np.exp(-0.5 * ((freq - center) / width) ** 2)
+
+    def event_env(t, start, attack, release_start, release_end):
+        attack_frac = np.clip((t - start) / attack, 0.0, 1.0)
+        release_frac = np.clip((release_end - t) / (release_end - release_start), 0.0, 1.0)
+        attack_shape = 0.5 - 0.5 * np.cos(np.pi * attack_frac)
+        release_shape = 0.5 - 0.5 * np.cos(np.pi * release_frac)
+        return attack_shape * release_shape
+
+    amp_flow = (band_amp(freq, 2200.0, 1800.0, -32.0) +
+                band_amp(freq, 5200.0, 1600.0, -38.0) +
+                band_amp(freq, 400.0, 450.0, -48.0))
+    amp_splash = (band_amp(freq, 650.0, 450.0, -34.0) +
+                  band_amp(freq, 1500.0, 700.0, -40.0) +
+                  band_amp(freq, 2600.0, 900.0, -42.0))
+    amp_hiss = (band_amp(freq, 3800.0, 1600.0, -36.0) +
+                band_amp(freq, 6500.0, 1200.0, -40.0))
+
+    env_flow = event_env(t, 80.0, 35.0, 1000.0, 1080.0)
+    env_splash = event_env(t, 130.0, 70.0, 1020.0, 1100.0)
+    env_hiss = event_env(t, 90.0, 50.0, 990.0, 1060.0)
+
+    slow_flow = 1.0 + 0.10 * np.sin(2.0 * np.pi * 0.7 * t + 0.3)
+    slow_splash = 1.0 + 0.15 * np.sin(2.0 * np.pi * 0.5 * t + 1.2)
+    slow_hiss = 1.0 + 0.12 * np.sin(2.0 * np.pi * 0.9 * t + 2.1)
+
+    noise_flow = hash_noise(513, 1210, 1.0)
+    noise_splash = hash_noise(513, 1210, 2.0)
+    noise_hiss = hash_noise(513, 1210, 3.0)
+
+    db_flow = (noise_flow - 0.5) * 6.0
+    db_splash = (noise_splash - 0.5) * 8.0
+    db_hiss = (noise_hiss - 0.5) * 7.0
+
+    mult_flow = np.power(10.0, db_flow / 20.0)
+    mult_splash = np.power(10.0, db_splash / 20.0)
+    mult_hiss = np.power(10.0, db_hiss / 20.0)
+
+    amp_flow_total = amp_flow[:, None] * env_flow[None, :] * slow_flow[None, :] * mult_flow
+    amp_splash_total = amp_splash[:, None] * env_splash[None, :] * slow_splash[None, :] * mult_splash
+    amp_hiss_total = amp_hiss[:, None] * env_hiss[None, :] * slow_hiss[None, :] * mult_hiss
+
+    total_amp = 2.0 * (amp_flow_total + amp_splash_total + amp_hiss_total)
+
+    safe_amp = np.maximum(total_amp, np.power(10.0, -80.0 / 20.0))
+    grid = 20.0 * np.log10(safe_amp)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

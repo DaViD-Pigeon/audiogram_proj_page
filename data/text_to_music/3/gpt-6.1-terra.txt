@@ -1,0 +1,102 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    mag = np.full((513, 2501), 0.01)
+    freqs = np.arange(513) * (16000.0 / 1024.0)
+    times = np.arange(2501) * 0.004
+
+    def brass(pitch, start, duration, strength, tone=1.0):
+        a = max(0, int((start - 0.04) / 0.004))
+        b = min(2501, int((start + duration + 0.12) / 0.004) + 1)
+        t = times[a:b] - start
+        attack = np.clip((t + 0.008) / 0.045, 0.0, 1.0)
+        release = np.clip((duration + 0.075 - t) / 0.11, 0.0, 1.0)
+        env = attack * release
+        env *= 0.88 + 0.12 * np.sin(2.0 * np.pi * 5.1 * np.maximum(t, 0.0))
+        env *= 1.0 - 0.13 * np.clip(t / max(duration, 0.01), 0.0, 1.0)
+        f0 = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+        for h in range(1, 15):
+            center = f0 * h
+            if center > 7900.0:
+                break
+            width = 11.0 + center * 0.0025
+            profile = np.exp(-0.5 * ((freqs - center) / width) ** 2)
+            formant = 0.55 + 1.15 * np.exp(-0.5 * ((center - 850.0) / 650.0) ** 2)
+            level = strength * formant * np.exp(-h * 0.13) / (h ** (0.72 + 0.2 * (1.0 - tone)))
+            mag[:, a:b] += level * profile[:, np.newaxis] * env[np.newaxis, :]
+
+    def low_drum(start, strength):
+        a = max(0, int((start - 0.02) / 0.004))
+        b = min(2501, int((start + 0.76) / 0.004))
+        t = times[a:b] - start
+        positive = np.maximum(t, 0.0)
+        gate = np.clip((t + 0.01) / 0.018, 0.0, 1.0)
+        center = 48.0 + 49.0 * np.exp(-positive / 0.055)
+        width = 20.0 + 12.0 * np.exp(-positive / 0.10)
+        body = np.exp(-0.5 * ((freqs[:, np.newaxis] - center[np.newaxis, :]) / width[np.newaxis, :]) ** 2)
+        mag[:, a:b] += strength * body * (gate * np.exp(-positive / 0.22))[np.newaxis, :]
+        click = np.exp(-freqs / 1200.0) * (0.7 + 0.3 * np.cos(freqs * 0.035) ** 2)
+        mag[:, a:b] += strength * 0.18 * click[:, np.newaxis] * (gate * np.exp(-positive / 0.024))[np.newaxis, :]
+
+    def snare(start, strength):
+        a = max(0, int((start - 0.015) / 0.004))
+        b = min(2501, int((start + 0.23) / 0.004))
+        t = times[a:b] - start
+        p = np.maximum(t, 0.0)
+        gate = np.clip((t + 0.008) / 0.015, 0.0, 1.0)
+        spectrum = (0.32 * np.exp(-0.5 * ((freqs - 210.0) / 90.0) ** 2)
+                    + 0.15 * np.exp(-freqs / 2300.0))
+        texture = 0.65 + 0.35 * np.cos(freqs[:, np.newaxis] * 0.071 + p[np.newaxis, :] * 39.0) ** 2
+        mag[:, a:b] += strength * spectrum[:, np.newaxis] * texture * (gate * np.exp(-p / 0.07))[np.newaxis, :]
+
+    def strings(pitch, start, duration, strength):
+        a = max(0, int(start / 0.004))
+        b = min(2501, int((start + duration + 0.08) / 0.004))
+        t = times[a:b] - start
+        env = np.clip(t / 0.035, 0.0, 1.0) * np.clip((duration + 0.06 - t) / 0.085, 0.0, 1.0)
+        f0 = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+        for h in range(1, 9):
+            center = h * f0
+            profile = np.exp(-0.5 * ((freqs - center) / (12.0 + center * 0.004)) ** 2)
+            mag[:, a:b] += strength * profile[:, np.newaxis] * env[np.newaxis, :] / (h ** 1.15)
+
+    beat = 0.5
+    origin = 0.55
+    for i in range(18):
+        t = origin + i * beat
+        low_drum(t, 38.0 if i % 4 == 0 else 27.0)
+        if i % 4 == 2:
+            low_drum(t + 0.25, 15.0)
+        if i % 2 == 1:
+            snare(t, 18.0)
+        if i in (6, 7, 14, 15):
+            snare(t + 0.25, 9.0)
+
+    chords = [
+        (50, 53, 57), (50, 53, 57),
+        (46, 50, 53), (48, 52, 55),
+        (50, 53, 57), (46, 50, 53),
+        (48, 52, 55), (45, 49, 52),
+        (50, 53, 57)
+    ]
+    for bar, chord in enumerate(chords):
+        t = origin + bar * 1.0
+        brass(chord[0] - 12, t, 0.84, 10.0, 0.7)
+        for p in chord:
+            brass(p, t, 0.38, 9.5, 0.85)
+            brass(p, t + 0.5, 0.32, 8.0, 0.85)
+        for j in range(4):
+            strings(chord[j % 3] + 12, t + j * 0.25, 0.18, 3.5)
+
+    melody = [
+        (62, 0.0, 0.38), (65, 0.5, 0.35), (69, 1.0, 0.75),
+        (67, 2.0, 0.35), (65, 2.5, 0.35), (62, 3.0, 0.75),
+        (65, 4.0, 0.35), (69, 4.5, 0.35), (74, 5.0, 0.72),
+        (72, 6.0, 0.35), (70, 6.5, 0.35), (69, 7.0, 0.72),
+        (62, 8.0, 0.82)
+    ]
+    for pitch, offset, duration in melody:
+        brass(pitch, origin + offset, duration, 16.0, 1.0)
+        brass(pitch - 12, origin + offset, duration * 0.93, 5.0, 0.8)
+
+    grid[:] = np.clip(20.0 * np.log10(np.maximum(mag, 0.01) / 100.0), -80.0, 0.0)
+    return grid

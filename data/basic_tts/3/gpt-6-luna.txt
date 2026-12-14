@@ -1,0 +1,83 @@
+def draw():
+    syllables = [
+        (56, 4, (730, 1150, 2850), (760, 1050, 2800), "stopasp", 1.08, True),
+        (50, 4, (420, 1450, 2550), (400, 1500, 2600), "sibilant", 0.94, False),
+        (58, 2, (520, 1750, 2700), (360, 2300, 3000), "voiced", 1.02, False),
+        (58, 3, (430, 1550, 2700), (380, 950, 2400), "glide", 1.00, False),
+        (58, 1, (780, 1250, 2750), (750, 1200, 2700), "f", 1.08, True),
+        (58, 4, (650, 1800, 2850), (760, 1250, 2750), "fric", 1.06, True),
+        (46, 0, (500, 1500, 2600), (500, 1500, 2600), "stop", 0.72, False),
+        (58, 4, (430, 1750, 2850), (360, 1900, 2800), "affricate", 1.08, False),
+        (55, 1, (520, 1550, 2700), (480, 1500, 2700), "retro", 1.04, False),
+        (58, 3, (780, 1250, 2750), (750, 1200, 2700), "f", 1.06, True),
+        (50, 2, (500, 950, 2550), (450, 900, 2500), "f", 0.98, False),
+        (50, 1, (500, 1000, 2600), (480, 950, 2550), "stop", 1.02, False),
+        (54, 2, (420, 1550, 2700), (380, 1350, 2600), "glide", 0.98, False),
+        (58, 4, (700, 1650, 2850), (450, 2050, 2900), "affricate", 1.08, True),
+        (60, 4, (430, 1450, 2500), (400, 1350, 2450), "retro", 0.98, False),
+    ]
+    lead = 30
+    total = lead + sum(s[0] for s in syllables) + 50
+    mag = np.zeros((513, total), dtype=float)
+
+    def gauss(x, center, width):
+        return np.exp(-0.5 * ((x - center) / width) ** 2)
+
+    start = lead
+    for dur, tone, f_start, f_end, onset, strength, nasal in syllables:
+        if tone == 1:
+            onset_frames = 7 if onset in ("f", "sibilant", "fric", "retro", "affricate", "stopasp") else 3
+        elif tone == 2:
+            onset_frames = 10 if onset in ("f", "sibilant", "fric", "retro", "affricate", "stopasp") else 4
+        elif tone == 3:
+            onset_frames = 8 if onset in ("f", "sibilant", "fric", "retro", "affricate", "stopasp") else 4
+        else:
+            onset_frames = 8 if onset in ("f", "sibilant", "fric", "retro", "affricate", "stopasp") else 4
+        closure = 3 if onset in ("stop", "stopasp") else 0
+        for j in range(dur):
+            col = start + j
+            u = j / max(1, dur - 1)
+            if tone == 1:
+                contour = 0.42 - 0.08 * u
+            elif tone == 2:
+                contour = -0.34 + 0.76 * u
+            elif tone == 3:
+                contour = -0.44 + 0.22 * u + 0.58 * max(0.0, (u - 0.62) / 0.38)
+            elif tone == 4:
+                contour = 0.52 - 1.00 * u
+            else:
+                contour = 0.08 - 0.12 * u
+            f0 = 176.0 + 44.0 * contour + 2.5 * np.sin(6.2831853 * u)
+            f1 = f_start[0] + (f_end[0] - f_start[0]) * u
+            f2 = f_start[1] + (f_end[1] - f_start[1]) * u
+            f3 = f_start[2] + (f_end[2] - f_start[2]) * u
+            edge = min(1.0, (j + 1) / 7.0, (dur - j) / 8.0)
+            amp = 48.0 * strength * (0.86 + 0.14 * np.sin(3.14159265 * u)) * max(0.0, edge)
+            if j < onset_frames + closure:
+                amp *= 0.08
+            elif j < onset_frames + closure + 2 and onset in ("stop", "stopasp"):
+                amp *= 0.52
+            if nasal and u > 0.76:
+                f1 = f1 * 0.82
+                f2 = f2 * 0.91
+
+            for k in range(1, 513):
+                freq = k * 15.625
+                env = (
+                    0.10
+                    + 0.92 * gauss(freq, f1, 115.0)
+                    + 0.78 * gauss(freq, f2, 180.0)
+                    + 0.40 * gauss(freq, f3, 260.0)
+                )
+                h = max(1.0, freq / f0)
+                val = amp * env / (h ** 0.58)
+                if j < onset_frames and onset in ("f", "sibilant", "fric", "retro", "affricate", "stopasp"):
+                    noise_shape = gauss(freq, 4300.0, 1900.0)
+                    ripple = 0.55 + 0.45 * (0.5 + 0.5 * np.sin(0.017 * k + 0.31 * j))
+                    val += (12.0 if onset != "sibilant" else 19.0) * noise_shape * ripple
+                mag[k, col] = val
+
+        start += dur
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-4) / 100.0)
+    return np.clip(db, -80.0, 0.0)

@@ -1,0 +1,70 @@
+def draw():
+    T = 1451
+    K = 513
+    sr = 16000.0
+    hop = 64
+    binhz = sr / 1024.0
+    mag = np.zeros((K, T))
+    k = np.arange(K, dtype=float)
+
+    def freq_at(u, dur, f0, f1, curve, fm, fmr):
+        f = f0 + (f1 - f0) * (u ** curve)
+        if fm:
+            f = f + fm * np.sin(2 * np.pi * fmr * u * dur)
+        return f
+
+    def chirp(t0, dur, f0, f1, amp, curve=1.0, fm=0.0, fmr=0.0, harm=0.12, att=0.15, dec=1.5):
+        n0 = int(np.floor(t0 * sr / hop))
+        n1 = int(np.ceil((t0 + dur) * sr / hop)) + 1
+        for n in range(max(n0, 0), min(n1, T)):
+            u = (n * hop / sr - t0) / dur
+            if u < 0.0 or u > 1.0:
+                continue
+            f = freq_at(u, dur, f0, f1, curve, fm, fmr)
+            du = 0.01
+            ua = max(u - du, 0.0)
+            ub = min(u + du, 1.0)
+            fa = freq_at(ua, dur, f0, f1, curve, fm, fmr)
+            fb_ = freq_at(ub, dur, f0, f1, curve, fm, fmr)
+            slope = abs(fb_ - fa) / max((ub - ua) * dur, 1e-6)
+            spread = slope * 0.025 / binhz
+            sig = np.sqrt(1.8 ** 2 + (spread / 2.5) ** 2)
+            if u < att:
+                env = np.sin(0.5 * np.pi * u / att) ** 2
+            else:
+                env = ((1.0 - u) / (1.0 - att)) ** dec
+            for h, a in ((1, 1.0), (2, harm), (3, harm * 0.25)):
+                fbin = f * h / binhz
+                if fbin >= K - 4:
+                    continue
+                s = sig * h
+                mag[:, n] += amp * a * env * np.exp(-0.5 * ((k - fbin) / s) ** 2)
+
+    def tweets(t0, count, spacing, amp, fhi=5500.0, flo=3400.0):
+        for i in range(count):
+            v = 1.0 + 0.04 * np.sin(1.7 * i + t0)
+            chirp(t0 + i * spacing, 0.08, fhi * v, flo * v, amp * (1.0 - 0.08 * i),
+                  curve=0.6, att=0.12, dec=1.3)
+
+    def trill(t0, count, spacing, amp, flo=2500.0, fhi=3200.0, fade=0.0):
+        for i in range(count):
+            v = 1.0 + 0.03 * np.sin(2.3 * i + 0.5 * t0)
+            a = amp * (1.0 - fade * i / max(count - 1, 1))
+            chirp(t0 + i * spacing, 0.032, flo * v, fhi * v, a,
+                  curve=1.0, att=0.25, dec=1.2, harm=0.18)
+
+    # Event sequence
+    tweets(0.30, 4, 0.13, 32.0)
+    trill(1.00, 10, 0.055, 22.0)
+    chirp(1.80, 0.30, 2800.0, 3600.0, 26.0, curve=1.0, fm=180.0, fmr=18.0, att=0.1, dec=1.0)
+    tweets(2.25, 3, 0.14, 28.0, fhi=5800.0, flo=3600.0)
+    trill(2.80, 8, 0.055, 20.0, flo=2600.0, fhi=3300.0)
+    tweets(3.40, 4, 0.12, 34.0, fhi=5300.0, flo=3300.0)
+    chirp(4.05, 0.28, 3800.0, 2900.0, 24.0, curve=1.0, fm=160.0, fmr=20.0, att=0.1, dec=1.0)
+    trill(4.50, 12, 0.055, 22.0, fade=0.5)
+    chirp(5.25, 0.08, 5600.0, 3500.0, 26.0, curve=0.6, att=0.12, dec=1.3)
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-8) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db = np.where(np.isfinite(db), db, -80.0)
+    return db.astype(float)

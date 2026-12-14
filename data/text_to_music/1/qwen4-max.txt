@@ -1,0 +1,237 @@
+```python
+def draw():
+    NB = 513
+    T = 2501
+    sr = 16000.0
+    fps = sr / 64.0
+    f = np.arange(NB, dtype=np.float64) * (sr / 1024.0)
+
+    drums = np.zeros((NB, T), dtype=np.float64)
+    synth = np.zeros((NB, T), dtype=np.float64)
+    target = synth
+
+    hf = np.arange(NB, dtype=np.float64)[:, None]
+    ht = np.arange(T, dtype=np.float64)[None, :]
+    hv = np.sin(hf * 12.9898 + ht * 78.233) * 43758.5453
+    tex = hv - np.floor(hv)
+    tex = 0.22 + 1.10 * tex
+
+    cache = {}
+
+    def kernel(fc, broad=1.0):
+        key = (round(float(fc), 2), broad)
+        k = cache.get(key)
+        if k is None:
+            x = (f - fc) / (40.0 * broad)
+            k = 2.0 * np.abs(0.5 * np.sinc(x) + 0.25 * np.sinc(x - 1.0) + 0.25 * np.sinc(x + 1.0))
+            if len(cache) < 6000:
+                cache[key] = k
+        return k
+
+    def add_time(i0, data):
+        n = data.shape[1]
+        a = max(0, i0)
+        b = min(T, i0 + n)
+        if b > a:
+            target[:, a:b] += data[:, a - i0:b - i0]
+
+    def note(t0, dur, fc, amp, nharm=8, tilt=1.0, cut=6000.0, att=0.004,
+             dec=0.12, sus=0.0, broad=1.0, odd=False, det=0.0, rel=0.012):
+        n = max(1, int(round(dur * fps)))
+        tt = np.arange(n, dtype=np.float64) / fps
+        env = (1.0 - np.exp(-tt / max(att, 1e-4))) * (sus + (1.0 - sus) * np.exp(-tt / max(dec, 1e-4)))
+        nr = int(round(rel * fps))
+        if nr > 1 and n > nr:
+            env[-nr:] *= np.linspace(1.0, 0.0, nr)
+        prof = np.zeros(NB, dtype=np.float64)
+        for hh in range(1, nharm + 1):
+            if odd and hh % 2 == 0:
+                continue
+            fh = fc * hh
+            if fh > 7900.0:
+                break
+            w = (1.0 / hh ** tilt) * np.exp(-(fh / cut) ** 2)
+            if w < 1e-4:
+                continue
+            prof += w * kernel(fh, broad)
+            if det > 0.0:
+                prof += 0.55 * w * kernel(fh * (1.0 + det), broad)
+        add_time(int(round(t0 * fps)), (amp * prof)[:, None] * env[None, :])
+
+    def sweep(t0, dur, f0, f1, tau, amp, nharm=3, tilt=1.4, dec=0.09, att=0.002):
+        i0 = int(round(t0 * fps))
+        n = max(1, int(round(dur * fps)))
+        for j in range(n):
+            c = i0 + j
+            if c < 0 or c >= T:
+                continue
+            t = j / fps
+            fc = f1 + (f0 - f1) * np.exp(-t / tau)
+            a = amp * (1.0 - np.exp(-t / max(att, 1e-4))) * np.exp(-t / dec)
+            if a < 1e-4:
+                continue
+            prof = np.zeros(NB, dtype=np.float64)
+            for hh in range(1, nharm + 1):
+                if fc * hh > 7900.0:
+                    break
+                prof += (1.0 / hh ** tilt) * kernel(fc * hh)
+            target[:, c] += a * prof
+
+    def noise_ev(t0, n, env, band, amp):
+        i0 = int(round(t0 * fps))
+        a = max(0, i0)
+        b = min(T, i0 + n)
+        if b <= a:
+            return
+        target[:, a:b] += amp * band[:, None] * env[None, a - i0:b - i0] * tex[:, a:b]
+
+    def clap(t0, amp=20.0, tail=0.14):
+        n = int(round((tail + 0.06) * fps))
+        tt = np.arange(n, dtype=np.float64) / fps
+        env = 0.5 * np.exp(-tt / tail)
+        for off, gg in ((0.0, 0.9), (0.009, 0.8), (0.019, 1.0)):
+            m = tt >= off
+            env[m] += gg * np.exp(-(tt[m] - off) / 0.008)
+        env *= 1.0 - np.exp(-tt / 0.0015)
+        band = (0.85 * np.exp(-0.5 * ((f - 1600.0) / 650.0) ** 2)
+                + 0.55 * np.exp(-0.5 * ((f - 2700.0) / 900.0) ** 2)
+                + 0.35 * np.exp(-0.5 * ((f - 950.0) / 280.0) ** 2))
+        band = band * np.clip((f - 260.0) / 300.0, 0.0, 1.0)
+        noise_ev(t0, n, env, band, amp)
+
+    def hat(t0, amp=5.0, dec=0.014):
+        n = int(round(0.07 * fps))
+        tt = np.arange(n, dtype=np.float64) / fps
+        env = (1.0 - np.exp(-tt / 0.001)) * np.exp(-tt / dec)
+        band = np.clip((f - 4200.0) / 1500.0, 0.0, 1.0) * np.exp(-0.5 * ((f - 7200.0) / 2400.0) ** 2)
+        noise_ev(t0, n, env, band, amp)
+
+    def riser(ts, dur, amp, flo=400.0, fhi=6500.0):
+        n = int(round(dur * fps))
+        i0 = int(round(ts * fps))
+        for j in range(n):
+            c = i0 + j
+            if c < 0 or c >= T:
+                continue
+            u = j / max(1, n - 1)
+            fc = flo * (fhi / flo) ** u
+            band = np.exp(-0.5 * ((f - fc) / (0.35 * fc + 200.0)) ** 2)
+            target[:, c] += amp * (u ** 1.8) * band * tex[:, c]
+
+    beat = 0.5
+    bar = 2.0
+    t0 = 0.3
+    gains = [0.80, 0.92, 1.0, 1.0]
+
+    target = drums
+    for b in range(16):
+        tb = t0 + b * beat
+        g = gains[b // 4]
+        sweep(tb, 0.34, 145.0, 46.0, 0.022, 40.0 * g, nharm=3, dec=0.10)
+        n = int(round(0.012 * fps))
+        tt = np.arange(n, dtype=np.float64) / fps
+        noise_ev(tb, n, np.exp(-tt / 0.003), np.exp(-0.5 * ((f - 2200.0) / 1400.0) ** 2), 3.0 * g)
+
+    for bi in range(4):
+        bs = t0 + bi * bar
+        g = gains[bi]
+        clap(bs + 0.5, 20.0 * g, 0.14)
+        clap(bs + 0.506, 9.0 * g, 0.11)
+        clap(bs + 1.5, 21.0 * g, 0.15)
+        clap(bs + 1.507, 9.0 * g, 0.11)
+        if bi >= 1:
+            for k in range(4):
+                hat(bs + 0.25 + 0.5 * k, 4.5 * g)
+        if bi == 2:
+            hat(bs + 1.875, 3.5, 0.02)
+        if bi == 3:
+            clap(bs + 1.75, 10.0, 0.09)
+            for k in range(8):
+                hat(bs + 0.125 + 0.25 * k, 2.2, 0.010)
+    riser(5.90, 0.40, 6.0)
+    riser(7.85, 0.45, 9.0)
+
+    target = synth
+    steps = [0, None, 0, 7, 12, None, 7, 5]
+    roots = [55.0, 55.0, 55.0, 49.0]
+    for bi in range(4):
+        bs = t0 + bi * bar
+        g = gains[bi]
+        root = roots[bi]
+        for s in range(8):
+            iv = steps[s]
+            if iv is None:
+                continue
+            fc = root * (2.0 ** (iv / 12.0))
+            ts = bs + s * 0.25
+            note(ts, 0.23, fc, 17.0 * g, nharm=10, tilt=0.85, cut=1100.0 + 150.0 * bi, dec=0.10)
+            note(ts, 0.24, fc, 12.0 * g, nharm=1, dec=0.13, att=0.005)
+
+    arp = [440.0, None, 659.26, 523.25, 880.0, None, 659.26, 523.25,
+           587.33, None, 783.99, 659.26, 880.0, 659.26, 523.25, 440.0]
+    for bi in range(4):
+        bs = t0 + bi * bar
+        g = gains[bi]
+        cut = 1400.0 + 1300.0 * bi
+        amp = (3.5 if bi == 0 else 7.0) * g
+        rot = 4 if bi == 3 else 0
+        for s in range(16):
+            fc = arp[(s + rot) % 16]
+            if fc is None:
+                continue
+            note(bs + s * 0.125, 0.145, fc, amp, nharm=7, tilt=0.8, cut=cut,
+                 dec=0.065, att=0.003, odd=True, det=0.005)
+
+    chords = [(220.0, 261.63, 329.63), (220.0, 261.63, 329.63),
+              (220.0, 261.63, 329.63), (196.0, 246.94, 293.66)]
+    for bi in range(1, 4):
+        bs = t0 + bi * bar
+        g = gains[bi]
+        for off in (0.75, 1.75):
+            for fc in chords[bi]:
+                note(bs + off, 0.30, fc, 5.0 * g, nharm=8, tilt=1.1, cut=3000.0,
+                     dec=0.13, att=0.006, det=0.007, broad=1.1)
+
+    for fc, am in ((220.0, 3.0), (329.63, 2.2), (440.0, 1.6)):
+        note(t0 + 2 * bar, 3.9, fc, am, nharm=4, tilt=1.3, cut=2200.0,
+             att=0.5, dec=1.6, sus=0.85, broad=1.7, det=0.006, rel=0.5)
+
+    bleeps = [(3, 1567.98), (7, 2093.0), (11, 1174.66), (14, 2637.02)]
+    for bi in (1, 3):
+        bs = t0 + bi * bar
+        for s, fc in bleeps:
+            ts = bs + s * 0.125
+            note(ts, 0.06, fc, 3.2, nharm=3, tilt=1.2, cut=6500.0, dec=0.025, att=0.002)
+            note(ts, 0.05, fc * 1.4142, 1.8, nharm=2, tilt=1.0, cut=7000.0, dec=0.02, att=0.002)
+    sweep(t0 + 2.0 * bar + 1.625, 0.25, 2400.0, 300.0, 0.06, 4.0, nharm=2, dec=0.09)
+
+    tend = t0 + 4 * bar
+    target = drums
+    sweep(tend, 0.5, 150.0, 42.0, 0.03, 42.0, nharm=3, dec=0.16)
+    clap(tend, 22.0, 0.35)
+    clap(tend + 0.012, 10.0, 0.28)
+    target = synth
+    for fc, am in ((110.0, 9.0), (220.0, 7.0), (261.63, 5.5), (329.63, 5.0), (440.0, 4.0), (659.26, 2.6)):
+        note(tend, 1.05, fc, am, nharm=6, tilt=1.1, cut=3200.0, att=0.008,
+             dec=0.42, sus=0.15, det=0.006, rel=0.25)
+    sweep(tend + 0.04, 0.45, 1400.0, 180.0, 0.10, 4.0, nharm=2, dec=0.14)
+
+    total = drums + synth
+    for d, gg in ((94, 0.26), (188, 0.13), (282, 0.06)):
+        total[:, d:] += gg * synth[:, :T - d]
+    for d, gg in ((17, 0.16), (41, 0.08)):
+        total[:, d:] += gg * drums[:, :T - d]
+
+    total = np.where(total > 60.0, 60.0 + 34.0 * np.tanh((total - 60.0) / 34.0), total)
+
+    fade = np.ones(T, dtype=np.float64)
+    fade[:72] = 0.0
+    fade[72:76] = np.linspace(0.0, 1.0, 4)
+    fade[2280:2400] = np.linspace(1.0, 0.0, 120) ** 1.5
+    fade[2400:] = 0.0
+    total *= fade[None, :]
+
+    db = 20.0 * np.log10(np.maximum(total, 1e-6) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)
+```

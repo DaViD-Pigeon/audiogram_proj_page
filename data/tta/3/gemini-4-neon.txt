@@ -1,0 +1,341 @@
+```python
+def _hash1d(n, seed):
+    idx = np.arange(n, dtype=np.int64)
+    h = (
+        idx * np.int64(374761393)
+        + np.int64(seed) * np.int64(668265263)
+        + np.int64(1442695041)
+    ) % np.int64(2147483647)
+    h = ((h ^ (h >> np.int64(13))) * np.int64(1274126177)) % np.int64(2147483647)
+    h = ((h ^ (h >> np.int64(16))) * np.int64(48271)) % np.int64(2147483647)
+    return (h.astype(np.float64) + 0.5) / 2147483647.0
+
+
+def _hash2d(n_f, n_t, seed):
+    k = np.arange(n_f, dtype=np.int64)[:, None]
+    t = np.arange(n_t, dtype=np.int64)[None, :]
+    h = (
+        k * np.int64(374761393)
+        + t * np.int64(668265263)
+        + np.int64(seed) * np.int64(1442695041)
+    ) % np.int64(2147483647)
+    h = ((h ^ (h >> np.int64(13))) * np.int64(1274126177)) % np.int64(2147483647)
+    h = ((h ^ (h >> np.int64(16))) * np.int64(48271)) % np.int64(2147483647)
+    return (h.astype(np.float64) + 0.5) / 2147483647.0
+
+
+def _smooth5_unit_l2(arr, axis):
+    w = np.array([0.12, 0.28, 0.40, 0.28, 0.12], dtype=np.float64)
+    w = w / np.sqrt(np.sum(w * w))
+    if axis == 0:
+        p = np.pad(arr, ((2, 2), (0, 0)), mode="edge")
+        return (
+            w[0] * p[:-4, :]
+            + w[1] * p[1:-3, :]
+            + w[2] * p[2:-2, :]
+            + w[3] * p[3:-1, :]
+            + w[4] * p[4:, :]
+        )
+    p = np.pad(arr, ((0, 0), (2, 2)), mode="edge")
+    return (
+        w[0] * p[:, :-4]
+        + w[1] * p[:, 1:-3]
+        + w[2] * p[:, 2:-2]
+        + w[3] * p[:, 3:-1]
+        + w[4] * p[:, 4:]
+    )
+
+
+def _rayleigh_speckle(n_f, n_t, seed1, seed2):
+    u1 = _hash2d(n_f, n_t, seed1)
+    u2 = _hash2d(n_f, n_t, seed2)
+    r = np.sqrt(-2.0 * np.log(u1))
+    phi = 2.0 * np.pi * u2
+    g1 = _smooth5_unit_l2(_smooth5_unit_l2(r * np.cos(phi), 0), 1)
+    g2 = _smooth5_unit_l2(_smooth5_unit_l2(r * np.sin(phi), 0), 1)
+    return np.maximum(np.sqrt(0.5 * (g1 * g1 + g2 * g2)), 0.02)
+
+
+def _smoothstep(x):
+    xc = np.clip(x, 0.0, 1.0)
+    return xc * xc * (3.0 - 2.0 * xc)
+
+
+def draw():
+    n_f = 513
+    n_t = 1210
+    df = 16000.0 / 1024.0
+    dt = 64.0 / 16000.0
+
+    f = np.arange(n_f, dtype=np.float64) * df
+    t = np.arange(n_t, dtype=np.float64) * dt
+    f_col = f[:, None]
+    t_row = t[None, :]
+
+    # Envelopes for tap turning on, steady running flow, and turning off
+    env_splash = _smoothstep((t - 0.24) / 0.19) * (1.0 - _smoothstep((t - 3.98) / 0.23))
+    env_body = _smoothstep((t - 0.27) / 0.28) * (1.0 - _smoothstep((t - 4.03) / 0.27))
+
+    # Organic slow turbulence modulation of flow pressure and spectral tilt
+    mod_amp = (
+        1.0
+        + 0.055 * np.sin(2.0 * np.pi * 0.43 * t + 0.4)
+        + 0.045 * np.sin(2.0 * np.pi * 0.89 * t + 1.9)
+        + 0.035 * np.sin(2.0 * np.pi * 1.47 * t + 3.1)
+        + 0.028 * np.sin(2.0 * np.pi * 2.31 * t + 0.7)
+        + 0.022 * np.sin(2.0 * np.pi * 3.67 * t + 4.5)
+        + 0.016 * np.sin(2.0 * np.pi * 5.23 * t + 2.2)
+        + 0.012 * np.sin(2.0 * np.pi * 7.11 * t + 5.1)
+    )
+    mod_tilt = (
+        0.08 * np.sin(2.0 * np.pi * 0.37 * t + 1.1)
+        + 0.06 * np.sin(2.0 * np.pi * 0.79 * t + 2.8)
+        + 0.04 * np.sin(2.0 * np.pi * 1.37 * t + 0.3)
+        + 0.03 * np.sin(2.0 * np.pi * 2.19 * t + 4.1)
+    )
+    res_shift = 1.0 + 0.04 * np.sin(2.0 * np.pi * 0.61 * t + 0.9) + 0.025 * np.sin(
+        2.0 * np.pi * 1.63 * t + 2.4
+    )
+
+    # Spectral profiles for basin/column body and aerated high-frequency spray
+    f_safe = np.maximum(f, 20.0)
+    low_cut = (f / 165.0) ** 2.6 / (1.0 + (f / 165.0) ** 2.6)
+    low_cut[0] = 0.0
+
+    body_base = (
+        low_cut
+        / np.sqrt(1.0 + (f / 2200.0) ** 2.4)
+        * (
+            0.85
+            + 0.55 * np.exp(-0.5 * ((np.log(f_safe) - np.log(780.0)) / 0.65) ** 2)
+        )
+    )
+    spray_base = (
+        ((f / 520.0) ** 2.2 / (1.0 + (f / 520.0) ** 2.2))
+        / np.sqrt(1.0 + (f / 4200.0) ** 2.2)
+        * (
+            0.90
+            + 0.70 * np.exp(-0.5 * ((np.log(f_safe) - np.log(2350.0)) / 0.62) ** 2)
+        )
+    )
+    spray_base[0] = 0.0
+
+    # Gently shifting sink and water-column cavity resonances
+    res_map = (
+        1.0
+        + 0.32 * np.exp(-0.5 * ((f_col - 430.0 * res_shift[None, :]) / 135.0) ** 2)
+        + 0.28 * np.exp(-0.5 * ((f_col - 1120.0 * res_shift[None, :]) / 270.0) ** 2)
+        + 0.24 * np.exp(-0.5 * ((f_col - 2550.0 * res_shift[None, :]) / 560.0) ** 2)
+        + 0.14 * np.exp(-0.5 * ((f_col - 4650.0 * res_shift[None, :]) / 950.0) ** 2)
+    )
+
+    # Initial pipe/valve rush at tap opening (0.24 - 0.34 s)
+    rush_t = (
+        _smoothstep((t - 0.235) / 0.025)
+        * np.exp(-np.maximum(t - 0.26, 0.0) / 0.045)
+        * (t >= 0.235)
+    )
+    rush_f = low_cut * np.exp(-0.5 * ((np.log(f_safe) - np.log(700.0)) / 0.72) ** 2)
+
+    # Combine broadband stream envelopes with STFT-coherent Rayleigh speckles
+    speckle_body = _rayleigh_speckle(n_f, n_t, 11, 17)
+    speckle_spray = _rayleigh_speckle(n_f, n_t, 23, 31)
+    speckle_spl = _rayleigh_speckle(n_f, n_t, 41, 47)
+
+    amp_body = (
+        1.75
+        * body_base[:, None]
+        * res_map
+        * (env_body * mod_amp * (1.0 - mod_tilt))[None, :]
+    )
+    amp_spray = (
+        2.15
+        * spray_base[:, None]
+        * res_map
+        * (env_splash * mod_amp * (1.0 + mod_tilt))[None, :]
+    )
+    amp_rush = 1.65 * rush_f[:, None] * rush_t[None, :]
+
+    power = (
+        (amp_body * speckle_body) ** 2
+        + (amp_spray * speckle_spray) ** 2
+        + (amp_rush * speckle_spl) ** 2
+    )
+
+    # Helper to evaluate local flow strength at scalar time
+    def flow_level(ts):
+        on = _smoothstep((ts - 0.25) / 0.22)
+        off = 1.0 - _smoothstep((ts - 4.00) / 0.26)
+        return float(on * off)
+
+    # Dense Minnaert bubbling events (upward-chirping narrow resonant blips)
+    n_bub = 290
+    u_bt = _hash1d(n_bub, 101)
+    u_bf1 = _hash1d(n_bub, 103)
+    u_bf2 = _hash1d(n_bub, 107)
+    u_bc = _hash1d(n_bub, 109)
+    u_bd = _hash1d(n_bub, 113)
+    u_ba = _hash1d(n_bub, 127)
+
+    for i in range(n_bub):
+        t0 = 0.27 + 3.98 * u_bt[i]
+        fl = flow_level(t0)
+        if fl < 0.05:
+            continue
+        uf = 0.5 * (u_bf1[i] + u_bf2[i])
+        f0 = 560.0 * (4200.0 / 560.0) ** uf
+        chirp = 0.09 + 0.25 * u_bc[i]
+        tau_d = (0.011 + 0.023 * u_bd[i]) * (1500.0 / f0) ** 0.35
+        tau_d = min(max(tau_d, 0.008), 0.042)
+        tau_c = 0.72 * tau_d
+        sigma_f = 24.0 + 0.017 * f0
+        amp = (1.6 + 8.8 * (u_ba[i] ** 2.1)) * (0.35 + 0.65 * fl)
+
+        t_start = max(0, int((t0 - 0.006) / dt))
+        t_end = min(n_t, int((t0 + 4.8 * tau_d + 0.010) / dt) + 1)
+        f_hi = f0 * (1.0 + chirp)
+        k_start = max(2, int((f0 - 4.0 * sigma_f) / df))
+        k_end = min(n_f, int((f_hi + 4.0 * sigma_f) / df) + 1)
+        if t_end <= t_start or k_end <= k_start:
+            continue
+
+        dt_rel = t[t_start:t_end][None, :] - t0
+        env_t = np.where(
+            dt_rel >= -0.004,
+            (1.0 - np.exp(-np.maximum(dt_rel + 0.004, 0.0) / 0.0025))
+            * np.exp(-np.maximum(dt_rel, 0.0) / tau_d),
+            0.0,
+        )
+        f_inst = f0 * (1.0 + chirp * (1.0 - np.exp(-np.maximum(dt_rel, 0.0) / tau_c)))
+        spec = np.exp(-0.5 * ((f[k_start:k_end][:, None] - f_inst) / sigma_f) ** 2)
+        power[k_start:k_end, t_start:t_end] += (amp * env_t * spec) ** 2
+
+    # Crisp broadband micro-splashes (tiny droplet impacts against sink & pool)
+    n_spl = 190
+    u_st = _hash1d(n_spl, 211)
+    u_sf = _hash1d(n_spl, 223)
+    u_sb = _hash1d(n_spl, 227)
+    u_sd = _hash1d(n_spl, 229)
+    u_sa = _hash1d(n_spl, 233)
+
+    for i in range(n_spl):
+        t0 = 0.26 + 3.98 * u_st[i]
+        fl = flow_level(t0)
+        if fl < 0.05:
+            continue
+        f_c = 1550.0 + 4700.0 * u_sf[i]
+        bw = 480.0 + 1150.0 * u_sb[i]
+        tau = 0.0045 + 0.0095 * u_sd[i]
+        amp = (1.5 + 4.0 * (u_sa[i] ** 1.6)) * (0.3 + 0.7 * fl)
+
+        t_start = max(0, int((t0 - 0.004) / dt))
+        t_end = min(n_t, int((t0 + 4.5 * tau + 0.008) / dt) + 1)
+        k_start = max(4, int((f_c - 3.5 * bw) / df))
+        k_end = min(n_f, int((f_c + 3.5 * bw) / df) + 1)
+        if t_end <= t_start or k_end <= k_start:
+            continue
+
+        dt_rel = t[t_start:t_end][None, :] - t0
+        env_t = np.where(
+            dt_rel >= -0.003,
+            (1.0 - np.exp(-np.maximum(dt_rel + 0.003, 0.0) / 0.0018))
+            * np.exp(-np.maximum(dt_rel, 0.0) / tau),
+            0.0,
+        )
+        spec = np.exp(-0.5 * ((f[k_start:k_end][:, None] - f_c) / bw) ** 2)
+        sp_loc = speckle_spl[k_start:k_end, t_start:t_end]
+        power[k_start:k_end, t_start:t_end] += (amp * env_t * spec * sp_loc) ** 2
+
+    # Low-mid basin gurgles and drain swirls
+    n_gurg = 34
+    u_gt = _hash1d(n_gurg, 307)
+    u_gf = _hash1d(n_gurg, 311)
+    u_gc = _hash1d(n_gurg, 313)
+    u_gd = _hash1d(n_gurg, 317)
+    u_ga = _hash1d(n_gurg, 331)
+
+    for i in range(n_gurg):
+        t0 = 0.42 + 3.74 * u_gt[i]
+        fl = flow_level(t0)
+        if fl < 0.1:
+            continue
+        f0 = 260.0 + 540.0 * u_gf[i]
+        chirp = -0.14 + 0.30 * u_gc[i]
+        tau = 0.032 + 0.055 * u_gd[i]
+        sigma_f = 55.0 + 45.0 * u_gf[i]
+        amp = (1.8 + 3.4 * u_ga[i]) * fl
+
+        t_start = max(0, int((t0 - 0.012) / dt))
+        t_end = min(n_t, int((t0 + 4.0 * tau + 0.016) / dt) + 1)
+        f_lo = min(f0, f0 * (1.0 + chirp))
+        f_hi = max(f0, f0 * (1.0 + chirp))
+        k_start = max(2, int((f_lo - 3.5 * sigma_f) / df))
+        k_end = min(n_f, int((f_hi + 3.5 * sigma_f) / df) + 1)
+        if t_end <= t_start or k_end <= k_start:
+            continue
+
+        dt_rel = t[t_start:t_end][None, :] - t0
+        env_t = np.where(
+            dt_rel >= -0.010,
+            (1.0 - np.exp(-np.maximum(dt_rel + 0.010, 0.0) / 0.012))
+            * np.exp(-np.maximum(dt_rel, 0.0) / tau),
+            0.0,
+        )
+        f_inst = f0 * (1.0 + chirp * (1.0 - np.exp(-np.maximum(dt_rel, 0.0) / (0.8 * tau))))
+        spec = np.exp(-0.5 * ((f[k_start:k_end][:, None] - f_inst) / sigma_f) ** 2)
+        sp_loc = 0.6 + 0.4 * speckle_body[k_start:k_end, t_start:t_end]
+        power[k_start:k_end, t_start:t_end] += (amp * env_t * spec * sp_loc) ** 2
+
+    # Residual post-shutoff drips falling from the spout into the wet sink
+    drips = [
+        (4.355, 1320.0, 0.30, 0.026, 4.8, 1.4),
+        (4.462, 1640.0, 0.28, 0.022, 3.8, 1.1),
+        (4.558, 1960.0, 0.25, 0.018, 2.5, 0.8),
+    ]
+    for td, fd, ch, taud, ampb, amps in drips:
+        # Brief droplet surface impact splash
+        ts0 = max(0, int((td - 0.004) / dt))
+        ts1 = min(n_t, int((td + 0.024) / dt) + 1)
+        ks0 = max(4, int(1400.0 / df))
+        ks1 = min(n_f, int(6800.0 / df) + 1)
+        dt_s = t[ts0:ts1][None, :] - td
+        env_s = np.where(
+            dt_s >= -0.002,
+            (1.0 - np.exp(-np.maximum(dt_s + 0.002, 0.0) / 0.0015))
+            * np.exp(-np.maximum(dt_s, 0.0) / 0.0055),
+            0.0,
+        )
+        spec_s = np.exp(-0.5 * ((f[ks0:ks1][:, None] - 3600.0) / 1350.0) ** 2)
+        power[ks0:ks1, ts0:ts1] += (
+            amps * env_s * spec_s * speckle_spl[ks0:ks1, ts0:ts1]
+        ) ** 2
+
+        # Crisp upward-chirping Minnaert droplet plip
+        tb = td + 0.006
+        tb0 = max(0, int((tb - 0.004) / dt))
+        tb1 = min(n_t, int((tb + 5.0 * taud) / dt) + 1)
+        sig_b = 26.0 + 0.014 * fd
+        kb0 = max(2, int((fd - 4.0 * sig_b) / df))
+        kb1 = min(n_f, int((fd * (1.0 + ch) + 4.0 * sig_b) / df) + 1)
+        dt_b = t[tb0:tb1][None, :] - tb
+        env_b = np.where(
+            dt_b >= -0.003,
+            (1.0 - np.exp(-np.maximum(dt_b + 0.003, 0.0) / 0.0020))
+            * np.exp(-np.maximum(dt_b, 0.0) / taud),
+            0.0,
+        )
+        f_b = fd * (1.0 + ch * (1.0 - np.exp(-np.maximum(dt_b, 0.0) / (0.65 * taud))))
+        spec_b = np.exp(-0.5 * ((f[kb0:kb1][:, None] - f_b) / sig_b) ** 2)
+        power[kb0:kb1, tb0:tb1] += (ampb * env_b * spec_b) ** 2
+
+    # Clean leading and trailing silence gate and DC removal
+    master_gate = _smoothstep((t - 0.22) / 0.02) * (1.0 - _smoothstep((t - 4.62) / 0.03))
+    power *= (master_gate * master_gate)[None, :]
+    power[0, :] = 0.0
+    power[1, :] *= 0.04
+    power[2, :] *= 0.25
+
+    mag = np.sqrt(np.maximum(power, 0.0))
+    spec_db = 20.0 * np.log10(np.maximum(mag, 1e-2) / 100.0)
+    return np.clip(spec_db, -80.0, 0.0).astype(np.float32)
+```

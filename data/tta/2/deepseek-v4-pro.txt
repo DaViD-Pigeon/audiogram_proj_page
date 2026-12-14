@@ -1,0 +1,83 @@
+def draw():
+    n_freq = 513
+    n_frames = 1451
+    f = np.arange(n_freq) * (16000.0 / 1024.0)
+
+    base = -36.0
+    base += 5.0 * np.exp(-((f - 2500.0) ** 2) / (2.0 * 1200.0 ** 2))
+    base -= 10.0 * np.exp(-((f - 100.0) ** 2) / (2.0 * 200.0 ** 2))
+    base -= 4.0 * ((f / 7000.0) ** 1.5)
+    base = np.clip(base, -80.0, -10.0)
+
+    raw = np.empty((n_freq, n_frames), dtype=np.float64)
+    lcg = 123456789
+    for i in range(n_freq):
+        for j in range(n_frames):
+            lcg = (1664525 * lcg + 1013904223) % 4294967296
+            raw[i, j] = lcg / 4294967296.0
+
+    smooth = np.zeros_like(raw)
+    kernel = np.ones(5) / 5.0
+    for i in range(n_freq):
+        smooth[i] = np.convolve(raw[i], kernel, mode='same')
+
+    bg_db = base[:, None] + (smooth - 0.5) * 8.0
+    bg_db = np.clip(bg_db, -80.0, 0.0)
+
+    amp = np.power(10.0, bg_db / 20.0)
+
+    fade_in = 120
+    fade_out = 180
+    env = np.ones(n_frames)
+    env[:fade_in] = np.linspace(0.0, 1.0, fade_in) ** 2
+    env[-fade_out:] = np.linspace(1.0, 0.0, fade_out) ** 2
+    amp = amp * env[None, :]
+
+    drop_shape = 1.0 - 0.6 * np.exp(-((f - 50.0) ** 2) / (2.0 * 150.0 ** 2))
+    drop_shape -= 0.25 * ((f / 9000.0) ** 2)
+    drop_shape = np.clip(drop_shape, 0.15, 1.0)
+
+    start_frame = fade_in + 10
+    end_frame = n_frames - fade_out - 20
+
+    drops = []
+    n_drops = 680
+    lcg = 987654321
+    for _ in range(n_drops):
+        lcg = (1103515245 * lcg + 12345) % 2147483648
+        r1 = lcg / 2147483648.0
+        lcg = (1103515245 * lcg + 12345) % 2147483648
+        r2 = lcg / 2147483648.0
+        lcg = (1103515245 * lcg + 12345) % 2147483648
+        r3 = lcg / 2147483648.0
+        dur = int(3 + r3 * 5)
+        if dur > 8:
+            dur = 8
+        max_onset = end_frame - dur
+        onset = int(start_frame + r1 * (max_onset - start_frame + 1))
+        if onset < start_frame:
+            onset = start_frame
+        if onset > max_onset:
+            onset = max_onset
+        peak = 0.04 + r2 * 0.18
+        drops.append((onset, peak, dur))
+    drops.sort()
+
+    for onset, peak, dur in drops:
+        if dur == 1:
+            env_drop = np.ones(1)
+        else:
+            env_drop = np.zeros(dur)
+            env_drop[0] = 0.4
+            env_drop[1] = 1.0
+            if dur > 2:
+                decay = np.arange(dur - 2) + 1
+                env_drop[2:] = np.exp(-0.9 * decay)
+        amp[:, onset:onset + dur] += (drop_shape[:, None] * peak) * env_drop[None, :]
+
+    amp = np.maximum(amp, 1e-4)
+    amp = np.minimum(amp, 1.0)
+    grid = 20.0 * np.log10(amp)
+    grid = np.clip(grid, -80.0, 0.0)
+
+    return grid

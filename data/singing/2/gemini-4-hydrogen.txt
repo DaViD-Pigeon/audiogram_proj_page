@@ -1,0 +1,253 @@
+def draw():
+    SR = 16000.0
+    N_FFT = 1024
+    WIN_LEN = 400
+    HOP_LEN = 64
+    T = 1433
+    N_BINS = 513
+
+    bin_hz = SR / N_FFT
+    hop_s = HOP_LEN / SR
+    times = np.arange(T, dtype=np.float64) * hop_s
+    k_bins = np.arange(N_BINS, dtype=np.float64)
+    freqs = k_bins * bin_hz
+
+    def smooth_step(x):
+        u = np.clip(x, 0.0, 1.0)
+        return 0.5 * (1.0 - np.cos(np.pi * u))
+
+    # Score: (midi_pitch, onset, offset)
+    notes = [
+        (69, 0.060, 0.762),  # even
+        (67, 0.762, 1.250),  # when
+        (67, 1.250, 1.510),  # the
+        (64, 1.510, 1.760),  # music's
+        (65, 1.760, 2.249),  # music's
+        (64, 2.249, 2.970),  # music's
+        (62, 3.330, 3.844),  # gone
+        (65, 3.844, 4.254),  # gone
+        (67, 4.254, 4.644),  # gone
+        (69, 4.644, 4.905),  # gone
+        (62, 4.905, 5.630),  # gone
+    ]
+
+    # Build continuous pitch track (MIDI) with smooth portamento and vibrato
+    midi = np.full(T, 69.0, dtype=np.float64)
+    for idx, (p, on, off) in enumerate(notes):
+        if idx == 0:
+            midi[times < off] = float(p)
+        else:
+            prev_p, prev_on, prev_off = notes[idx - 1]
+            if on - prev_off < 0.05:
+                leap = abs(p - prev_p)
+                glide = 0.048 if leap >= 4 else 0.034
+                t_a = on - 0.35 * glide
+                t_b = on + 0.65 * glide
+                w = smooth_step((times - t_a) / (t_b - t_a))
+                mask = times >= t_a
+                midi[mask] = float(prev_p) * (1.0 - w[mask]) + float(p) * w[mask]
+            else:
+                midi[times >= prev_off + 0.1] = float(p)
+
+    # Phrase-onset gentle pitch scoop
+    scoop1 = 0.32 * (1.0 - smooth_step((times - 0.060) / 0.040)) * (times < 0.15)
+    scoop2 = 0.28 * (1.0 - smooth_step((times - 3.340) / 0.040)) * ((times >= 3.20) & (times < 3.45))
+    midi = midi - scoop1 - scoop2
+
+    # Vibrato on sustained portions of notes
+    vib_depth = np.zeros(T, dtype=np.float64)
+    for p, on, off in notes:
+        dur = off - on
+        if dur > 0.24:
+            in_note = (times >= on) & (times < off)
+            age = times - on
+            rem = off - times
+            ramp_in = smooth_step((age - 0.08) / 0.14)
+            ramp_out = smooth_step(rem / 0.08)
+            depth = 0.32 if dur > 0.45 else 0.24
+            vib_depth[in_note] = np.maximum(vib_depth[in_note], depth * ramp_in[in_note] * ramp_out[in_note])
+
+    # Reduce vibrato during final voiceless/nasal consonants
+    vib_depth *= 1.0 - smooth_step((times - 2.65) / 0.08) * (times < 3.10)
+    vib_depth *= 1.0 - smooth_step((times - 5.38) / 0.08)
+    vib_rate = 5.45 + 0.20 * np.sin(2.0 * np.pi * 0.4 * times)
+    midi = midi + vib_depth * np.sin(2.0 * np.pi * vib_rate * times)
+
+    f0 = 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
+
+    # Phoneme parameter table:
+    # (F1, F2, F3, F4, B1, B2, B3, B4, v_gain, nasality, fric_gain, fric_fc, fric_bw, sib_hp)
+    ph = {
+        "sil":     (500, 1500, 2600, 3800, 120, 150, 190, 240, 0.00, 0.0, 0.0000, 3000, 1500, 0.0),
+        "i:":      (310, 2650, 3250, 4000,  95, 130, 175, 240, 0.95, 0.0, 0.0000, 3000, 1500, 0.0),
+        "v":       (360, 1850, 2800, 3850, 110, 150, 190, 250, 0.35, 0.0, 0.0055, 3800, 3400, 0.0),
+        "@":       (490, 1620, 2720, 3820, 110, 140, 180, 240, 0.90, 0.0, 0.0000, 3000, 1500, 0.0),
+        "n":       (285, 1420, 2550, 3700, 110, 160, 200, 250, 0.52, 1.0, 0.0000, 3000, 1500, 0.0),
+        "w":       (330,  780, 2450, 3700, 105, 125, 180, 240, 0.78, 0.0, 0.0022, 2600, 1600, 0.0),
+        "E":       (600, 2000, 2850, 3900, 115, 140, 180, 240, 1.00, 0.0, 0.0000, 3000, 1500, 0.0),
+        "D":       (400, 1500, 2650, 3800, 115, 150, 190, 240, 0.38, 0.0, 0.0060, 4200, 3200, 0.0),
+        "m":       (280, 1100, 2450, 3700, 105, 150, 190, 250, 0.50, 1.0, 0.0000, 3000, 1500, 0.0),
+        "j":       (310, 2550, 3150, 3950, 100, 135, 175, 240, 0.88, 0.0, 0.0000, 3000, 1500, 0.0),
+        "u:":      (350,  950, 2500, 3700, 105, 120, 175, 240, 0.96, 0.0, 0.0000, 3000, 1500, 0.0),
+        "z":       (360, 1800, 2750, 3850, 110, 140, 180, 240, 0.34, 0.0, 0.0155, 5600, 2000, 1.0),
+        "I":       (450, 2150, 2900, 3900, 110, 140, 180, 240, 0.95, 0.0, 0.0000, 3000, 1500, 0.0),
+        "s":       (450, 1800, 2750, 3850, 115, 150, 190, 240, 0.00, 0.0, 0.0240, 5900, 2000, 1.0),
+        "g_pre":   (280, 1750, 2600, 3750, 110, 150, 190, 240, 0.24, 0.0, 0.0000, 2100, 1300, 0.0),
+        "g_rel":   (480, 1750, 2600, 3750, 115, 140, 180, 240, 0.65, 0.0, 0.0000, 2100, 1300, 0.0),
+        "O:":      (620,  980, 2650, 3750, 120, 130, 180, 240, 1.00, 0.0, 0.0000, 3000, 1500, 0.0),
+    }
+
+    # Sequential transitions: (t_start, t_end, target_phoneme)
+    transitions = [
+        (0.058, 0.095, "i:"),
+        (0.335, 0.365, "v"),
+        (0.420, 0.450, "@"),
+        (0.580, 0.610, "n"),
+        (0.750, 0.775, "w"),
+        (0.815, 0.885, "E"),
+        (1.100, 1.130, "n"),
+        (1.240, 1.260, "D"),
+        (1.305, 1.325, "@"),
+        (1.498, 1.522, "m"),
+        (1.565, 1.585, "j"),
+        (1.615, 1.685, "u:"),
+        (2.238, 2.260, "z"),
+        (2.320, 2.345, "I"),
+        (2.725, 2.745, "sil"),
+        (2.812, 2.828, "s"),
+        (2.942, 2.972, "sil"),
+        (3.324, 3.336, "g_pre"),
+        (3.362, 3.376, "g_rel"),
+        (3.378, 3.435, "O:"),
+        (5.420, 5.460, "n"),
+        (5.575, 5.635, "sil"),
+    ]
+
+    n_params = len(ph["sil"])
+    tracks = np.zeros((n_params, T), dtype=np.float64)
+    for j in range(n_params):
+        tracks[j, :] = ph["sil"][j]
+
+    for ta, tb, name in transitions:
+        w = smooth_step((times - ta) / (tb - ta))
+        tgt = ph[name]
+        for j in range(n_params):
+            tracks[j] = tracks[j] * (1.0 - w) + tgt[j] * w
+
+    F1, F2, F3, F4, B1, B2, B3, B4, v_gain, nasality, fric_gain, fric_fc, fric_bw, sib_hp = tracks
+
+    # Expressive phrasing dynamics
+    expr = np.ones(T, dtype=np.float64)
+    expr *= 0.88 + 0.08 * smooth_step((times - 0.06) / 0.12)
+    expr -= 0.06 * smooth_step((times - 1.22) / 0.06) * (1.0 - smooth_step((times - 1.48) / 0.06))
+    expr += 0.08 * smooth_step((times - 1.74) / 0.14) * (1.0 - smooth_step((times - 2.22) / 0.10))
+    # Phrase 2 ("gone" melisma)
+    p2 = (
+        0.86
+        + 0.07 * smooth_step((times - 3.82) / 0.12)
+        + 0.07 * smooth_step((times - 4.23) / 0.12)
+        + 0.05 * smooth_step((times - 4.62) / 0.10)
+        - 0.14 * smooth_step((times - 4.92) / 0.25)
+        - 0.14 * smooth_step((times - 5.35) / 0.20)
+    )
+    in_p2 = times >= 3.20
+    expr[in_p2] = p2[in_p2]
+    v_gain = v_gain * expr
+
+    # Natural female formant tuning when F0 approaches/exceeds F1
+    F1_eff = np.maximum(F1, 0.88 * f0)
+
+    def vt_envelope(f, f0_val, f1, f2, f3, f4, b1, b2, b3, b4, nas):
+        tilt = (f0_val / np.maximum(f, f0_val)) ** 0.85
+        hf_roll = 1.0 / (1.0 + (f / 4200.0) ** 2.5)
+        q1 = f1 / b1
+        l1 = ((f1 ** 2) / np.sqrt((f ** 2 - f1 ** 2) ** 2 + (b1 * f) ** 2 + 1e-12)) / q1
+        r2 = (b2 * f) / np.sqrt((f ** 2 - f2 ** 2) ** 2 + (b2 * f) ** 2 + 1e-12)
+        r3 = (b3 * f) / np.sqrt((f ** 2 - f3 ** 2) ** 2 + (b3 * f) ** 2 + 1e-12)
+        r4 = (b4 * f) / np.sqrt((f ** 2 - f4 ** 2) ** 2 + (b4 * f) ** 2 + 1e-12)
+        vt = l1 + 0.72 * r2 + 0.52 * r3 + 0.25 * r4
+        nas_filt = 1.0 - nas * (
+            0.72 * (f ** 2 / (f ** 2 + 650.0 ** 2))
+            + 0.20 * np.exp(-((f - 1050.0) / 350.0) ** 2)
+        )
+        return tilt * hf_roll * vt * nas_filt
+
+    # Generate harmonics h = 1..27
+    n_harm = 27
+    h_idx = np.arange(1, n_harm + 1, dtype=np.float64)[:, None]
+    fh = h_idx * f0[None, :]
+    bh = fh / bin_hz
+
+    env_h = vt_envelope(
+        fh,
+        f0[None, :],
+        F1_eff[None, :],
+        F2[None, :],
+        F3[None, :],
+        F4[None, :],
+        B1[None, :],
+        B2[None, :],
+        B3[None, :],
+        B4[None, :],
+        nasality[None, :],
+    )
+
+    ah = 0.36 * v_gain[None, :] * env_h
+    # Fade harmonics smoothly near Nyquist
+    ah *= np.clip((7900.0 - fh) / 600.0, 0.0, 1.0)
+    ah[fh >= 7900.0] = 0.0
+
+    # Splat harmonics using 400-sample Hann window mainlobe kernel
+    harm_mag = np.zeros((N_BINS, T), dtype=np.float64)
+    b0 = np.round(bh).astype(np.int32)
+    t_grid = np.broadcast_to(np.arange(T, dtype=np.int32), (n_harm, T))
+    win_ratio = WIN_LEN / float(N_FFT)
+
+    for d in range(-5, 6):
+        bk = b0 + d
+        x = (bk - bh) * win_ratio
+        valid = (bk >= 0) & (bk < N_BINS) & (ah > 0.0) & (np.abs(x) < 2.0)
+        if np.any(valid):
+            xv = x[valid]
+            w = np.abs(np.sinc(xv) + 0.5 * np.sinc(xv - 1.0) + 0.5 * np.sinc(xv + 1.0))
+            harm_mag[bk[valid], t_grid[valid]] += ah[valid] * w
+
+    # Aspiration / breathiness noise during voiced regions
+    f_grid = freqs[:, None]
+    asp_band = np.exp(-0.5 * ((f_grid - 3000.0) / 1400.0) ** 2)
+    onset_breath = 0.0020 * (
+        np.exp(-0.5 * ((times - 0.085) / 0.045) ** 2)
+        + np.exp(-0.5 * ((times - 0.785) / 0.035) ** 2)
+        + np.exp(-0.5 * ((times - 5.560) / 0.045) ** 2)
+    )
+    asp_mag = (0.0020 * v_gain[None, :] + onset_breath[None, :]) * asp_band
+
+    # Fricative noise (/v, D, z, s/)
+    fric_band = np.exp(-0.5 * ((f_grid - fric_fc[None, :]) / np.maximum(fric_bw[None, :], 200.0)) ** 2)
+    sib_cutoff = 1.0 / (1.0 + (3600.0 / np.maximum(f_grid, 100.0)) ** 4)
+    non_sib_cutoff = 1.0 / (1.0 + (1500.0 / np.maximum(f_grid, 100.0)) ** 3)
+    fric_hp = sib_hp[None, :] * sib_cutoff + (1.0 - sib_hp[None, :]) * non_sib_cutoff
+    fric_mag = fric_gain[None, :] * fric_band * fric_hp
+
+    # Stop release bursts (/k/ at 2.802s, /g/ at 3.368s)
+    k_burst = 0.032 * np.exp(-0.5 * ((times - 2.802) / 0.0075) ** 2)
+    k_band = np.exp(-0.5 * ((f_grid - 2500.0) / 900.0) ** 2) * (1.0 / (1.0 + (1000.0 / np.maximum(f_grid, 100.0)) ** 4))
+    g_burst = 0.022 * np.exp(-0.5 * ((times - 3.368) / 0.0065) ** 2)
+    g_band = np.exp(-0.5 * ((f_grid - 2100.0) / 750.0) ** 2) * (1.0 / (1.0 + (900.0 / np.maximum(f_grid, 100.0)) ** 4))
+    burst_mag = k_burst[None, :] * k_band + g_burst[None, :] * g_band
+
+    # Subtle deterministic texture on broadband noise components
+    t_idx = np.arange(T, dtype=np.float64)[None, :]
+    tex = 1.0 + 0.10 * np.sin(0.71 * k_bins[:, None] + 1.37 * t_idx) * np.cos(0.43 * k_bins[:, None] - 0.91 * t_idx)
+    noise_mag = (asp_mag + fric_mag + burst_mag) * tex
+
+    total_mag = np.sqrt(harm_mag ** 2 + noise_mag ** 2)
+    db = 20.0 * np.log10(np.maximum(total_mag, 1e-4))
+    db = np.clip(db, -80.0, 0.0)
+
+    # Enforce clean leading, mid-phrase, and trailing silence
+    db[:, times < 0.058] = -80.0
+    db[:, (times >= 2.972) & (times < 3.324)] = -80.0
+    db[:, times >= 5.635] = -80.0
+
+    return db.astype(np.float32)

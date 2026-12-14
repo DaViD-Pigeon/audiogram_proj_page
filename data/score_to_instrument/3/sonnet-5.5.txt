@@ -1,0 +1,66 @@
+def draw():
+    T = 1390
+    hop = 0.004
+    S = np.zeros((513, T))
+    notes = [
+        (67, 0.025, 1.058, 'clarinet'), (79, 0.066, 0.759, 'flute'), (72, 0.078, 0.791, 'oboe'),
+        (60, 0.095, 0.81, 'bassoon'), (76, 0.107, 0.738, 'flute'), (76, 0.738, 1.109, 'flute'),
+        (79, 0.759, 1.128, 'flute'), (72, 0.79, 1.143, 'oboe'), (60, 0.81, 1.156, 'bassoon'),
+        (64, 1.064, 1.261, 'clarinet'), (76, 1.11, 1.487, 'flute'), (79, 1.128, 1.544, 'flute'),
+        (72, 1.143, 1.541, 'oboe'), (60, 1.155, 1.516, 'bassoon'), (64, 1.262, 1.503, 'clarinet'),
+        (76, 1.486, 2.87, 'flute'), (64, 1.502, 2.841, 'clarinet'), (60, 1.517, 2.858, 'bassoon'),
+        (72, 1.541, 2.817, 'oboe'), (79, 1.544, 2.919, 'flute'), (64, 2.841, 3.589, 'clarinet'),
+        (72, 2.847, 3.509, 'oboe'), (60, 2.858, 3.654, 'bassoon'), (76, 2.87, 3.718, 'flute'),
+        (79, 2.919, 3.485, 'flute'), (72, 3.532, 4.618, 'oboe'), (55, 4.269, 5.556, 'bassoon'),
+        (62, 4.304, 5.531, 'clarinet'), (74, 4.629, 4.879, 'oboe'), (70, 4.902, 5.192, 'oboe'),
+        (69, 5.191, 5.556, 'oboe'),
+    ]
+
+    def amp(h, fh, inst):
+        if inst == 'flute':
+            return [1.0, 0.45, 0.2, 0.08, 0.04, 0.02][h - 1] if h <= 6 else 0.0
+        if inst == 'clarinet':
+            if h % 2 == 1:
+                return 1.0 / (h ** 0.8)
+            return 0.12 / h
+        if inst == 'oboe':
+            form = np.exp(-0.5 * ((fh - 1300.0) / 900.0) ** 2)
+            return (0.25 + form) / (h ** 0.6) * 0.8
+        if inst == 'bassoon':
+            form = np.exp(-0.5 * ((fh - 500.0) / 400.0) ** 2)
+            return (0.15 + form) / (h ** 0.5) * 0.9
+        return 0.0
+
+    gain = {'flute': 0.35, 'clarinet': 0.3, 'oboe': 0.25, 'bassoon': 0.3}
+    ks = np.arange(513)
+    for p, on, off, inst in notes:
+        i0 = max(0, int(on / hop))
+        i1 = min(T, int((off + 0.04) / hop) + 1)
+        if i1 <= i0:
+            continue
+        t = np.arange(i0, i1) * hop
+        att = np.clip((t - on) / 0.03, 0.0, 1.0)
+        rel = np.clip((off + 0.04 - t) / 0.04, 0.0, 1.0)
+        env = np.minimum(att, rel)
+        # slight sustain swell
+        env = env * (0.85 + 0.15 * np.clip((t - on) / 0.2, 0.0, 1.0))
+        f0 = 440.0 * 2.0 ** ((p - 69) / 12.0)
+        h = 1
+        while True:
+            fh = f0 * h
+            if fh > 7800.0:
+                break
+            a = amp(h, fh, inst) if (inst != 'flute' or h <= 6) else 0.0
+            if a > 0.005:
+                kc = fh / 15.625
+                lo = max(0, int(kc) - 8)
+                hi = min(513, int(kc) + 9)
+                g = np.exp(-0.5 * ((ks[lo:hi] - kc) / 1.6) ** 2)
+                S[lo:hi, i0:i1] += 100.0 * gain[inst] * a * np.outer(g, env)
+            h += 1
+            if h > 40:
+                break
+    S = np.maximum(S, 1e-9)
+    D = 20.0 * np.log10(S / 100.0)
+    D = np.clip(D, -80.0, 0.0)
+    return D.astype(float)

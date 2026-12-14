@@ -1,0 +1,110 @@
+def draw():
+    T = 2501
+    grid = np.full((513, T), -80.0)
+    BHZ = 16000.0 / 1024.0
+
+    def note(f0, t0, dur, peak, nh, hdrop, tau, att):
+        n = int(dur)
+        if n <= 0:
+            return
+        tt = np.arange(n, dtype=np.float64)
+        env = np.exp(-tt / tau)
+        a = np.minimum(tt / float(att), 1.0)
+        lin = env * a + 1e-9
+        edb = 20.0 * np.log10(lin) + peak
+        vib = 0.7 * np.sin(tt * 0.31)
+        for h in range(1, nh + 1):
+            b = (f0 * h) / BHZ
+            if b >= 511.0:
+                break
+            ha = -hdrop * (h - 1)
+            seg = edb + ha + vib
+            bi = int(np.floor(b))
+            fr = b - bi
+            grid[bi, t0:t0 + n] = np.maximum(grid[bi, t0:t0 + n], seg - 6.0 * fr)
+            if bi + 1 < 513:
+                grid[bi + 1, t0:t0 + n] = np.maximum(grid[bi + 1, t0:t0 + n], seg - 6.0 * (1.0 - fr))
+
+    def band(f_lo, f_hi, t0, dur, peak, tau):
+        n = int(dur)
+        if n <= 0:
+            return
+        tt = np.arange(n, dtype=np.float64)
+        edb = 20.0 * np.log10(np.exp(-tt / tau) + 1e-9) + peak
+        b0 = int(f_lo / BHZ)
+        b1 = min(int(f_hi / BHZ), 512)
+        for b in range(b0, b1):
+            f = (b + 0.5) * BHZ
+            tilt = -14.0 * max(0.0, np.log2(max(f, 1.0) / 1000.0))
+            jit = 2.5 * np.sin(b * 2.3 + t0 * 0.7)
+            seg = edb + tilt + jit
+            grid[b, t0:t0 + n] = np.maximum(grid[b, t0:t0 + n], seg)
+
+    def kick(t0):
+        n = 100
+        tt = np.arange(n, dtype=np.float64)
+        f = 46.0 + 60.0 * np.exp(-tt / 12.0)
+        edb = 20.0 * np.log10(np.exp(-tt / 22.0) + 1e-9) - 3.0
+        for i in range(n):
+            b = f[i] / BHZ
+            bi = int(b)
+            if bi < 511:
+                fr = b - bi
+                if edb[i] > grid[bi, t0 + i]:
+                    grid[bi, t0 + i] = edb[i]
+                if edb[i] - 3.0 * fr > grid[bi + 1, t0 + i]:
+                    grid[bi + 1, t0 + i] = edb[i] - 3.0 * fr
+
+    def clap(t0, gain=0.0):
+        for j, off in enumerate((0, 9, 18)):
+            band(400.0, 3500.0, t0 + off, 9, -13.0 + gain + 2.0 * j, 2.0)
+        band(300.0, 4200.0, t0 + 27, 85, -13.0 + gain, 17.0)
+
+    def hat(t0, vel):
+        band(5500.0, 9800.0, t0, 8, vel, 2.5)
+
+    notes_A = [220.0, 261.63, 329.63, 440.0, 329.63, 261.63, 246.94, 196.0]
+    bass_notes = [55.0, 55.0, 65.41, 82.41]
+
+    def bar(start, gain=0.0, kick_on=True, clap_on=True, hat_on=True,
+            bass_on=True, pad_on=True, arp_on=True, stab_on=True):
+        if bass_on:
+            for i in range(4):
+                note(bass_notes[i], start + i * 125, 118, -8.0 + gain, 5, 9, 70, 8)
+        if kick_on:
+            for i in range(4):
+                kick(start + i * 125)
+        if clap_on:
+            clap(start + 125, gain)
+            clap(start + 375, gain)
+        if hat_on:
+            for i in range(8):
+                vel = -24.0 + gain if i % 2 == 0 else -28.0 + gain
+                hat(start + int(i * 62.5), vel)
+        if arp_on:
+            for i in range(8):
+                f = notes_A[i % 8]
+                note(f, start + int(i * 62.5), 56, -16.0 + gain, 5, 7, 30, 5)
+        if stab_on:
+            for i in (3, 6, 11, 14):
+                note(659.25, start + int(i * 31.25), 22, -13.0 + gain, 6, 9, 12, 2)
+        if pad_on:
+            for f in (220.0, 261.63, 329.63):
+                note(f, start, 460, -20.0 + gain, 4, 13, 300, 80)
+
+    bar(80, gain=-5.0, kick_on=False, clap_on=False, hat_on=False, stab_on=False)
+    bar(580, gain=-2.0, clap_on=False)
+    bar(1080)
+    bar(1580)
+    clap(1580 + 440, 0.0)
+    clap(1580 + 460, -2.0)
+    clap(1580 + 476, -4.0)
+    for f in (220.0, 261.63, 329.63, 440.0):
+        note(f, 2080, 320, -18.0, 4, 13, 90, 40)
+    note(110.0, 2080, 320, -16.0, 5, 9, 90, 30)
+
+    idx = np.arange(T, dtype=np.float64)
+    fad = np.clip((2420.0 - idx) / 60.0, 0.0, 1.0)
+    grid = grid + 20.0 * np.log10(np.maximum(fad, 1e-9))[None, :]
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

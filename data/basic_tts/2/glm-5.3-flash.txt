@@ -1,0 +1,180 @@
+def draw():
+    SR = 16000.0
+    NFFT = 1024
+    FR = 250.0  # frames per second (hop 64 at 16 kHz)
+    fk = np.arange(NFFT // 2 + 1) * (SR / NFFT)
+
+    DUR = 4.75
+    T = int(DUR * FR)
+    tsec = (np.arange(T) + 0.5) / FR
+
+    segs = []
+    def seg(t0, t1, kind, F=None, amp=0.0, f0a=0.0, f0b=None):
+        if f0b is None:
+            f0b = f0a
+        segs.append((t0, t1, kind, F, amp, f0a, f0b))
+
+    # 他 tā (tone 1)
+    seg(0.300, 0.345, 'sil')
+    seg(0.345, 0.358, 'burst', amp=0.45)
+    seg(0.358, 0.400, 'h', amp=0.30)
+    seg(0.400, 0.640, 'v', (730, 1150, 2500), 0.88, 185, 185)
+    # 的 de (neutral)
+    seg(0.665, 0.690, 'sil')
+    seg(0.690, 0.700, 'burst', amp=0.40)
+    seg(0.700, 0.835, 'v', (480, 1450, 2500), 0.66, 150, 142)
+    # 性 xìng (tone 4)
+    seg(0.900, 1.000, 'x', amp=0.50)
+    seg(1.000, 1.120, 'v', (280, 2250, 3000), 0.85, 188, 155)
+    seg(1.120, 1.270, 'n', (260, 2100, 2800), 0.55, 155, 138)
+    # 格 gé (tone 2)
+    seg(1.290, 1.315, 'sil')
+    seg(1.315, 1.330, 'burst', amp=0.42)
+    seg(1.330, 1.560, 'v', (500, 1150, 2450), 0.84, 133, 192)
+    # 和 hé (tone 2)
+    seg(1.585, 1.640, 'h', amp=0.32)
+    seg(1.640, 1.870, 'v', (490, 1200, 2450), 0.82, 130, 180)
+    # 我 wǒ (tone 3, dipping)
+    seg(1.930, 1.995, 'v', (320, 760, 2400), 0.70, 145, 145)
+    seg(1.995, 2.140, 'v', (480, 860, 2600), 0.85, 145, 112)
+    seg(2.140, 2.275, 'v', (480, 860, 2600), 0.85, 112, 132)
+    # 的 de (neutral)
+    seg(2.295, 2.320, 'sil')
+    seg(2.320, 2.332, 'burst', amp=0.40)
+    seg(2.332, 2.465, 'v', (480, 1450, 2500), 0.64, 146, 138)
+    # 完 wán (tone 2)
+    seg(2.525, 2.585, 'v', (320, 760, 2400), 0.68, 132, 134)
+    seg(2.585, 2.745, 'v', (730, 1150, 2500), 0.86, 140, 186)
+    seg(2.745, 2.865, 'n', (260, 1500, 2600), 0.55, 186, 192)
+    # 全 quán (tone 2)
+    seg(2.885, 2.905, 'sil')
+    seg(2.905, 2.985, 'x', amp=0.45)
+    seg(2.985, 3.065, 'v', (300, 1750, 2500), 0.72, 138, 142)
+    seg(3.065, 3.225, 'v', (720, 1150, 2500), 0.86, 148, 192)
+    seg(3.225, 3.345, 'n', (260, 1500, 2600), 0.55, 192, 196)
+    # 相 xiāng (tone 1)
+    seg(3.405, 3.495, 'x', amp=0.48)
+    seg(3.495, 3.585, 'v', (280, 2300, 3000), 0.80, 184, 184)
+    seg(3.585, 3.765, 'v', (730, 1200, 2500), 0.85, 184, 183)
+    seg(3.765, 3.935, 'n', (260, 2000, 2700), 0.55, 182, 180)
+    # 反 fǎn (tone 3, full dip and rise)
+    seg(3.955, 4.025, 'f', amp=0.38)
+    seg(4.025, 4.175, 'v', (730, 1150, 2500), 0.82, 145, 112)
+    seg(4.175, 4.280, 'v', (730, 1150, 2500), 0.82, 112, 124)
+    seg(4.280, 4.420, 'n', (260, 1500, 2600), 0.55, 124, 150)
+
+    F1 = np.zeros(T); F2 = np.zeros(T); F3 = np.zeros(T)
+    AMP = np.zeros(T); F0 = np.zeros(T)
+    MASK = np.zeros(T, dtype=bool)
+    SET = np.zeros(T, dtype=bool)
+    KIND = np.empty(T, dtype='<U8')
+
+    for (t0, t1, kind, F, amp, f0a, f0b) in segs:
+        i0 = max(0, int(round(t0 * FR)))
+        i1 = min(T, int(round(t1 * FR)))
+        if i1 <= i0:
+            continue
+        if F is not None:
+            F1[i0:i1] = F[0]; F2[i0:i1] = F[1]; F3[i0:i1] = F[2]
+            SET[i0:i1] = True
+        AMP[i0:i1] = amp
+        F0[i0:i1] = f0a + (f0b - f0a) * np.linspace(0.0, 1.0, i1 - i0)
+        if kind in ('v', 'n'):
+            MASK[i0:i1] = True
+        KIND[i0:i1] = kind
+
+    def fill_nearest(x, valid):
+        y = x.copy()
+        n = x.shape[0]
+        first = -1
+        last = 0.0
+        for i in range(n):
+            if valid[i]:
+                if first < 0:
+                    first = i
+                last = y[i]
+            else:
+                y[i] = last
+        if first > 0:
+            y[:first] = y[first]
+        return y
+
+    F1 = fill_nearest(F1, SET)
+    F2 = fill_nearest(F2, SET)
+    F3 = fill_nearest(F3, SET)
+    F0f = fill_nearest(F0, MASK)
+
+    def smooth(x, w):
+        return np.convolve(x, np.ones(w) / w, mode='same')
+
+    F1 = smooth(F1, 9)
+    F2 = smooth(F2, 9)
+    F3 = smooth(F3, 9)
+    F0s = smooth(F0f, 5)
+
+    # amplitude ramps at true silence boundaries
+    i = 0
+    while i < T:
+        if AMP[i] > 0:
+            j = i
+            while j < T and AMP[j] > 0:
+                j += 1
+            k = min(4, j - i)
+            if k >= 2:
+                AMP[i:i + k] *= np.linspace(0.25, 1.0, k)
+            k = min(9, j - i)
+            if k >= 2:
+                AMP[j - k:j] *= np.linspace(1.0, 0.12, k)
+            i = j
+        else:
+            i += 1
+    AMP = smooth(AMP, 5)
+
+    M = np.zeros((fk.shape[0], T))
+    for i in range(T):
+        a = AMP[i]
+        if a <= 1e-4:
+            continue
+        if MASK[i]:
+            f0 = F0s[i]
+            if f0 < 60.0:
+                f0 = 60.0
+            nh = int(min(60, (SR * 0.5 - 100.0) / f0))
+            if nh < 1:
+                continue
+            n = np.arange(1, nh + 1)
+            fh = n * f0
+            env = (np.exp(-0.5 * ((fh - F1[i]) / 110.0) ** 2)
+                   + 0.72 * np.exp(-0.5 * ((fh - F2[i]) / 150.0) ** 2)
+                   + 0.34 * np.exp(-0.5 * ((fh - F3[i]) / 220.0) ** 2)
+                   + 0.12 * np.exp(-0.5 * ((fh - 3800.0) / 350.0) ** 2)
+                   + 0.05 * np.exp(-fh / 800.0))
+            g = env * (n ** -0.25)
+            g = g * (1.0 + 0.06 * np.sin(2 * np.pi * 0.9 * tsec[i] + fh * 0.031))
+            sigma = 0.42 * f0
+            comb = np.exp(-0.5 * (((fk[:, None] - fh[None, :]) / sigma) ** 2)).sum(axis=1)
+            mx = comb.max()
+            if mx <= 0:
+                continue
+            mag = 92.0 * a * comb / mx
+            mag = mag + 2.5 * a * np.exp(-fk / 3500.0) * (0.7 + 0.3 * np.sin(fk / 61.0 + 3.1 * tsec[i]))
+            M[:, i] = mag
+        else:
+            kind = KIND[i]
+            if kind == 'x':
+                shape = np.exp(-0.5 * ((fk - 5200.0) / 2000.0) ** 2) + 0.18 * np.exp(-fk / 2600.0)
+            elif kind == 'h':
+                shape = np.exp(-0.5 * ((fk - 1400.0) / 1300.0) ** 2) + 0.30 * np.exp(-fk / 2200.0)
+            elif kind == 'f':
+                shape = np.exp(-0.5 * ((fk - 3200.0) / 2400.0) ** 2) + 0.35 * np.exp(-fk / 2000.0)
+            elif kind == 'burst':
+                shape = np.exp(-0.5 * ((fk - 3500.0) / 2600.0) ** 2) + 0.40 * np.exp(-fk / 1500.0)
+            else:
+                continue
+            mod = 0.82 + 0.18 * np.sin(2 * np.pi * 2.1 * tsec[i] + 1.3)
+            ripple = 1.0 + 0.15 * np.sin(fk / 91.0 + tsec[i] * 11.0) * np.sin(fk / 233.0 + tsec[i] * 5.0)
+            M[:, i] = 92.0 * a * shape * mod * ripple
+
+    dB = 20.0 * np.log10(np.maximum(M, 1e-9) / 100.0)
+    dB = np.clip(dB, -80.0, 0.0)
+    return dB

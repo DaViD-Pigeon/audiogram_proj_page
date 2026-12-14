@@ -1,0 +1,120 @@
+def draw():
+    FS = 16000
+    HOP = 64
+    N_BINS = 513
+    N_FRAMES = 1225
+    BIN_RES = FS / 1024.0
+
+    grid = np.full((N_BINS, N_FRAMES), -80.0)
+
+    def add_note(g, pitch, onset, offset, instrument):
+        f0 = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+        start = int(onset * FS / HOP + 0.5)
+        end = int(offset * FS / HOP + 0.5)
+        if end <= start:
+            end = start + 1
+        n_frames = end - start
+
+        attack = 4
+        release = 6
+        if n_frames <= attack + release:
+            attack = max(1, n_frames // 4)
+            release = max(1, n_frames // 4)
+            if attack + release > n_frames:
+                attack = max(1, n_frames // 2)
+                release = n_frames - attack
+                if release < 0:
+                    release = 0
+
+        env = np.ones(n_frames)
+        if n_frames > 2:
+            if attack > 0:
+                env[:attack] = np.linspace(0.15, 1.0, attack)
+            if release > 0:
+                env[-release:] = np.linspace(1.0, 0.15, release)
+
+        if instrument == "saxophone":
+            weights = np.array([
+                1.00, 0.92, 0.86, 0.78, 0.72, 0.68, 0.65, 0.62,
+                0.60, 0.58, 0.56, 0.54, 0.52, 0.50, 0.48, 0.45,
+                0.43, 0.40, 0.37, 0.34, 0.30, 0.26, 0.22, 0.18
+            ])
+        else:
+            weights = np.array([1.0, 0.6, 0.4, 0.25, 0.15])
+
+        max_h = int(8000.0 / f0)
+        if max_h < 1:
+            max_h = 1
+        h_values = np.arange(1, max_h + 1)
+
+        components = []
+        for j in range(h_values.size):
+            h = int(h_values[j])
+            if h <= weights.size:
+                strength = weights[h - 1]
+            else:
+                strength = 0.04 / h
+            freq = f0 * h
+            center = freq / BIN_RES
+            k_start = int(np.floor(center)) - 2
+            ks = []
+            ws = []
+            for k in range(k_start, k_start + 5):
+                if k < 0 or k >= N_BINS:
+                    continue
+                dist = k - center
+                ad = -dist if dist < 0 else dist
+                if ad <= 2.0:
+                    w = 0.5 + 0.5 * np.cos(np.pi * dist / 2.0)
+                else:
+                    w = 0.0
+                if w > 0.001:
+                    ks.append(k)
+                    ws.append(w)
+            if len(ks) > 0:
+                components.append((strength, ks, ws))
+
+        for i in range(n_frames):
+            amp = env[i]
+            if amp <= 0.001:
+                continue
+            frame = start + i
+            if frame < 0 or frame >= N_FRAMES:
+                continue
+            for strength, ks, ws in components:
+                base = 100.0 * strength * amp
+                for m in range(len(ks)):
+                    lin = base * ws[m]
+                    if lin < 0.01:
+                        db = -80.0
+                    else:
+                        db = 20.0 * np.log10(lin / 100.0)
+                    k = ks[m]
+                    if db > g[k, frame]:
+                        g[k, frame] = db
+
+    score = [
+        {"pitch": 66, "onset": 0.025, "offset": 0.313, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 0.313, "offset": 0.443, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 0.448, "offset": 0.611, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 0.617, "offset": 0.867, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 0.936, "offset": 1.168, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 1.256, "offset": 1.493, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 1.569, "offset": 1.888, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 1.887, "offset": 2.457, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 2.532, "offset": 2.758, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 2.805, "offset": 3.066, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 3.113, "offset": 3.434, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 3.434, "offset": 3.554, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 3.583, "offset": 3.727, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 3.727, "offset": 4.054, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 4.054, "offset": 4.188, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 4.188, "offset": 4.321, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 4.326, "offset": 4.61, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 4.64, "offset": 4.872, "instrument": "saxophone"}
+    ]
+
+    for note in score:
+        add_note(grid, note["pitch"], note["onset"], note["offset"], note["instrument"])
+
+    return np.clip(grid, -80.0, 0.0)

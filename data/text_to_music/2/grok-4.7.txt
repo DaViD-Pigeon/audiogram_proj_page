@@ -1,0 +1,152 @@
+def draw():
+    F = 513
+    T = 2501
+    grid = np.full((513, 2501), -80.0)
+    mag = np.zeros((F, T), dtype=np.float64)
+
+    def note_hz(semi):
+        return 440.0 * np.exp2(float(semi) / 12.0)
+
+    def paint(freq, start, dur, amp, decay, nh, pluck):
+        start = int(start)
+        dur = int(dur)
+        if dur < 1 or amp <= 0.0:
+            return
+        if start >= T:
+            return
+        if start < 0:
+            dur = dur + start
+            start = 0
+            if dur < 1:
+                return
+        if start + dur > T:
+            dur = T - start
+        if dur < 1:
+            return
+        tt = np.arange(dur, dtype=np.float64)
+        for h in range(1, int(nh) + 1):
+            hf = float(h)
+            f = float(freq) * hf
+            if f >= 7800.0:
+                break
+            s = np.sin(np.pi * hf * float(pluck))
+            if s < 0.0:
+                s = -s
+            roll = (0.72 + 0.28 * s) / (hf ** 0.88)
+            dr = float(decay) * (1.0 + 0.48 * (hf - 1.0))
+            env = float(amp) * roll * np.exp(-dr * tt)
+            if 95.0 < f < 135.0:
+                env = env * 1.2
+            elif 185.0 < f < 245.0:
+                env = env * 1.1
+            binf = f * (1024.0 / 16000.0)
+            if binf < 1.15 or binf > 510.5:
+                continue
+            k_lo = int(np.floor(binf)) - 2
+            k_hi = int(np.floor(binf)) + 3
+            if k_lo < 1:
+                k_lo = 1
+            if k_hi > 511:
+                k_hi = 511
+            if k_hi < k_lo:
+                continue
+            ks = np.arange(k_lo, k_hi + 1, dtype=np.float64)
+            dist = binf - ks
+            w = np.exp(-0.5 * (dist / 0.7) ** 2)
+            w = w / np.sum(w)
+            mag[k_lo:k_hi + 1, start:start + dur] += w[:, np.newaxis] * env[np.newaxis, :]
+
+    def burst(start, amp, k_lo, k_hi, decay_k, frames):
+        start = int(start)
+        if start < 0 or start >= T or amp <= 0.0:
+            return
+        ks_i = np.arange(int(k_lo), int(k_hi))
+        kf = ks_i.astype(np.float64)
+        shape = np.exp(-kf / float(decay_k))
+        shape = shape * (0.62 + 0.38 * np.sin(kf * 0.47 + float(start) * 0.19))
+        nfr = int(frames)
+        for i in range(nfr):
+            t = start + i
+            if t >= T:
+                break
+            att = np.exp(-float(i) * 1.2)
+            mag[int(k_lo):int(k_hi), t] += float(amp) * att * shape
+
+    bar = 320
+    origin = 140
+    dyns = [0.84, 0.94, 1.02, 1.16, 1.08, 1.0]
+    chords = [
+        [-12, -9, -5],
+        [-14, -10, -7],
+        [-16, -12, -9],
+        [-17, -13, -10],
+        [-12, -9, -5],
+        [-12, -9, -5],
+    ]
+    bass = [
+        (-24, -17),
+        (-26, -19),
+        (-28, -21),
+        (-29, -22),
+        (-24, -17),
+        (-24, -17),
+    ]
+    melodies = [
+        [(0, -5, 34, 1.0), (2, 0, 30, 0.95), (3, 3, 26, 0.86), (4, 0, 42, 1.2), (5, 1, 22, 0.72), (6, 0, 30, 0.9), (7, -5, 26, 0.76), (4, 3, 34, 0.62)],
+        [(0, -7, 34, 1.0), (2, -2, 30, 0.96), (3, 2, 26, 0.82), (4, -2, 42, 1.2), (5, 0, 22, 0.74), (6, -2, 30, 0.9), (7, -7, 26, 0.76), (4, -7, 32, 0.58)],
+        [(0, 3, 34, 1.06), (2, 0, 30, 0.96), (3, -4, 26, 0.86), (4, 0, 42, 1.24), (5, 3, 24, 0.9), (6, 0, 30, 0.88), (7, -2, 26, 0.74), (4, 3, 30, 0.6)],
+        [(0, -5, 34, 1.1), (2, -1, 30, 1.02), (3, 2, 26, 0.92), (4, 7, 46, 1.3), (5, 5, 20, 0.7), (6, 2, 30, 0.96), (7, -1, 26, 0.82), (4, 2, 34, 0.58)],
+        [(0, 0, 36, 1.12), (2, 3, 30, 1.0), (3, 7, 26, 0.9), (4, 3, 44, 1.22), (5, 1, 22, 0.74), (6, 0, 34, 1.0), (7, -5, 28, 0.8), (4, 7, 28, 0.52)],
+        [(0, 0, 80, 1.18), (2, -5, 64, 0.92), (4, 3, 140, 1.05), (6, -12, 180, 0.72)],
+    ]
+    stab_offs = [40, 120, 180, 200, 280]
+
+    paint(note_hz(-5), origin - 44, 36, 16.0, 0.02, 9, 0.15)
+    burst(origin - 44, 4.5, 28, 210, 52.0, 2)
+
+    for b in range(6):
+        tbar = origin + b * bar
+        dyn = dyns[b]
+        last = b == 5
+        root_hz = note_hz(bass[b][0])
+        fifth_hz = note_hz(bass[b][1])
+        if last:
+            paint(root_hz, tbar, 640, 38.0 * dyn, 0.0031, 8, 0.2)
+            paint(fifth_hz, tbar + 160, 480, 26.0 * dyn, 0.0038, 7, 0.2)
+        else:
+            paint(root_hz, tbar, 300, 36.0 * dyn, 0.0052, 8, 0.2)
+            paint(fifth_hz, tbar + 160, 240, 26.0 * dyn, 0.0076, 7, 0.2)
+            burst(tbar, 5.0 * dyn, 4, 80, 18.0, 2)
+            burst(tbar + 160, 13.0 * dyn, 4, 110, 20.0, 3)
+        for item in melodies[b]:
+            ei = item[0]
+            semi = item[1]
+            dur = item[2]
+            sc = item[3]
+            dec = 0.0068 if last else 0.0155
+            paint(note_hz(semi), tbar + ei * 40, dur, 26.0 * dyn * sc, dec, 10, 0.15)
+            burst(tbar + ei * 40, 5.2 * dyn * sc, 36, 230, 58.0, 2)
+        if not last:
+            for off in stab_offs:
+                sc = 1.0
+                if off == 180:
+                    sc = 1.18
+                if off == 200:
+                    sc = 1.08
+                use = chords[b]
+                if off != 40 and off != 180:
+                    use = chords[b][:2]
+                coff = off + 3
+                for semi in use:
+                    paint(note_hz(semi), tbar + coff, 58, 13.5 * dyn * sc, 0.052, 5, 0.19)
+                burst(tbar + coff, 6.5 * dyn * sc, 18, 230, 46.0, 2)
+        else:
+            roll = [-24, -17, -12, -9, -5, 0, 3, 7]
+            for i in range(8):
+                semi = roll[i]
+                paint(note_hz(semi), tbar + i * 5, 580, (15.0 + float(i) * 1.6) * dyn, 0.0033, 8, 0.16)
+                burst(tbar + i * 5, 6.0 * dyn, 16, 210, 50.0, 2)
+            burst(tbar, 15.0 * dyn, 4, 130, 22.0, 3)
+
+    grid[:, :] = np.clip(20.0 * np.log10(np.maximum(mag, 0.01) / 100.0), -80.0, 0.0)
+    return grid

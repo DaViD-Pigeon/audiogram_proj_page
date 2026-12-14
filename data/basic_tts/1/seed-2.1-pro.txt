@@ -1,0 +1,78 @@
+def draw():
+    f = np.arange(513) * 16000.0 / 1024.0
+    k = np.arange(513)
+    T = 285
+    lead = 25
+    mag = np.full((513, T), 0.01)
+    tilt = 1.0 / (1.0 + (f / 1000.0) ** 2) ** 0.8
+
+    def add_voiced(s, e, f00, f01, f10, f11, f20, f21, f30, f31, a0, a1):
+        s += lead
+        e += lead
+        for i in range(s, e):
+            u = (i - s) / (e - s)
+            f0 = f00 + (f01 - f00) * u
+            f1 = f10 + (f11 - f10) * u
+            f2 = f20 + (f21 - f20) * u
+            f3 = f30 + (f31 - f30) * u
+            a = a0 + (a1 - a0) * u
+
+            n = np.arange(1, int(8000.0 / f0) + 2)[:, None]
+            dist = f[None, :] - n * f0
+            harmonic = 0.08 + 0.92 * np.sum(np.exp(-(dist / 32.0) ** 2), axis=0)
+
+            resonance = (
+                1.0
+                + 2.0 * np.exp(-((f - f1) / 115.0) ** 2)
+                + 1.5 * np.exp(-((f - f2) / 170.0) ** 2)
+                + 0.75 * np.exp(-((f - f3) / 250.0) ** 2)
+                + 0.25 * np.exp(-((f - 3600.0) / 400.0) ** 2)
+            )
+
+            v = a * tilt * resonance * harmonic
+            mag[:, i] = np.maximum(v, 0.01)
+
+    def add_noise(s, e, center, width, amp0, amp1):
+        s += lead
+        e += lead
+        for i in range(s, e):
+            u = (i - s) / (e - s)
+            amp = amp0 + (amp1 - amp0) * u
+            shape = np.exp(-((f - center) / width) ** 2)
+            x = np.sin(k * 12.9898 + i * 78.233) * 43758.0
+            speckle = x - np.floor(x)
+            mag[:, i] += amp * shape * (0.35 + 0.65 * speckle)
+
+    add_voiced(0, 16, 118, 132, 260, 520, 600, 950, 1900, 2250, 4, 22)
+    add_voiced(16, 38, 145, 134, 660, 720, 1080, 1180, 2350, 2450, 30, 32)
+    add_voiced(38, 45, 134, 128, 720, 560, 1180, 1450, 2450, 2450, 32, 10)
+
+    add_voiced(62, 83, 118, 112, 430, 400, 1850, 1700, 2500, 2500, 13, 18)
+    add_voiced(83, 100, 110, 106, 360, 340, 1650, 1750, 2500, 2500, 13, 7)
+    add_voiced(100, 118, 106, 102, 430, 410, 1900, 1750, 2500, 2500, 12, 16)
+    add_voiced(118, 122, 102, 100, 410, 350, 1750, 1650, 2500, 2500, 16, 7)
+
+    add_voiced(137, 155, 100, 104, 360, 560, 1000, 1300, 2700, 2550, 6, 24)
+    add_voiced(155, 174, 108, 102, 760, 820, 1320, 1400, 2500, 2500, 26, 33)
+    add_voiced(174, 191, 100, 88, 820, 460, 1400, 2000, 2500, 2600, 31, 24)
+    add_voiced(191, 202, 86, 80, 440, 400, 2100, 2200, 2600, 2600, 22, 9)
+
+    add_noise(58, 62, 5200, 2400, 18, 6)
+    add_noise(62, 65, 5200, 2400, 6, 0.2)
+
+    add_noise(83, 86, 6000, 2100, 2, 9)
+    add_noise(86, 96, 6000, 2100, 9, 9)
+    add_noise(96, 101, 6000, 2100, 9, 0.2)
+
+    add_noise(133, 137, 5200, 2400, 17, 5)
+    add_noise(137, 141, 5200, 2400, 5, 0.2)
+
+    add_noise(218, 222, 2000, 850, 24, 14)
+    add_noise(218, 222, 5000, 2600, 9, 4)
+    add_noise(222, 226, 2000, 900, 10, 1)
+    add_noise(222, 233, 3600, 2200, 11, 0.05)
+
+    mag = np.maximum(mag, 0.01)
+    mag = np.minimum(mag, 100.0)
+    db = 20.0 * np.log10(mag / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(np.float64)

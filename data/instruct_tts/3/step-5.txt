@@ -1,0 +1,182 @@
+def draw():
+    T = 1360
+    freqs = np.arange(513, dtype=np.float64) * 15.625
+    mag = np.full((T, 513), 0.001, dtype=np.float64)
+
+    formants = dict()
+    formants["eng"] = ((500.0, 1100.0, 2500.0), (520.0, 1050.0, 2450.0))
+    formants["i"] = ((280.0, 2250.0, 3000.0), (300.0, 2200.0, 2950.0))
+    formants["en"] = ((500.0, 1400.0, 2500.0), (520.0, 1350.0, 2450.0))
+    formants["ve"] = ((350.0, 1900.0, 2600.0), (320.0, 2050.0, 2700.0))
+    formants["e"] = ((500.0, 1700.0, 2500.0), (480.0, 1650.0, 2450.0))
+    formants["ei"] = ((450.0, 1900.0, 2600.0), (350.0, 2200.0, 2800.0))
+    formants["iou"] = ((350.0, 800.0, 2500.0), (300.0, 2300.0, 2900.0))
+    formants["uei"] = ((450.0, 1300.0, 2500.0), (350.0, 2200.0, 2800.0))
+    formants["u"] = ((350.0, 800.0, 2400.0), (340.0, 780.0, 2350.0))
+    formants["a"] = ((750.0, 1200.0, 2600.0), (720.0, 1180.0, 2550.0))
+    formants["ai"] = ((750.0, 1800.0, 2700.0), (500.0, 2300.0, 2800.0))
+    formants["ing"] = ((350.0, 1900.0, 2600.0), (300.0, 2200.0, 2800.0))
+
+    tones = dict()
+    tones[0] = (0.78, 0.76, 0.75, 0.73, 0.71)
+    tones[1] = (0.97, 0.99, 1.00, 1.00, 0.99)
+    tones[2] = (0.86, 0.88, 0.96, 1.12, 1.16)
+    tones[3] = (0.94, 0.82, 0.74, 0.82, 0.88)
+    tones[4] = (1.18, 1.16, 1.02, 0.85, 0.72)
+    tones[5] = (1.18, 1.26, 1.40, 1.58, 1.82)
+
+    syllables = [
+        ("deng", "d", "eng", 3, 65, 1.00, 124.0),
+        ("ni", "n", "i", 3, 55, 0.96, 126.0),
+        ("zhen", "zh", "en", 1, 75, 1.00, 128.0),
+        ("jue", "j", "ve", 2, 75, 0.98, 128.0),
+        ("de", "d", "e", 0, 35, 0.64, 126.0),
+        ("lei", "l", "ei", 4, 85, 1.00, 130.0),
+        ("le", "l", "e", 0, 30, 0.62, 124.0),
+        None,
+        ("ni", "n", "i", 3, 60, 0.98, 128.0),
+        ("jiu", "j", "iou", 4, 65, 1.00, 132.0),
+        ("shen", "sh", "en", 1, 80, 1.00, 130.0),
+        ("ti", "t", "i", 3, 55, 0.96, 128.0),
+        ("hui", "h", "uei", 4, 60, 0.98, 132.0),
+        ("chu", "ch", "u", 1, 70, 1.00, 130.0),
+        ("wen", "w", "en", 4, 70, 0.98, 132.0),
+        ("ti", "t", "i", 2, 75, 1.00, 134.0),
+        None,
+        ("ni", "n", "i", 3, 55, 0.98, 134.0),
+        ("ming", "m", "ing", 2, 75, 1.00, 138.0),
+        ("bai", "b", "ai", 0, 40, 0.72, 136.0),
+        ("ma", "m", "a", 5, 90, 0.92, 136.0),
+    ]
+
+    def add_harmonic(frame, hf, strength):
+        z = (freqs - hf) / 20.0
+        mag[frame] += strength * np.exp(-0.5 * z * z)
+
+    def resonance(f, center, width):
+        z = (f - center) / width
+        return np.exp(-0.5 * z * z)
+
+    def render_voiced(frame, f0, amp, f1, f2, f3):
+        if amp <= 0.0:
+            return
+        limit = int(7800.0 / f0)
+        for n in range(1, limit + 1):
+            hf = n * f0
+            spectral = (
+                0.055
+                + 1.00 * resonance(hf, f1, 125.0)
+                + 0.76 * resonance(hf, f2, 175.0)
+                + 0.46 * resonance(hf, f3, 230.0)
+                + 0.10 * np.exp(-hf / 2600.0)
+            )
+            strength = 5.8 * amp * (0.92 / (n ** 0.68)) * spectral
+            add_harmonic(frame, hf, strength)
+
+    def add_noise(frame, center, width, strength):
+        shape = 0.10 + np.exp(-0.5 * ((freqs - center) / width) ** 2)
+        texture = (
+            0.60
+            + 0.22 * np.sin(0.71 * frame + 0.017 * freqs)
+            + 0.18 * np.sin(1.37 * frame - 0.029 * freqs)
+        )
+        mag[frame] += strength * shape * texture
+
+    def consonant_length(initial):
+        if initial in ("d", "b", "t"):
+            return 12
+        if initial in ("zh", "ch", "j"):
+            return 18
+        if initial in ("sh", "s", "x"):
+            return 20
+        if initial == "h":
+            return 16
+        if initial in ("n", "m", "l"):
+            return 5
+        if initial == "w":
+            return 4
+        return 0
+
+    def add_frication(frame, initial, amount):
+        if initial == "s":
+            add_noise(frame, 5600.0, 1700.0, 1.45 * amount)
+        elif initial == "sh":
+            add_noise(frame, 3900.0, 1450.0, 1.55 * amount)
+        elif initial == "x":
+            add_noise(frame, 5200.0, 1600.0, 1.35 * amount)
+        elif initial == "h":
+            add_noise(frame, 2500.0, 1500.0, 0.85 * amount)
+        elif initial == "zh":
+            add_noise(frame, 3100.0, 1250.0, 1.40 * amount)
+        elif initial == "ch":
+            add_noise(frame, 3600.0, 1450.0, 1.50 * amount)
+        elif initial == "j":
+            add_noise(frame, 4600.0, 1550.0, 1.35 * amount)
+
+    cursor = 40
+    for item in syllables:
+        if item is None:
+            cursor += 25
+            continue
+
+        pinyin, initial, final, tone, duration, stress, base = item
+        start = cursor
+        stop = cursor + duration
+        c = consonant_length(initial)
+        shape = tones[tone]
+        f_start = formants[final][0]
+        f_end = formants[final][1]
+
+        for frame in range(start, stop):
+            i = frame - start
+            u = i / max(1, duration - 1)
+            f0 = base * np.interp(u, (0.0, 0.25, 0.5, 0.75, 1.0), shape)
+            if tone != 5:
+                f0 *= 1.0 - 0.035 * u
+
+            if i < c:
+                cu = (i + 1.0) / max(1, c)
+                if initial in ("n", "m", "l", "w"):
+                    murmur = stress * (0.20 + 0.10 * np.sin(np.pi * cu))
+                    if initial in ("n", "m"):
+                        render_voiced(frame, f0 * 0.96, murmur, 260.0, 1050.0, 2200.0)
+                    else:
+                        render_voiced(frame, f0 * 0.98, murmur, 350.0, 1250.0, 2500.0)
+                if initial in ("d", "b", "t"):
+                    if i >= c - 3:
+                        burst = 0.65 + 0.35 * np.sin(np.pi * (i - c + 4) / 3.0)
+                        add_noise(frame, 1900.0, 2100.0, 1.20 * burst)
+                elif initial in ("zh", "ch", "j"):
+                    if i >= 3:
+                        add_frication(frame, initial, 0.72 + 0.28 * cu)
+                elif initial in ("sh", "s", "x", "h"):
+                    add_frication(frame, initial, 0.70 + 0.30 * np.sin(np.pi * cu))
+                continue
+
+            vowel_index = i - c
+            vowel_frames = max(1, duration - c)
+            v = vowel_index / max(1, vowel_frames - 1)
+            attack = np.clip(v / 0.10, 0.0, 1.0)
+            release = np.clip((1.0 - v) / 0.13, 0.0, 1.0)
+            amp = stress * (attack ** 0.72) * (release ** 0.78)
+
+            transition = np.clip(v / 0.82, 0.0, 1.0)
+            transition = transition * transition * (3.0 - 2.0 * transition)
+            f1 = f_start[0] * (1.0 - transition) + f_end[0] * transition
+            f2 = f_start[1] * (1.0 - transition) + f_end[1] * transition
+            f3 = f_start[2] * (1.0 - transition) + f_end[2] * transition
+            render_voiced(frame, f0, amp, f1, f2, f3)
+
+            breath = 0.012 * amp * (
+                0.55
+                + 0.25 * np.sin(0.43 * frame + 0.011 * freqs)
+                + 0.20 * np.sin(1.13 * frame - 0.019 * freqs)
+            )
+            mag[frame] += breath
+
+        cursor = stop
+
+    db = 20.0 * np.log10(np.maximum(mag, 0.001) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db = np.nan_to_num(db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return np.asarray(db.T, dtype=np.float64)

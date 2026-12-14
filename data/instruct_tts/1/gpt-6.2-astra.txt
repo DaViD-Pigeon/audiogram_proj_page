@@ -1,0 +1,127 @@
+def draw():
+    phones = dict()
+    def ph(name, f1, f2, f3, bw, gain, color=0, air=0, nasal=0):
+        phones[name] = [f1, f2, f3, bw, gain, color, air, nasal]
+    ph("sil", 420, 1450, 2500, 70, 0)
+    ph("ae", 650, 1640, 2490, 90, .82)
+    ph("ax", 460, 1400, 2450, 75, .74)
+    ph("n", 265, 1630, 2580, 60, .53, 0, 0, 1)
+    ph("d", 230, 1690, 2600, 65, .19, 0, 0, .8)
+    ph("p", 230, 850, 2200, 65, 0)
+    ph("pb", 340, 1040, 2180, 80, .01, 1, .69)
+    ph("uh", 446, 1030, 2260, 82, .98)
+    ph("l", 345, 840, 2550, 70, .74, 0, 0, .24)
+    ph("y", 268, 2150, 2920, 65, .66)
+    ph("er", 438, 1200, 1570, 80, .87)
+    ph("ow", 493, 898, 2340, 75, 1)
+    ph("u", 315, 790, 2190, 60, .96)
+    ph("k", 250, 1580, 2290, 65, 0)
+    ph("kb", 350, 1760, 2390, 65, .01, 2, 1.05)
+    ph("kh", 360, 2050, 2660, 75, .02, 3, .72)
+    ph("db", 310, 1700, 2640, 70, .12, 4, .65)
+    ph("aa", 742, 1130, 2450, 97, 1.06)
+    ph("tap", 290, 1600, 2550, 67, .28)
+    ph("ix", 414, 1710, 2570, 71, .74)
+    ph("iy", 290, 2240, 2990, 60, 1)
+    ph("s", 305, 1730, 2640, 70, 0, 5, .98)
+    ph("t", 240, 1750, 2600, 70, 0)
+    ph("tb", 305, 1720, 2640, 70, .01, 4, 1.03)
+    ph("aw", 710, 1390, 2480, 90, 1.04)
+    ph("v", 280, 1300, 2380, 80, .42, 6, .44, .45)
+    ph("dh", 290, 1550, 2500, 84, .42, 7, .42, .43)
+    ph("f", 350, 1370, 2400, 80, 0, 6, .9)
+    ph("ay", 743, 1310, 2460, 94, 1.04)
+    ph("ih", 398, 1910, 2630, 70, .91)
+    ph("ar", 580, 1030, 1850, 89, 1)
+    ph("nr", 295, 1530, 2400, 65, .60, 0, 0, .91)
+
+    seq = []
+    def word(*entries):
+        seq.extend(entries)
+    word(("sil",20,113), ("ae",16,116), ("n",14,113), ("d",5,112))
+    word(("p",8,114), ("pb",5,122), ("uh",27,130), ("l",15,122))
+    word(("y",12,116), ("er",23,112))
+    word(("p",11,126), ("pb",5,139), ("ow",24,139), ("u",8,134),
+         ("l",10,131), ("k",10,127), ("kb",4,124), ("ax",19,120))
+    word(("d",9,125), ("db",3,130), ("aa",32,131), ("tap",6,120),
+         ("ix",20,117), ("d",8,112))
+    word(("k",12,129), ("kb",4,139), ("kh",6,142), ("iy",39,142),
+         ("s",22,131), ("t",8,126), ("tb",4,125), ("er",31,117))
+    word(("aw",27,131), ("uh",18,122), ("tap",5,117))
+    word(("ax",14,113), ("v",11,109))
+    word(("dh",10,109), ("ax",16,108))
+    word(("f",23,123), ("ay",29,128), ("ih",18,115), ("er",37,91))
+    word(("sil",66,102))
+    word(("y",18,116), ("u",57,125), ("u",14,111))
+    word(("sil",99,109))
+    word(("n",16,119), ("iy",41,132), ("d",10,117), ("db",3,116))
+    word(("ax",22,110))
+    word(("p",14,118), ("pb",7,128), ("aa",27,129), ("ar",18,119),
+         ("er",13,112), ("t",10,107), ("nr",17,105), ("er",43,88),
+         ("sil",28,87))
+
+    centers = []
+    vals = []
+    pitches = []
+    time = 0
+    for name, dur, pitch in seq:
+        centers.append(time + (dur-1)*.5)
+        pitches.append(pitch)
+        time += dur
+    t = np.arange(time)
+    f0 = np.interp(t, centers, pitches)
+    f0 = f0 * (1 + .009*np.sin(.087*t+.2) + .0035*np.sin(.217*t))
+    anchors = []
+    time = 0
+    for name, dur, pitch in seq:
+        p = phones[name]
+        margin = min(8., dur*.36)
+        if name in ("sil","p","k","t","d","tap","pb","kb","db","tb"):
+            margin = min(2.,dur*.27)
+        elif name in ("s","f","dh","v","kh"):
+            margin = min(3.,dur*.30)
+        a = p[:5] + [p[7]]
+        for j in range(1,8):
+            a.append(p[6] if p[5] == j else 0.)
+        anchors.extend([time+margin-.5, time+dur-margin-.5])
+        vals.extend([a,a])
+        time += dur
+    vals = np.array(vals)
+    def track(i):
+        return np.interp(t, anchors, vals[:,i])
+    f1, f2, f3, b1 = track(0), track(1), track(2), track(3)
+    g = track(4)
+    nas = track(5)
+    f = (np.arange(513)*15.625)[:,None]
+    hnear = np.floor(f/f0+.5)
+    power = np.zeros_like(f+hnear)
+    def res(x, fc, width):
+        return 1./(1.+((x-fc)/width)**2)**.83
+    for j in range(-3,4):
+        h = hnear+j
+        x = h*f0
+        v = (9.6 / np.maximum(h,1.)**1.32 +
+             (24.-6.*nas)*res(x,f1,b1*.72) +
+             (10.1-1.6*(f2/2000.))*res(x,f2,82.) +
+             4.3*res(x,f3,105.) + 1.65*res(x,3490.,145.) +
+             .73*res(x,4440.,170.))
+        v = v*(1.-nas*(.78-.47*res(x,260.,100.)))
+        z = (f-x)/40.
+        w = np.sinc(z)+.5*(np.sinc(z-1.)+np.sinc(z+1.))
+        power += (v*g*w*(h>=1))**2
+    def bell(c,b):
+        return np.exp(-.5*((f-c)/b)**2)
+    q = np.minimum(1., f/1400.)
+    noise = (track(6)*(.25*q + 2.2*bell(1100,820)+.85*bell(3050,1200)) +
+             track(7)*(.27*q + 4.4*bell(2020,600)+2.1*bell(3250,900)) +
+             track(8)*(.25*q+1.65*bell(2190,650)+.93*bell(3150,980)) +
+             track(9)*(.45*q+2.8*bell(4200,1210)+2.2*bell(6200,1550)) +
+             track(10)*(.12*q+4.8*bell(5700,1160)+3.8*bell(7250,1280)+.57*bell(3400,670)) +
+             track(11)*(.56*q+.94*bell(4400,1960)+.57*bell(6800,1800)) +
+             track(12)*(.49*q+.94*bell(3100,1400)+.4*bell(6500,1800)))
+    texture = np.exp(.32*np.sin(f*.0057 + t*.71 + 1.9*np.sin(t*.39-f*.0016)) +
+                     .28*np.cos(f*.0126-t*.43+1.5*np.sin(f*.003+t*.18)) +
+                     .22*np.sin(f*.023+t*1.17+np.sin(f*.009-t*.54)))
+    breath = g*(1.-nas)*(.048*bell(1700,1200)+.032*bell(3650,1510))
+    mag = np.sqrt(power+((noise+breath)*texture)**2)
+    return np.clip(20.*np.log10(np.maximum(.01, mag)/100.),-80.,0.).astype(np.float32)

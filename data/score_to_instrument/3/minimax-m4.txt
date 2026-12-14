@@ -1,0 +1,170 @@
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    win_len = 400
+    hop = 64
+    n_bins = 513
+    n_frames = 1390
+    df = sr / n_fft
+
+    times = (np.arange(n_frames, dtype=np.float64) * hop + win_len / 2.0) / sr
+    spectrum_power = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    profiles = {
+        "flute": np.array([
+            1.0, 0.38, 0.16, 0.075, 0.04, 0.022, 0.013, 0.008
+        ], dtype=np.float64),
+        "oboe": np.array([
+            0.60, 1.0, 0.86, 0.62, 0.45, 0.33, 0.24, 0.17,
+            0.12, 0.085, 0.06, 0.045, 0.034, 0.026, 0.02, 0.015
+        ], dtype=np.float64),
+        "clarinet": np.array([
+            1.0, 0.075, 0.52, 0.055, 0.30, 0.04, 0.19, 0.03,
+            0.12, 0.022, 0.075, 0.016, 0.048, 0.012, 0.03, 0.009,
+            0.02, 0.007, 0.013, 0.005
+        ], dtype=np.float64),
+        "bassoon": np.array([
+            0.75, 1.0, 0.82, 0.64, 0.50, 0.38, 0.29, 0.22,
+            0.17, 0.13, 0.10, 0.078, 0.06, 0.047, 0.037, 0.029,
+            0.023, 0.018, 0.014, 0.011, 0.009, 0.007, 0.006, 0.005
+        ], dtype=np.float64),
+    }
+
+    params = {
+        "flute": {
+            "gain": 0.15, "attack": 0.040, "release": 0.060,
+            "vib_depth": 16.0, "vib_rate": 5.1, "vib_delay": 0.16,
+            "tremolo": 0.05, "scoop": 10.0
+        },
+        "oboe": {
+            "gain": 0.095, "attack": 0.028, "release": 0.050,
+            "vib_depth": 12.0, "vib_rate": 5.4, "vib_delay": 0.14,
+            "tremolo": 0.035, "scoop": 6.0
+        },
+        "clarinet": {
+            "gain": 0.13, "attack": 0.032, "release": 0.055,
+            "vib_depth": 7.0, "vib_rate": 4.7, "vib_delay": 0.20,
+            "tremolo": 0.02, "scoop": 8.0
+        },
+        "bassoon": {
+            "gain": 0.12, "attack": 0.040, "release": 0.070,
+            "vib_depth": 5.0, "vib_rate": 4.4, "vib_delay": 0.22,
+            "tremolo": 0.015, "scoop": 5.0
+        },
+    }
+
+    notes = [
+        (67, 0.025, 1.058, "clarinet"),
+        (79, 0.066, 0.759, "flute"),
+        (72, 0.078, 0.791, "oboe"),
+        (60, 0.095, 0.810, "bassoon"),
+        (76, 0.107, 0.738, "flute"),
+        (76, 0.738, 1.109, "flute"),
+        (79, 0.759, 1.128, "flute"),
+        (72, 0.790, 1.143, "oboe"),
+        (60, 0.810, 1.156, "bassoon"),
+        (64, 1.064, 1.261, "clarinet"),
+        (76, 1.110, 1.487, "flute"),
+        (79, 1.128, 1.544, "flute"),
+        (72, 1.143, 1.541, "oboe"),
+        (60, 1.155, 1.516, "bassoon"),
+        (64, 1.262, 1.503, "clarinet"),
+        (76, 1.486, 2.870, "flute"),
+        (64, 1.502, 2.841, "clarinet"),
+        (60, 1.517, 2.858, "bassoon"),
+        (72, 1.541, 2.817, "oboe"),
+        (79, 1.544, 2.919, "flute"),
+        (64, 2.841, 3.589, "clarinet"),
+        (72, 2.847, 3.509, "oboe"),
+        (60, 2.858, 3.654, "bassoon"),
+        (76, 2.870, 3.718, "flute"),
+        (79, 2.919, 3.485, "flute"),
+        (72, 3.532, 4.618, "oboe"),
+        (55, 4.269, 5.556, "bassoon"),
+        (62, 4.304, 5.531, "clarinet"),
+        (74, 4.629, 4.879, "oboe"),
+        (70, 4.902, 5.192, "oboe"),
+        (69, 5.191, 5.556, "oboe"),
+    ]
+
+    def smoothstep(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    frame_window = np.hanning(7)
+    frame_window = frame_window / np.sum(frame_window)
+    phase = np.pi * (win_len - 1.0) / win_len
+    radius = 14
+
+    def add_partial(frequencies, amplitudes):
+        active = np.nonzero(amplitudes > 1e-8)[0]
+        if active.size == 0:
+            return
+        f = frequencies[active]
+        a = amplitudes[active]
+        nearest = np.floor(f / df + 0.5).astype(np.int64)
+        for offset in range(-radius, radius + 1):
+            bins = nearest + offset
+            valid = (bins >= 0) & (bins < n_bins)
+            if not np.any(valid):
+                continue
+            b = bins[valid]
+            frame_ids = active[valid]
+            delta = (b * df - f[valid]) / sr
+            response = (
+                0.5 * win_len * np.sinc(win_len * delta)
+                - 0.25 * win_len * np.sinc(win_len * delta - 1.0)
+                * np.exp(1j * phase)
+                - 0.25 * win_len * np.sinc(win_len * delta + 1.0)
+                * np.exp(-1j * phase)
+            )
+            magnitude = 0.5 * a[valid] * np.abs(response)
+            spectrum_power[b, frame_ids] += magnitude * magnitude
+
+    for pitch, onset, offset, instrument in notes:
+        p = params[instrument]
+        age = times - onset
+        attack = smoothstep(age / p["attack"])
+        release = smoothstep((offset - times) / p["release"])
+        envelope = attack * release
+        envelope *= 0.90 + 0.10 * (
+            1.0 - np.exp(-np.maximum(age, 0.0) / 0.10)
+        )
+
+        vibrato_ramp = smoothstep((age - p["vib_delay"]) / 0.25)
+        vibrato_phase = 2.0 * np.pi * p["vib_rate"] * (
+            age - p["vib_delay"]
+        )
+        envelope *= 1.0 + p["tremolo"] * vibrato_ramp * np.sin(vibrato_phase)
+        envelope = np.convolve(envelope, frame_window, mode="same")
+        envelope = np.maximum(envelope, 0.0)
+
+        cents = (
+            -p["scoop"] * np.exp(-np.maximum(age, 0.0) / 0.03)
+            + p["vib_depth"] * vibrato_ramp * np.sin(vibrato_phase)
+        )
+        fundamental = (
+            440.0
+            * 2.0 ** ((pitch - 69.0) / 12.0)
+            * 2.0 ** (cents / 1200.0)
+        )
+
+        profile = profiles[instrument]
+        for harmonic in range(1, profile.size + 1):
+            frequency = fundamental * harmonic
+            if np.min(frequency) >= sr * 0.5:
+                break
+            frequency = np.minimum(frequency, sr * 0.5 - df)
+            amplitude = envelope * profile[harmonic - 1] * p["gain"]
+            add_partial(frequency, amplitude)
+
+    magnitude = np.sqrt(spectrum_power)
+
+    leading = smoothstep((times - 0.021) / 0.004)
+    trailing = smoothstep((5.548 - times) / 0.020)
+    magnitude *= leading[None, :]
+    magnitude *= trailing[None, :]
+
+    db = 20.0 * np.log10(np.maximum(magnitude, 1e-12) / 100.0)
+    db = np.where(magnitude <= 0.0, -80.0, db)
+    return np.clip(db, -80.0, 0.0).astype(np.float64)

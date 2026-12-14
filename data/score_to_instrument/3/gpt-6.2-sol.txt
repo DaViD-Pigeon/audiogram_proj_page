@@ -1,0 +1,151 @@
+def draw():
+    grid = np.full((513, 1390), -80.0)
+    power = np.zeros_like(grid)
+    hop = 64.0 / 16000.0
+    df = 16000.0 / 1024.0
+    hz = df * np.arange(513)
+    times = hop * np.arange(1390)
+    tau = 2.0 * np.pi
+
+    # Instrument indices: clarinet, flute, oboe, bassoon.
+    score = (
+        (67, 0.025, 1.058, 0),
+        (79, 0.066, 0.759, 1),
+        (72, 0.078, 0.791, 2),
+        (60, 0.095, 0.810, 3),
+        (76, 0.107, 0.738, 1),
+        (76, 0.738, 1.109, 1),
+        (79, 0.759, 1.128, 1),
+        (72, 0.790, 1.143, 2),
+        (60, 0.810, 1.156, 3),
+        (64, 1.064, 1.261, 0),
+        (76, 1.110, 1.487, 1),
+        (79, 1.128, 1.544, 1),
+        (72, 1.143, 1.541, 2),
+        (60, 1.155, 1.516, 3),
+        (64, 1.262, 1.503, 0),
+        (76, 1.486, 2.870, 1),
+        (64, 1.502, 2.841, 0),
+        (60, 1.517, 2.858, 3),
+        (72, 1.541, 2.817, 2),
+        (79, 1.544, 2.919, 1),
+        (64, 2.841, 3.589, 0),
+        (72, 2.847, 3.509, 2),
+        (60, 2.858, 3.654, 3),
+        (76, 2.870, 3.718, 1),
+        (79, 2.919, 3.485, 1),
+        (72, 3.532, 4.618, 2),
+        (55, 4.269, 5.556, 3),
+        (62, 4.304, 5.531, 0),
+        (74, 4.629, 4.879, 2),
+        (70, 4.902, 5.192, 2),
+        (69, 5.191, 5.556, 2),
+    )
+    partials = (
+        (1.00, .105, .56, .085, .245, .059, .116, .036, .064,
+         .026, .036, .018, .025, .013, .016, .009, .011, .006),
+        (1.00, .270, .105, .049, .025, .014, .007, .004, .002),
+        (.87, .94, .79, .56, .43, .31, .22, .15, .114, .083,
+         .059, .043, .030, .023, .017, .012, .009, .006, .004),
+        (.88, 1.00, .82, .54, .39, .27, .203, .155, .111, .082,
+         .060, .044, .033, .025, .019, .014, .011, .008, .006,
+         .0045, .0035, .0027, .0020, .0015),
+    )
+    levels = (23.5, 16.3, 14.2, 14.4)
+    attacks = (.025, .031, .023, .034)
+    releases = (.028, .030, .025, .039)
+    depth = (2.0, 9.0, 6.1, 3.0)
+    drift = (-.8, 1.4, -.3, -1.5)
+    breath = (.031, .075, .037, .033)
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def bell(x):
+        return np.exp(-0.5 * x * x)
+
+    for n, (pitch, onset, offset, voice) in enumerate(score):
+        a = max(0, int(np.floor(onset / hop)))
+        b = min(1390, int(np.ceil(offset / hop)) + 1)
+        t = times[a:b]
+        u = np.maximum(t - onset, 0.0)
+        duration = offset - onset
+        p = np.clip(u / duration, 0.0, 1.0)
+        v = n * 1.618 + pitch * .071
+        attack = attacks[voice] * (1.0 + .13 * np.sin(v))
+        release = releases[voice] * (1.0 + .12 * np.cos(v))
+        edge = smooth((t - onset) / attack)
+        end = smooth((offset - t) / release)
+        contour = .91 + .10 * np.sin(np.pi * p) + .034 * np.sin(2.0 * np.pi * p + v)
+        swell = 1.0 + .046 * np.sin(tau * (.62 + .08 * voice) * t + v)
+        swell += .019 * np.sin(tau * (2.9 + .33 * voice) * t + .6 * v)
+        vibphase = tau * ((4.65 + .28 * voice + .019 * (pitch - 60)) * t
+                         + .055 * np.sin(tau * .66 * t + v)) + .7 * v
+        vibrato = depth[voice] * smooth(u / .21)
+        vibrato *= .84 + .16 * np.sin(tau * .83 * t + v)
+        cents = drift[voice] + 1.5 * np.sin(v) + vibrato * np.sin(vibphase)
+        cents += 1.5 * np.sin(tau * .91 * t + .8 * v)
+        cents -= (4.0 + 1.4 * voice) * np.exp(-u / (.029 + .004 * voice))
+        cents -= 1.8 * (1.0 - end)
+        f0 = 440.0 * np.exp2((pitch - 69) / 12.0 + cents / 1200.0)
+        gain = levels[voice] * (1.0 + .063 * np.cos(v))
+        if voice == 1 and pitch == 79:
+            gain *= .93
+        if voice == 2 and onset > 3.5:
+            gain *= 1.11
+        gate = edge * end * smooth((5.550 - t) / .018)
+        env = gain * gate * contour * swell * (1.0 + .012 * np.sin(vibphase - .9))
+        accent = bell((u - .021) / .014) * edge
+        color = .54 * np.sin(tau * .77 * t + v) + .25 * np.sin(vibphase + .6)
+
+        for h, weight in enumerate(partials[voice], 1):
+            center = h * f0
+            mean_f = h * 440.0 * np.exp2((pitch - 69) / 12.0)
+            if np.min(center) > 8040.0:
+                break
+            if voice == 0:
+                form = .90 + .16 * bell((mean_f - 1110.0) / 500.0)
+                if h % 2 == 0:
+                    form *= 1.0 + .023 * (pitch - 64)
+            elif voice == 1:
+                form = (1.0 - .025 * (pitch - 76)) if h > 1 else 1.0
+            elif voice == 2:
+                form = .73 + .34 * bell((mean_f - 1410.0) / 640.0)
+                form += .25 * bell((mean_f - 2880.0) / 680.0)
+            else:
+                form = .86 + .24 * bell((mean_f - 695.0) / 340.0)
+                form += .12 * bell((mean_f - 1960.0) / 510.0)
+            brightness = 1.0 + (1.0 - 1.0 / h) * (.12 * color + .25 * accent)
+            if voice == 0 and h % 2 == 0:
+                brightness *= 1.0 + .22 * accent
+            lo = max(0, int(np.floor((np.min(center) - 365.0) / df)))
+            hi = min(513, int(np.ceil((np.max(center) + 365.0) / df)) + 1)
+            q = (hz[lo:hi, np.newaxis] - center[np.newaxis, :]) * (399.0 / 16000.0)
+            lobe = np.sinc(q) + .5 * (np.sinc(q - 1.0) + np.sinc(q + 1.0))
+            mag = lobe * (weight * form * brightness * env)[np.newaxis, :]
+            power[lo:hi, a:b] += mag * mag
+
+        f = hz[:, np.newaxis]
+        if voice == 1:
+            airshape = .74 * bell((f - 2180.0) / 1170.0)
+            airshape += .41 * bell((f - 4800.0) / 1570.0)
+        elif voice == 2:
+            airshape = .76 * bell((f - 2750.0) / 1190.0)
+            airshape += .27 * bell((f - 4640.0) / 1260.0)
+        elif voice == 3:
+            airshape = .83 * bell((f - 1050.0) / 670.0)
+            airshape += .21 * bell((f - 2640.0) / 960.0)
+        else:
+            airshape = .67 * bell((f - 1650.0) / 1060.0)
+            airshape += .33 * bell((f - 3270.0) / 1110.0)
+        airshape *= 1.0 - bell(f / 290.0)
+        texture = .71 + .16 * np.sin(.0167 * f + tau * 17.1 * t + v)
+        texture += .075 * np.sin(.051 * f - tau * 11.3 * t + v)
+        texture += .055 * np.cos(.032 * f + tau * 39.0 * t - v)
+        air = airshape * texture * (breath[voice] * gate * (swell + 2.0 * accent))
+        power[:, a:b] += air * air
+
+    grid[:, :] = np.clip(10.0 * np.log10(np.maximum(power, .0001) / 10000.0),
+                         -80.0, 0.0)
+    return grid

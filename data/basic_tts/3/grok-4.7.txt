@@ -1,0 +1,216 @@
+def draw():
+    T = 1100
+    grid = np.full((513, T), -80.0)
+    work = np.zeros_like(grid)
+    settings = dict()
+    settings["bin_hz"] = 15.625
+    settings["noise_gain"] = 42.0
+    settings["harm_boost"] = 1.35
+
+    def add_harmonics(frame, f0, f1, f2, f3, amp, nas):
+        if amp < 0.002 or f0 < 55.0:
+            return
+        n_h = int(7000.0 / f0)
+        if n_h > 96:
+            n_h = 96
+        if n_h < 3:
+            n_h = 3
+        hs = np.arange(1, n_h + 1, dtype=np.float64)
+        freqs = hs * f0
+        source = np.power(hs, -1.0)
+        source[0] = source[0] * settings["harm_boost"]
+        g1 = np.exp(-np.power((freqs - f1) / 82.0, 2.0))
+        g2 = np.exp(-np.power((freqs - f2) / 118.0, 2.0))
+        g3 = np.exp(-np.power((freqs - f3) / 168.0, 2.0))
+        g4 = np.exp(-np.power((freqs - 3480.0) / 240.0, 2.0))
+        gn = np.exp(-np.power((freqs - 260.0) / 52.0, 2.0))
+        f2s = 1.0 - 0.84 * nas
+        f3s = 1.0 - 0.76 * nas
+        f4s = 1.0 - 0.45 * nas
+        filt = 0.32 + 3.3 * g1 + 2.7 * g2 * f2s + 1.45 * g3 * f3s + 0.65 * g4 * f4s + 2.4 * gn * nas
+        scale = amp * (1.0 - 0.2 * nas)
+        amps_h = scale * source * filt
+        sigma = 1.18
+        bin_hz = settings["bin_hz"]
+        for hi in range(n_h):
+            a_h = amps_h[hi]
+            if a_h < 0.0025:
+                continue
+            mag_peak = 100.0 * a_h
+            center = freqs[hi] / bin_hz
+            b0 = int(np.round(center))
+            for off in range(-4, 5):
+                b = b0 + off
+                if b < 1 or b > 512:
+                    continue
+                dist = float(b) - center
+                k = np.exp(-0.5 * dist * dist / (sigma * sigma))
+                work[b, frame] = work[b, frame] + mag_peak * k
+
+    def add_voiced(start, dur, f0a, f0b, f1a, f1b, f2a, f2b, f3a, f3b, amp, nas_a, nas_b, fade_in, fade_out):
+        if dur <= 0:
+            return
+        denom = dur - 1.0
+        if denom < 1.0:
+            denom = 1.0
+        for i in range(dur):
+            frame = start + i
+            if frame < 0 or frame >= T:
+                continue
+            t = i / denom
+            f0 = f0a + (f0b - f0a) * t
+            f0 = f0 * (1.0 + 0.009 * np.sin(0.38 * i + 0.05 * start))
+            f1 = f1a + (f1b - f1a) * t
+            f2 = f2a + (f2b - f2a) * t
+            f3 = f3a + (f3b - f3a) * t
+            nas = nas_a + (nas_b - nas_a) * t
+            if nas < 0.0:
+                nas = 0.0
+            if nas > 1.0:
+                nas = 1.0
+            amp_frame = amp
+            if fade_in > 0 and i < fade_in:
+                amp_frame = amp_frame * (float(i) / float(fade_in))
+            if fade_out > 0:
+                dist_end = dur - 1 - i
+                if dist_end < fade_out:
+                    amp_frame = amp_frame * (float(dist_end) / float(fade_out))
+            if amp_frame < 0.002:
+                continue
+            add_harmonics(frame, f0, f1, f2, f3, amp_frame, nas)
+
+    def add_noise(start, dur, flow, fhigh, amp, seed):
+        if dur <= 0 or amp <= 0.0:
+            return
+        bin_hz = settings["bin_hz"]
+        bw_bins = (fhigh - flow) / bin_hz
+        if bw_bins < 12.0:
+            bw_bins = 12.0
+        base = settings["noise_gain"] / np.sqrt(bw_bins / 12.0)
+        center_f = (flow + fhigh) * 0.5
+        width = (fhigh - flow) * 0.40
+        if width < 280.0:
+            width = 280.0
+        bins = np.arange(513, dtype=np.float64)
+        freqs = bins * bin_hz
+        shape = np.exp(-np.power((freqs - center_f) / width, 2.0))
+        for i in range(dur):
+            frame = start + i
+            if frame < 0 or frame >= T:
+                continue
+            env = 1.0
+            if i < 2:
+                env = (i + 1.0) / 2.0
+            dist_end = dur - 1 - i
+            if dist_end < 2:
+                env = env * (float(dist_end) / 2.0)
+            if env <= 0.0:
+                continue
+            jag1 = np.sin(bins * 2.47 + seed * 5.3 + i * 0.87)
+            jag2 = np.sin(bins * 0.59 + seed * 2.1 + i * 1.29)
+            jag3 = np.sin(bins * 6.7 + seed * 3.7 + i * 0.41)
+            jag = np.abs(jag1) * np.abs(jag2) * (0.5 + 0.5 * np.abs(jag3))
+            jag = 0.10 + 0.90 * jag
+            level = base * amp * env
+            work[:, frame] = work[:, frame] + level * shape * jag
+
+    pos = 40
+    pos = pos + 8
+    add_noise(pos, 4, 1000.0, 4300.0, 1.7, 1.1)
+    pos = pos + 4
+    add_noise(pos, 10, 1900.0, 7600.0, 0.42, 1.6)
+    pos = pos + 10
+    add_voiced(pos, 48, 192.0, 104.0, 870.0, 290.0, 1340.0, 1180.0, 2680.0, 2420.0, 0.58, 0.0, 1.0, 5, 3)
+    pos = pos + 48
+    add_noise(pos, 20, 4600.0, 7850.0, 1.40, 2.2)
+    pos = pos + 20
+    add_voiced(pos, 24, 184.0, 108.0, 405.0, 355.0, 1660.0, 1490.0, 2780.0, 2600.0, 0.40, 0.0, 0.0, 4, 2)
+    pos = pos + 24
+    add_voiced(pos, 20, 110.0, 148.0, 235.0, 540.0, 1050.0, 1920.0, 2350.0, 2680.0, 0.46, 1.0, 0.05, 2, 0)
+    pos = pos + 20
+    add_voiced(pos, 28, 148.0, 188.0, 540.0, 295.0, 1920.0, 2360.0, 2680.0, 3150.0, 0.45, 0.0, 0.0, 0, 0)
+    pos = pos + 28
+    add_voiced(pos, 18, 170.0, 116.0, 305.0, 505.0, 2200.0, 1000.0, 3050.0, 2520.0, 0.42, 0.0, 0.0, 0, 0)
+    pos = pos + 18
+    add_voiced(pos, 32, 116.0, 94.0, 505.0, 335.0, 1000.0, 740.0, 2520.0, 2180.0, 0.40, 0.0, 0.0, 0, 4)
+    pos = pos + 32
+    add_noise(pos, 14, 1250.0, 6300.0, 0.55, 3.3)
+    pos = pos + 14
+    add_voiced(pos, 30, 168.0, 174.0, 850.0, 780.0, 1270.0, 1160.0, 2620.0, 2520.0, 0.60, 0.0, 0.0, 4, 0)
+    pos = pos + 30
+    add_voiced(pos, 16, 174.0, 166.0, 740.0, 275.0, 1160.0, 970.0, 2500.0, 2360.0, 0.40, 0.15, 1.0, 0, 3)
+    pos = pos + 16
+    add_noise(pos, 16, 2800.0, 7700.0, 1.30, 4.4)
+    pos = pos + 16
+    add_voiced(pos, 22, 190.0, 146.0, 295.0, 840.0, 2340.0, 1290.0, 3180.0, 2600.0, 0.52, 0.0, 0.0, 3, 0)
+    pos = pos + 22
+    add_voiced(pos, 20, 146.0, 104.0, 840.0, 275.0, 1290.0, 1030.0, 2600.0, 2380.0, 0.46, 0.0, 1.0, 0, 3)
+    pos = pos + 20
+    pos = pos + 6
+    add_noise(pos, 3, 550.0, 3400.0, 0.75, 5.1)
+    pos = pos + 3
+    add_voiced(pos, 18, 128.0, 100.0, 510.0, 465.0, 1600.0, 1470.0, 2540.0, 2460.0, 0.20, 0.0, 0.0, 2, 3)
+    pos = pos + 18
+    pos = pos + 7
+    add_noise(pos, 3, 3100.0, 7300.0, 1.75, 6.2)
+    pos = pos + 3
+    add_noise(pos, 6, 3300.0, 7500.0, 0.85, 6.6)
+    pos = pos + 6
+    add_voiced(pos, 12, 184.0, 152.0, 295.0, 345.0, 2320.0, 1980.0, 3180.0, 2820.0, 0.46, 0.0, 0.0, 3, 0)
+    pos = pos + 12
+    add_voiced(pos, 18, 152.0, 108.0, 390.0, 265.0, 1780.0, 1100.0, 2780.0, 2420.0, 0.40, 0.25, 1.0, 0, 3)
+    pos = pos + 18
+    pos = pos + 5
+    add_noise(pos, 3, 1450.0, 4100.0, 1.65, 7.3)
+    pos = pos + 3
+    add_noise(pos, 8, 1650.0, 4900.0, 0.95, 7.7)
+    pos = pos + 8
+    add_voiced(pos, 22, 158.0, 166.0, 560.0, 475.0, 1540.0, 1350.0, 2140.0, 2030.0, 0.56, 0.0, 0.0, 3, 0)
+    pos = pos + 22
+    add_voiced(pos, 16, 166.0, 156.0, 475.0, 270.0, 1350.0, 1000.0, 2030.0, 1960.0, 0.38, 0.2, 1.0, 0, 3)
+    pos = pos + 16
+    pos = pos + 30
+    add_noise(pos, 12, 1350.0, 6100.0, 0.50, 8.4)
+    pos = pos + 12
+    add_voiced(pos, 24, 140.0, 98.0, 800.0, 690.0, 1230.0, 1090.0, 2540.0, 2400.0, 0.40, 0.0, 0.0, 4, 0)
+    pos = pos + 24
+    add_voiced(pos, 14, 98.0, 92.0, 650.0, 265.0, 1090.0, 950.0, 2380.0, 2280.0, 0.28, 0.3, 1.0, 0, 3)
+    pos = pos + 14
+    add_noise(pos, 12, 1450.0, 6200.0, 0.48, 9.1)
+    pos = pos + 12
+    add_voiced(pos, 36, 106.0, 182.0, 375.0, 315.0, 940.0, 710.0, 2380.0, 2160.0, 0.52, 0.0, 0.0, 4, 3)
+    pos = pos + 36
+    pos = pos + 16
+    pos = pos + 8
+    add_noise(pos, 4, 180.0, 1550.0, 1.85, 10.2)
+    pos = pos + 4
+    add_voiced(pos, 44, 166.0, 172.0, 560.0, 465.0, 1020.0, 830.0, 2600.0, 2460.0, 0.62, 0.0, 0.0, 3, 2)
+    pos = pos + 44
+    add_voiced(pos, 10, 158.0, 118.0, 440.0, 305.0, 1080.0, 2000.0, 2580.0, 2360.0, 0.40, 0.0, 0.0, 2, 0)
+    pos = pos + 10
+    add_voiced(pos, 30, 118.0, 184.0, 305.0, 290.0, 2020.0, 1840.0, 2360.0, 2200.0, 0.50, 0.0, 0.0, 0, 0)
+    pos = pos + 30
+    add_voiced(pos, 14, 184.0, 158.0, 315.0, 260.0, 1760.0, 1360.0, 2260.0, 2180.0, 0.34, 0.15, 1.0, 0, 2)
+    pos = pos + 14
+    pos = pos + 6
+    add_noise(pos, 3, 2900.0, 7100.0, 1.70, 11.3)
+    pos = pos + 3
+    add_noise(pos, 5, 3200.0, 7400.0, 0.82, 11.7)
+    pos = pos + 5
+    add_voiced(pos, 30, 188.0, 128.0, 295.0, 610.0, 2280.0, 1660.0, 3120.0, 2580.0, 0.52, 0.0, 0.0, 3, 0)
+    pos = pos + 30
+    add_voiced(pos, 14, 128.0, 102.0, 580.0, 270.0, 1640.0, 1400.0, 2560.0, 2400.0, 0.32, 0.2, 1.0, 0, 3)
+    pos = pos + 14
+    add_noise(pos, 14, 1250.0, 3900.0, 0.90, 12.5)
+    add_voiced(pos, 14, 152.0, 140.0, 430.0, 395.0, 1580.0, 1400.0, 1920.0, 1800.0, 0.15, 0.0, 0.0, 3, 0)
+    pos = pos + 14
+    add_voiced(pos, 44, 162.0, 96.0, 400.0, 350.0, 1480.0, 1300.0, 1840.0, 1700.0, 0.50, 0.0, 0.0, 2, 8)
+    work[0, :] = 0.0
+    mag = np.maximum(work, 0.0)
+    safe = np.maximum(mag, 0.01)
+    db_vals = 20.0 * np.log10(safe / 100.0)
+    db_vals = np.where(mag >= 0.01, db_vals, -80.0)
+    db_vals = np.clip(db_vals, -80.0, 0.0)
+    db_vals = np.nan_to_num(db_vals, nan=-80.0, posinf=0.0, neginf=-80.0)
+    grid[:, :] = db_vals
+    return grid

@@ -1,0 +1,79 @@
+def draw():
+    fs = 16000.0
+    hop = 64.0
+    n_fft = 1024.0
+    n_freq = 513
+    n_frames = 1433
+    bin_hz = fs / n_fft
+    grid = np.full((n_freq, n_frames), -80.0)
+
+    notes = [
+        (0.060, 0.762, 69, [(320.0, 150.0, 13.0), (2200.0, 300.0, 12.0), (3000.0, 400.0, 8.0)]),
+        (0.762, 1.250, 67, [(550.0, 180.0, 13.0), (1700.0, 250.0, 10.0), (2500.0, 300.0, 8.0)]),
+        (1.250, 1.510, 67, [(500.0, 180.0, 13.0), (1500.0, 250.0, 10.0), (2500.0, 300.0, 8.0)]),
+        (1.510, 1.760, 64, [(300.0, 150.0, 13.0), (950.0, 200.0, 10.0), (2400.0, 300.0, 8.0)]),
+        (1.760, 2.249, 65, [(400.0, 150.0, 13.0), (2000.0, 250.0, 10.0), (2900.0, 300.0, 8.0)]),
+        (2.249, 2.970, 64, [(500.0, 180.0, 12.0), (1500.0, 250.0, 10.0), (2500.0, 300.0, 8.0)]),
+        (3.330, 3.844, 62, [(600.0, 180.0, 13.0), (950.0, 200.0, 12.0), (2600.0, 300.0, 8.0)]),
+        (3.844, 4.254, 65, [(550.0, 180.0, 13.0), (900.0, 200.0, 12.0), (2600.0, 300.0, 8.0)]),
+        (4.254, 4.644, 67, [(550.0, 180.0, 13.0), (900.0, 200.0, 12.0), (2600.0, 300.0, 8.0)]),
+        (4.644, 4.905, 69, [(400.0, 180.0, 13.0), (1000.0, 200.0, 12.0), (2600.0, 300.0, 8.0)]),
+        (4.905, 5.630, 62, [(400.0, 180.0, 13.0), (1000.0, 200.0, 12.0), (2600.0, 300.0, 8.0)]),
+    ]
+
+    def midi_to_hz(m):
+        return 440.0 * np.power(2.0, (m - 69.0) / 12.0)
+
+    def envelope_db(onset, offset, t):
+        attack = 0.04
+        release = 0.07
+        if t < onset or t >= offset:
+            return -80.0
+        env = min(1.0, (t - onset) / attack, (offset - t) / release)
+        if env <= 0.0:
+            return -80.0
+        return 20.0 * np.log10(env)
+
+    def formant_gain(f, formants):
+        g = 0.0
+        for center, bw, gain in formants:
+            g += gain * np.exp(-0.5 * ((f - center) / bw) ** 2)
+        return g
+
+    for t_idx in range(n_frames):
+        t = t_idx * hop / fs
+        frame = np.full(n_freq, -80.0)
+        for onset, offset, midi, formants in notes:
+            env_db = envelope_db(onset, offset, t)
+            if env_db < -79.0:
+                continue
+            f0 = midi_to_hz(midi)
+            f0 *= 1.0 + 0.012 * np.sin(2.0 * np.pi * 5.0 * t + midi)
+            max_harm = int(5000.0 / f0) + 1
+            for h in range(1, max_harm + 1):
+                fh = h * f0
+                if fh > 5000.0:
+                    break
+                amp_db = -10.0 - 6.0 * np.log2(float(h)) + formant_gain(fh, formants)
+                if amp_db > -1.0:
+                    amp_db = -1.0
+                peak_db = amp_db + env_db
+                if peak_db < -80.0:
+                    continue
+                bw_hz = 55.0 + 0.02 * fh
+                center_bin = fh / bin_hz
+                bw_bin = bw_hz / bin_hz
+                radius = int(4.0 * bw_bin) + 2
+                lo = int(center_bin - radius)
+                hi = int(center_bin + radius) + 1
+                if lo < 0:
+                    lo = 0
+                if hi > n_freq:
+                    hi = n_freq
+                if lo >= hi:
+                    continue
+                idx = np.arange(lo, hi)
+                bump = peak_db * np.exp(-0.5 * ((idx - center_bin) / bw_bin) ** 2)
+                frame[lo:hi] = np.maximum(frame[lo:hi], bump)
+        grid[:, t_idx] = frame
+    return grid

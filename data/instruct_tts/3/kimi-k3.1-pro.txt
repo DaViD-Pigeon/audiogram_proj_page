@@ -1,0 +1,210 @@
+def draw():
+    def vowel_data(name):
+        if name == "eng":
+            return (460.0, 1550.0, 2450.0, 420.0, 1450.0, 2400.0)
+        if name == "i":
+            return (300.0, 2250.0, 3100.0, 280.0, 2350.0, 3200.0)
+        if name == "en":
+            return (520.0, 1650.0, 2500.0, 450.0, 1550.0, 2450.0)
+        if name == "ue":
+            return (330.0, 1850.0, 2800.0, 290.0, 2100.0, 2950.0)
+        if name == "e":
+            return (500.0, 1650.0, 2500.0, 450.0, 1500.0, 2450.0)
+        if name == "ei":
+            return (480.0, 1750.0, 2700.0, 300.0, 2200.0, 2950.0)
+        if name == "iu":
+            return (280.0, 2200.0, 3050.0, 350.0, 900.0, 2500.0)
+        if name == "ui":
+            return (500.0, 950.0, 2450.0, 300.0, 2100.0, 2950.0)
+        if name == "u":
+            return (360.0, 850.0, 2400.0, 320.0, 750.0, 2350.0)
+        if name == "ing":
+            return (310.0, 2150.0, 3000.0, 280.0, 2300.0, 3150.0)
+        if name == "ai":
+            return (760.0, 1200.0, 2550.0, 310.0, 2200.0, 3000.0)
+        return (800.0, 1200.0, 2550.0, 740.0, 1250.0, 2500.0)
+
+    def voice_start(onset):
+        if onset == "t":
+            return 0.24
+        if onset == "ch":
+            return 0.25
+        if onset == "sh":
+            return 0.22
+        if onset == "j":
+            return 0.16
+        if onset == "zh":
+            return 0.15
+        if onset == "h":
+            return 0.15
+        if onset == "d":
+            return 0.09
+        if onset == "b":
+            return 0.08
+        return 0.0
+
+    def smooth_window(p, a, b):
+        if p <= a or p >= b:
+            return 0.0
+        x = (p - a) / (b - a)
+        return np.sin(np.pi * x) ** 0.65
+
+    items = [
+        ("deng", "d", "eng", 3, 52),
+        ("ni", "n", "i", 3, 45),
+        ("zhen", "zh", "en", 1, 48),
+        ("jue", "j", "ue", 2, 48),
+        ("de", "d", "e", 0, 32),
+        ("lei", "l", "ei", 4, 48),
+        ("le", "l", "e", 0, 32),
+        ("pause", 40),
+        ("ni", "n", "i", 3, 42),
+        ("jiu", "j", "iu", 4, 50),
+        ("shen", "sh", "en", 1, 45),
+        ("ti", "t", "i", 3, 45),
+        ("hui", "h", "ui", 4, 48),
+        ("chu", "ch", "u", 1, 45),
+        ("wen", "w", "en", 4, 48),
+        ("ti", "t", "i", 2, 45),
+        ("pause", 40),
+        ("ni", "n", "i", 3, 42),
+        ("ming", "m", "ing", 2, 48),
+        ("bai", "b", "ai", 0, 45),
+        ("ma", "m", "a", 5, 65)
+    ]
+
+    total = 45 + 60
+    for item in items:
+        total += item[-1]
+
+    freqs = np.arange(513, dtype=np.float64) * (16000.0 / 1024.0)
+    spec = np.full((513, total), -80.0, dtype=np.float64)
+    cursor = 45
+    phrase_end = 350
+
+    for item in items:
+        if item[0] == "pause":
+            cursor += item[1]
+            continue
+
+        name, onset, vowel, tone, duration = item
+        if cursor < phrase_end:
+            base = 116.0
+        elif name == "ni" and cursor > 700:
+            base = 118.0
+        else:
+            base = 115.0
+
+        vs = voice_start(onset)
+        vd = vowel_data(vowel)
+        stressed = name == "zhen" or name == "lei" or name == "jiu" or name == "hui" or name == "chu" or name == "wen" or name == "ming"
+        gain = -5.0 if stressed else -6.5
+        if tone == 0:
+            gain -= 2.0
+
+        for j in range(duration):
+            p = float(j) / float(duration - 1)
+            t = cursor + j
+            level = np.zeros_like(freqs)
+            level.fill(-80.0)
+
+            if tone == 1:
+                f0 = base * (1.02 + 0.025 * np.sin(np.pi * p))
+            elif tone == 2:
+                f0 = base * (0.90 + 0.34 * p)
+            elif tone == 3:
+                f0 = base * (0.95 - 0.24 * np.sin(np.pi * p) + 0.025 * p)
+            elif tone == 4:
+                f0 = base * (1.24 - 0.49 * p)
+            elif tone == 5:
+                f0 = base * (1.10 + 0.65 * p ** 1.3)
+            else:
+                f0 = base * (1.0 - 0.10 * p)
+
+            q = np.clip((p - vs) / max(1.0 - vs, 0.001), 0.0, 1.0)
+            q = q * q * (3.0 - 2.0 * q)
+            f1 = vd[0] + (vd[3] - vd[0]) * q
+            f2 = vd[1] + (vd[4] - vd[1]) * q
+            f3 = vd[2] + (vd[5] - vd[2]) * q
+
+            if p < vs:
+                env = 0.0005
+            else:
+                attack = np.clip((p - vs) / 0.09, 0.0, 1.0)
+                release = np.clip((1.0 - p) / 0.13, 0.0, 1.0)
+                env = attack ** 0.45 * release ** 0.40
+                env = max(float(env), 0.001)
+
+            env_db = 20.0 * np.log10(max(env, 0.001))
+            nh = int(6200.0 / f0)
+            if nh > 64:
+                nh = 64
+
+            for n in range(1, nh + 1):
+                fh = f0 * n
+                tract = 0.035
+                tract += np.exp(-0.5 * ((fh - f1) / 95.0) ** 2)
+                tract += 0.72 * np.exp(-0.5 * ((fh - f2) / 155.0) ** 2)
+                tract += 0.36 * np.exp(-0.5 * ((fh - f3) / 260.0) ** 2)
+                tract += 0.10 * np.exp(-0.5 * ((fh - 3600.0) / 500.0) ** 2)
+                peak = gain - 8.5 * np.log10(float(n)) + 20.0 * np.log10(tract) + env_db
+                profile = peak - 4.342944819 * ((freqs - fh) / 22.0) ** 2
+                level = np.maximum(level, profile)
+
+            noise_env = 0.0
+            center = 2800.0
+            width = 1300.0
+            strength = -17.0
+
+            if onset == "d" or onset == "b":
+                noise_env = np.exp(-0.5 * ((p - 0.065) / 0.025) ** 2)
+                center = 2200.0
+                width = 1800.0
+                strength = -20.0
+            elif onset == "t":
+                noise_env = np.exp(-0.5 * ((p - 0.065) / 0.025) ** 2)
+                noise_env += 0.85 * smooth_window(p, 0.07, 0.25)
+                center = 3000.0
+                width = 1900.0
+                strength = -17.0
+            elif onset == "zh":
+                noise_env = smooth_window(p, 0.025, 0.18)
+                center = 2400.0
+                width = 1250.0
+                strength = -18.0
+            elif onset == "j":
+                noise_env = smooth_window(p, 0.015, 0.20)
+                center = 3600.0
+                width = 1550.0
+                strength = -19.0
+            elif onset == "sh":
+                noise_env = smooth_window(p, 0.0, 0.25)
+                center = 2500.0
+                width = 1450.0
+                strength = -17.0
+            elif onset == "ch":
+                noise_env = smooth_window(p, 0.025, 0.28)
+                center = 2700.0
+                width = 1500.0
+                strength = -16.0
+            elif onset == "h":
+                noise_env = 0.8 * smooth_window(p, 0.0, 0.20)
+                center = 1600.0
+                width = 1500.0
+                strength = -24.0
+
+            if noise_env > 0.001:
+                band = np.exp(-0.5 * ((freqs - center) / width) ** 2)
+                band += 0.12 * np.exp(-0.5 * ((freqs - 5400.0) / 1200.0) ** 2)
+                texture = 1.8 * np.sin(freqs * 0.019 + t * 1.71)
+                texture += 1.2 * np.sin(freqs * 0.047 - t * 0.63)
+                ndb = strength + 20.0 * np.log10(band + 0.002)
+                ndb += texture + 20.0 * np.log10(max(noise_env, 0.001))
+                level = np.maximum(level, ndb)
+
+            spec[:, t] = level
+
+        cursor += duration
+
+    spec = np.clip(spec, -80.0, 0.0)
+    return spec.astype(np.float32)

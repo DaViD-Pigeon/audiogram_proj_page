@@ -1,0 +1,162 @@
+def _hann_kernel(df_hz):
+    u = df_hz / 40.0
+    w = np.sinc(u) + 0.5 * np.sinc(u - 1.0) + 0.5 * np.sinc(u + 1.0)
+    return np.where(np.abs(u) < 3.0, np.abs(w), 0.0)
+
+
+def _sax_formant(freq_hz):
+    rad = (freq_hz / 450.0) / np.sqrt(1.0 + (freq_hz / 450.0) ** 2)
+    f1 = 1.10 * np.exp(-0.5 * ((freq_hz - 600.0) / 260.0) ** 2)
+    f2 = 1.35 * np.exp(-0.5 * ((freq_hz - 1200.0) / 340.0) ** 2)
+    f3 = 0.75 * np.exp(-0.5 * ((freq_hz - 2450.0) / 550.0) ** 2)
+    lp = 1.0 / (1.0 + (freq_hz / 2600.0) ** 2.6)
+    return rad * (0.45 + f1 + f2 + f3) * lp
+
+
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    hop = 64
+    n_bins = n_fft // 2 + 1
+    n_frames = 1225
+    df_bin = sr / n_fft
+    dt = hop / sr
+
+    freqs = np.arange(n_bins, dtype=np.float64) * df_bin
+    times = np.arange(n_frames, dtype=np.float64) * dt
+    k_idx = np.arange(n_bins, dtype=np.float64)
+    j_idx = np.arange(n_frames, dtype=np.float64)
+
+    score = [
+        {"pitch": 66, "onset": 0.025, "offset": 0.313, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 0.313, "offset": 0.443, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 0.448, "offset": 0.611, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 0.617, "offset": 0.867, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 0.936, "offset": 1.168, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 1.256, "offset": 1.493, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 1.569, "offset": 1.888, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 1.887, "offset": 2.457, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 2.532, "offset": 2.758, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 2.805, "offset": 3.066, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 3.113, "offset": 3.434, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 3.434, "offset": 3.554, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 3.583, "offset": 3.727, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 3.727, "offset": 4.054, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 4.054, "offset": 4.188, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 4.188, "offset": 4.321, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 4.326, "offset": 4.610, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 4.640, "offset": 4.872, "instrument": "saxophone"},
+    ]
+
+    r_b = freqs / 1200.0
+    breath_prof = (r_b ** 1.5 / (1.0 + r_b ** 1.5)) / (1.0 + (freqs / 4200.0) ** 2.5)
+    breath_prof = breath_prof * (0.70 + 0.30 * _sax_formant(np.maximum(freqs, 1.0)))
+    breath_prof[0] = 0.0
+
+    r_c = freqs / 800.0
+    chiff_prof = (r_c ** 1.3 / (1.0 + r_c ** 1.3)) / (1.0 + (freqs / 3800.0) ** 2.2)
+    chiff_prof[0] = 0.0
+
+    power = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    n_notes = len(score)
+    for i in range(n_notes):
+        note = score[i]
+        pitch = float(note["pitch"])
+        t_start = float(note["onset"])
+        t_end = float(note["offset"])
+
+        if i + 1 < n_notes:
+            nxt = score[i + 1]
+            if nxt["pitch"] == note["pitch"] and (nxt["onset"] - t_end) < 0.015:
+                t_end = min(t_end, float(nxt["onset"])) - 0.006
+
+        dur = max(t_end - t_start, 0.020)
+        j0 = max(0, int(np.ceil(t_start / dt - 1e-12)))
+        j1 = min(n_frames, int(np.floor(t_end / dt + 1e-12)) + 1)
+        if j1 <= j0:
+            continue
+
+        t_seg = times[j0:j1]
+        t_rel = t_seg - t_start
+        t_rem = t_end - t_seg
+
+        atk = min(0.018, 0.16 * dur)
+        rel = min(0.018, 0.18 * dur)
+        u_a = np.clip(t_rel / atk, 0.0, 1.0)
+        u_r = np.clip(t_rem / rel, 0.0, 1.0)
+        env_a = 0.5 * (1.0 - np.cos(np.pi * u_a))
+        env_r = 0.5 * (1.0 - np.cos(np.pi * u_r))
+
+        frac = np.clip(t_rel / dur, 0.0, 1.0)
+        arch = 0.88 + 0.14 * np.sin(np.pi * (frac ** 0.75)) - 0.06 * frac
+
+        vib_delay = 0.085
+        vib_on = (np.clip((t_rel - vib_delay) / 0.11, 0.0, 1.0) ** 2) * env_r
+        if dur < 0.20:
+            vib_depth = 0.0
+        else:
+            vib_depth = min(0.010, 0.005 + 0.012 * (dur - 0.20))
+        vib_rate = 5.4
+        vib_phase = 2.0 * np.pi * vib_rate * np.maximum(t_rel - vib_delay, 0.0)
+
+        trem = 1.0 + 0.06 * vib_on * np.sin(vib_phase + 0.4)
+        env = env_a * env_r * arch * trem
+
+        f0 = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+        scoop = 0.006 * np.exp(-np.maximum(t_rel, 0.0) / 0.014)
+        f_inst = f0 * (1.0 - scoop + vib_depth * vib_on * np.sin(vib_phase))
+
+        max_h = int(7800.0 // f0)
+        h_arr = np.arange(1, max_h + 1, dtype=np.float64)
+        w_ref = (1.0 / (h_arr ** 0.95)) * _sax_formant(h_arr * f0)
+        norm = np.sqrt(np.sum(w_ref ** 2)) + 1e-12
+
+        note_gain = 0.29 * (
+            0.94
+            + 0.08 * min(dur / 0.35, 1.0)
+            + 0.04 * ((pitch - 62.0) / 9.0)
+        )
+
+        for h in range(1, max_h + 1):
+            f_h = h * f_inst
+            f_min = float(np.min(f_h)) - 125.0
+            f_max = float(np.max(f_h)) + 125.0
+            k0 = max(0, int(np.floor(f_min / df_bin)))
+            k1 = min(n_bins - 1, int(np.ceil(f_max / df_bin)))
+            if k1 < k0:
+                continue
+
+            bright_exp = 1.0 + 0.065 * min(h - 1, 9)
+            env_h = np.maximum(env, 0.0) ** bright_exp
+            h_amp = (note_gain / norm) * (1.0 / (h ** 0.95)) * _sax_formant(f_h) * env_h
+
+            df_mat = freqs[k0 : k1 + 1, None] - f_h[None, :]
+            kern = _hann_kernel(df_mat)
+            power[k0 : k1 + 1, j0:j1] += (kern * h_amp[None, :]) ** 2
+
+        chiff_env = np.where(
+            t_rel > 0.0,
+            (t_rel / 0.007) * np.exp(1.0 - t_rel / 0.007),
+            0.0,
+        ) * env_r
+
+        k_col = k_idx[:, None]
+        j_row = j_idx[None, j0:j1]
+        tex = (
+            1.0
+            + 0.18 * np.sin(0.73 * k_col + 1.91 * j_row + 0.4)
+            + 0.14 * np.cos(1.67 * k_col - 2.83 * j_row + 1.7)
+            + 0.12 * np.sin(2.93 * k_col + 4.19 * j_row + 2.9)
+            + 0.10 * np.cos(4.31 * k_col - 1.37 * j_row + 0.8)
+        )
+        noise_amp = tex * (
+            0.0032 * breath_prof[:, None] * env[None, :]
+            + 0.0075 * chiff_prof[:, None] * chiff_env[None, :]
+        )
+        power[:, j0:j1] += noise_amp ** 2
+
+    mag = np.sqrt(np.maximum(power, 0.0))
+    spec_db = 20.0 * np.log10(np.maximum(mag, 1e-4))
+    spec_db = np.clip(spec_db, -80.0, 0.0).astype(np.float32)
+    return spec_db

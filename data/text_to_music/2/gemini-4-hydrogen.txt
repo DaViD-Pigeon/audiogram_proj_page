@@ -1,0 +1,297 @@
+```python
+def draw():
+    n_bins = 513
+    n_frames = 2501
+    fs = 16000.0
+    n_fft = 1024
+    n_win = 400
+    df = fs / n_fft
+    win_ratio = n_win / n_fft
+
+    mag_sq = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    def midi_to_hz(m):
+        return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
+
+    def body_response(f_hz):
+        air = 0.35 * np.exp(-((f_hz - 108.0) / 28.0) ** 2)
+        top = 0.25 * np.exp(-((f_hz - 218.0) / 48.0) ** 2)
+        damp = 1.0 / (1.0 + (f_hz / 4300.0) ** 2.2)
+        return (1.0 + air + top) * damp
+
+    def add_tone_band(t_start, dur_frames, f_curve, amp_curve):
+        t0 = int(max(0, t_start))
+        t1 = int(min(n_frames, t_start + dur_frames))
+        if t1 <= t0:
+            return
+        i0 = t0 - int(t_start)
+        i1 = t1 - int(t_start)
+        f_seg = f_curve[i0:i1]
+        a_seg = amp_curve[i0:i1]
+
+        f_min = float(np.min(f_seg))
+        f_max = float(np.max(f_seg))
+        if f_max < 25.0 or f_min > 7900.0:
+            return
+
+        k0 = int(max(0, np.floor(f_min / df) - 8))
+        k1 = int(min(n_bins, np.ceil(f_max / df) + 9))
+        if k1 <= k0:
+            return
+
+        k_idx = np.arange(k0, k1, dtype=np.float64)[:, None]
+        u = (k_idx - (f_seg[None, :] / df)) * win_ratio
+        w = np.abs(0.5 * np.sinc(u) + 0.25 * np.sinc(u - 1.0) + 0.25 * np.sinc(u + 1.0))
+        contrib = (200.0 * a_seg[None, :]) * w
+        mag_sq[k0:k1, t0:t1] += contrib * contrib
+
+    def add_noise_burst(t_start, dur_frames, f_center, f_bw, amp, tau_frames, tex_seed):
+        t0 = int(max(0, t_start))
+        t1 = int(min(n_frames, t_start + dur_frames))
+        if t1 <= t0:
+            return
+        k0 = int(max(1, np.floor((f_center - 2.6 * f_bw) / df)))
+        k1 = int(min(n_bins, np.ceil((f_center + 2.6 * f_bw) / df) + 1))
+        if k1 <= k0:
+            return
+
+        t_rel = np.arange(t0 - int(t_start), t1 - int(t_start), dtype=np.float64)
+        env = np.minimum(1.0, (t_rel + 1.0) / 1.5) * np.exp(-t_rel / tau_frames)
+
+        k_arr = np.arange(k0, k1, dtype=np.float64)
+        f_arr = k_arr * df
+        spec_shape = np.exp(-0.5 * ((f_arr - f_center) / f_bw) ** 2)
+
+        tex = 0.72 + 0.28 * np.sin(
+            k_arr[:, None] * (1.37 + 0.13 * tex_seed)
+            + t_rel[None, :] * (2.11 + 0.19 * tex_seed)
+            + 0.4 * np.cos(k_arr[:, None] * 0.63 - t_rel[None, :] * 1.47)
+        )
+        contrib = (100.0 * amp) * spec_shape[:, None] * env[None, :] * tex
+        mag_sq[k0:k1, t0:t1] += contrib * contrib
+
+    def add_guitar_string(t_start, midi_note, amp, tau_base, n_harmonics=9, vibrato=False, muted=False):
+        f0 = midi_to_hz(midi_note)
+        dur = int(min(180, max(18, tau_base * 4.2)))
+        if muted:
+            dur = min(dur, 18)
+        t_rel = np.arange(dur, dtype=np.float64)
+
+        att = 0.5 * (1.0 - np.cos(np.pi * np.minimum(1.0, (t_rel + 0.5) / 2.5)))
+        if vibrato and dur > 22:
+            vib_ramp = np.clip((t_rel - 16.0) / 14.0, 0.0, 1.0)
+            vib = 1.0 + 0.0065 * vib_ramp * np.sin(2.0 * np.pi * 5.5 * (t_rel * 0.004))
+        else:
+            vib = np.ones_like(t_rel)
+
+        # Brief finger/pick pluck transient
+        add_noise_burst(t_start, 6, 1650.0, 950.0, amp * 0.16, 1.8, midi_note % 7)
+
+        inharm = 0.00012
+        for n in range(1, n_harmonics + 1):
+            fn_scalar = f0 * n * np.sqrt(1.0 + inharm * n * n)
+            if fn_scalar > 7600.0:
+                break
+            harm_weight = (1.0 / (n ** 1.28)) * body_response(fn_scalar)
+            if n == 2:
+                harm_weight *= 1.12
+            if muted:
+                harm_weight *= 1.0 / (1.0 + 0.45 * (n - 1))
+                tau_n = tau_base / (1.0 + 0.55 * (n - 1))
+            else:
+                tau_n = tau_base / (1.0 + 0.24 * (n - 1))
+
+            amp_curve = amp * harm_weight * att * np.exp(-t_rel / tau_n)
+            f_curve = fn_scalar * vib
+            add_tone_band(t_start, dur, f_curve, amp_curve)
+
+    def add_strum(t_start, chord_midis, amp, direction=1, tau_base=42.0, muted=False):
+        ordered = chord_midis if direction >= 0 else chord_midis[::-1]
+        n_str = len(ordered)
+        for idx, m in enumerate(ordered):
+            delay = int(round(idx * (1.1 if direction >= 0 else 0.85)))
+            str_amp = amp * (1.0 - 0.06 * idx if direction >= 0 else 0.92 - 0.05 * idx)
+            add_guitar_string(
+                t_start + delay,
+                m,
+                str_amp,
+                tau_base,
+                n_harmonics=7 if not muted else 4,
+                vibrato=False,
+                muted=muted,
+            )
+
+    def add_bass_note(t_start, midi_note, amp, tau_base=48.0):
+        f0 = midi_to_hz(midi_note)
+        dur = int(min(150, tau_base * 3.5))
+        t_rel = np.arange(dur, dtype=np.float64)
+        att = 0.5 * (1.0 - np.cos(np.pi * np.minimum(1.0, (t_rel + 0.5) / 3.0)))
+        for n in range(1, 5):
+            fn = f0 * n
+            if fn > 1800.0:
+                break
+            w_n = [1.0, 0.58, 0.28, 0.12][n - 1]
+            tau_n = tau_base / (1.0 + 0.35 * (n - 1))
+            amp_curve = amp * w_n * att * np.exp(-t_rel / tau_n)
+            f_curve = np.full(dur, fn, dtype=np.float64)
+            add_tone_band(t_start, dur, f_curve, amp_curve)
+
+    def add_cajon_bass(t_start, amp=0.28):
+        dur = 26
+        t_rel = np.arange(dur, dtype=np.float64)
+        f_curve = 70.0 + 75.0 * np.exp(-t_rel / 2.6)
+        amp_curve = amp * np.minimum(1.0, (t_rel + 0.8) / 1.5) * np.exp(-t_rel / 7.5)
+        add_tone_band(t_start, dur, f_curve, amp_curve)
+        add_noise_burst(t_start, 10, 260.0, 140.0, amp * 0.25, 3.2, 1)
+
+    def add_palmas(t_start, amp=0.16):
+        # Staggered flamenco handclaps
+        add_noise_burst(t_start, 10, 1450.0, 520.0, amp * 0.90, 2.5, 2)
+        add_noise_burst(t_start, 9, 2750.0, 950.0, amp * 0.72, 2.2, 3)
+        add_noise_burst(t_start + 2, 11, 1850.0, 750.0, amp * 0.62, 2.8, 4)
+
+    def add_shaker(t_start, amp=0.055):
+        add_noise_burst(t_start, 9, 5750.0, 1150.0, amp, 2.4, 5)
+
+    # Musical timing: 156.25 BPM -> 24 frames (96 ms) per 16th note, 384 frames per bar
+    step = 24
+    bar_len = 16 * step
+    start_frame = 60
+
+    chords = {
+        "Am": [45, 52, 57, 60, 64],
+        "G":  [43, 50, 55, 59, 62, 67],
+        "F":  [41, 48, 53, 57, 60, 65],
+        "E7": [40, 47, 52, 56, 62, 64],
+    }
+    bass_roots = {
+        "Am": (33, 40),
+        "G":  (31, 38),
+        "F":  (29, 36),
+        "E7": (28, 35),
+    }
+
+    # Chord progression per half-bar (each entry covers 8 steps = 2 beats)
+    half_bars = [
+        "Am", "Am",
+        "G",  "G",
+        "F",  "F",
+        "E7", "E7",
+        "Am", "G",
+        "F",  "E7",
+    ]
+
+    # Rumba Catalana 16-step rhythm groove per bar
+    for bar in range(6):
+        b_frame = start_frame + bar * bar_len
+        dyn = 0.92 + 0.04 * bar  # gentle dynamic build across phrase
+
+        for s in range(16):
+            tf = b_frame + s * step
+            hb_idx = bar * 2 + (1 if s >= 8 else 0)
+            cname = half_bars[hb_idx]
+            chord = chords[cname]
+            root_m, fifth_m = bass_roots[cname]
+
+            # Strumming pattern: 0(D), 2(U), 4(mute+slap), 6(U!), 8(D), 10(U), 12(mute+slap), 14(U!)
+            if s == 0:
+                add_strum(tf, chord, 0.115 * dyn, direction=1, tau_base=44.0)
+            elif s == 8:
+                add_strum(tf, chord, 0.105 * dyn, direction=1, tau_base=40.0)
+            elif s in (2, 10):
+                add_strum(tf, chord[2:], 0.075 * dyn, direction=-1, tau_base=24.0)
+            elif s in (6, 14):
+                add_strum(tf, chord[1:], 0.098 * dyn, direction=-1, tau_base=30.0)
+            elif s in (4, 12):
+                add_strum(tf, chord, 0.085 * dyn, direction=1, tau_base=8.0, muted=True)
+
+            # Syncopated acoustic bass: 0, 6, 8, 14
+            if s == 0:
+                add_bass_note(tf, root_m, 0.30 * dyn, tau_base=46.0)
+            elif s == 6:
+                add_bass_note(tf, fifth_m, 0.23 * dyn, tau_base=30.0)
+            elif s == 8:
+                add_bass_note(tf, root_m, 0.27 * dyn, tau_base=40.0)
+            elif s == 14:
+                add_bass_note(tf, fifth_m, 0.21 * dyn, tau_base=26.0)
+
+            # Cajon bass on 0, 6, 8
+            if s == 0:
+                add_cajon_bass(tf, amp=0.29 * dyn)
+            elif s == 6:
+                add_cajon_bass(tf, amp=0.20 * dyn)
+            elif s == 8:
+                add_cajon_bass(tf, amp=0.25 * dyn)
+
+            # Palmas handclaps on backbeats 4 and 12 + light upbeat on 15 in bar 3/5
+            if s in (4, 12):
+                add_palmas(tf, amp=0.165 * dyn)
+            elif s == 15 and bar in (3, 5):
+                add_palmas(tf, amp=0.11 * dyn)
+
+            # Driving 16th-note shaker with offbeat accents
+            sh_amp = 0.062 if (s % 2 == 1) else (0.048 if s % 4 == 2 else 0.036)
+            add_shaker(tf, amp=sh_amp * dyn)
+
+    # Expressive Mediterranean lead acoustic guitar melody: (bar, step, midi, dur_steps, amp)
+    melody = [
+        # Bar 0 (Am)
+        (0, 0,  76, 2, 0.24), (0, 2,  72, 2, 0.21), (0, 4,  69, 2, 0.20), (0, 6,  71, 2, 0.22),
+        (0, 8,  72, 2, 0.23), (0, 10, 74, 1, 0.21), (0, 11, 76, 1, 0.23), (0, 12, 72, 2, 0.22),
+        (0, 14, 69, 2, 0.20),
+        # Bar 1 (G)
+        (1, 0,  74, 2, 0.24), (1, 2,  71, 2, 0.21), (1, 4,  67, 2, 0.20), (1, 6,  69, 2, 0.21),
+        (1, 8,  71, 2, 0.23), (1, 10, 72, 1, 0.21), (1, 11, 74, 1, 0.23), (1, 12, 71, 2, 0.22),
+        (1, 14, 67, 2, 0.20),
+        # Bar 2 (F)
+        (2, 0,  72, 2, 0.24), (2, 2,  69, 2, 0.21), (2, 4,  65, 2, 0.20), (2, 6,  67, 2, 0.21),
+        (2, 8,  69, 2, 0.23), (2, 10, 71, 1, 0.21), (2, 11, 72, 1, 0.23), (2, 12, 69, 2, 0.22),
+        (2, 14, 65, 2, 0.20),
+        # Bar 3 (E7 - Phrygian dominant run)
+        (3, 0,  68, 2, 0.24), (3, 2,  71, 2, 0.23), (3, 4,  76, 2, 0.26), (3, 6,  74, 2, 0.24),
+        (3, 8,  72, 1, 0.23), (3, 9,  71, 1, 0.22), (3, 10, 69, 1, 0.22), (3, 11, 68, 1, 0.23),
+        (3, 12, 69, 1, 0.23), (3, 13, 71, 1, 0.24), (3, 14, 72, 1, 0.25), (3, 15, 74, 1, 0.26),
+        # Bar 4 (Am -> G)
+        (4, 0,  76, 2, 0.27), (4, 2,  77, 1, 0.25), (4, 3,  76, 1, 0.24), (4, 4,  74, 2, 0.24),
+        (4, 6,  72, 2, 0.23), (4, 8,  74, 2, 0.26), (4, 10, 76, 1, 0.25), (4, 11, 74, 1, 0.24),
+        (4, 12, 72, 2, 0.24), (4, 14, 71, 2, 0.23),
+        # Bar 5 (F -> E7 climax)
+        (5, 0,  72, 2, 0.26), (5, 2,  74, 1, 0.25), (5, 3,  72, 1, 0.24), (5, 4,  71, 2, 0.24),
+        (5, 6,  69, 2, 0.23), (5, 8,  68, 1, 0.24), (5, 9,  69, 1, 0.24), (5, 10, 71, 1, 0.25),
+        (5, 11, 72, 1, 0.26), (5, 12, 74, 1, 0.27), (5, 13, 76, 1, 0.28), (5, 14, 77, 1, 0.29),
+        (5, 15, 80, 1, 0.30),
+    ]
+
+    for bar, s, midi_note, dur_steps, amp in melody:
+        tf = start_frame + bar * bar_len + s * step
+        tau = 20.0 * dur_steps
+        add_guitar_string(
+            tf,
+            midi_note,
+            amp,
+            tau_base=tau,
+            n_harmonics=9,
+            vibrato=(dur_steps >= 2),
+        )
+
+    # Final decisive Am cadence hit at frame 2364
+    end_hit = start_frame + 6 * bar_len
+    add_strum(end_hit, chords["Am"], 0.13, direction=1, tau_base=22.0)
+    add_bass_note(end_hit, 33, 0.32, tau_base=22.0)
+    add_guitar_string(end_hit, 81, 0.28, tau_base=20.0, n_harmonics=8, vibrato=True)
+    add_guitar_string(end_hit + 1, 76, 0.20, tau_base=20.0, n_harmonics=8, vibrato=False)
+    add_cajon_bass(end_hit, amp=0.30)
+    add_palmas(end_hit, amp=0.17)
+
+    # Smooth tail taper into trailing silence (frames 2430..2501 strictly -80 dB)
+    fade_start = 2405
+    fade_end = 2435
+    t_fade = np.arange(fade_end - fade_start, dtype=np.float64)
+    fade_env = 0.5 * (1.0 + np.cos(np.pi * t_fade / (fade_end - fade_start)))
+    mag_sq[:, fade_start:fade_end] *= (fade_env * fade_env)[None, :]
+    mag_sq[:, fade_end:] = 0.0
+
+    mag = np.sqrt(mag_sq)
+    spec_db = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return np.clip(spec_db, -80.0, 0.0)
+```

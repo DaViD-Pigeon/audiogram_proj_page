@@ -1,0 +1,147 @@
+```python
+def draw():
+    n_bins = 513
+    n_frames = 1375
+    df = 16000.0 / 1024.0
+    dt = 64.0 / 16000.0
+
+    score = [
+        {"pitch": 71, "onset": 0.025, "offset": 0.177, "instrument": "saxophone"},
+        {"pitch": 72, "onset": 0.176, "offset": 0.315, "instrument": "saxophone"},
+        {"pitch": 74, "onset": 0.379, "offset": 0.571, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 0.634, "offset": 0.930, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 0.983, "offset": 1.825, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 1.865, "offset": 1.975, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 1.987, "offset": 2.167, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 2.173, "offset": 3.067, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 3.125, "offset": 3.241, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 3.275, "offset": 3.420, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 3.426, "offset": 3.815, "instrument": "saxophone"},
+        {"pitch": 74, "onset": 4.373, "offset": 4.623, "instrument": "saxophone"},
+        {"pitch": 74, "onset": 4.663, "offset": 4.936, "instrument": "saxophone"},
+        {"pitch": 76, "onset": 4.976, "offset": 5.098, "instrument": "saxophone"},
+        {"pitch": 78, "onset": 5.104, "offset": 5.238, "instrument": "saxophone"},
+        {"pitch": 79, "onset": 5.238, "offset": 5.469, "instrument": "saxophone"},
+    ]
+
+    mag_sq = np.zeros((n_bins, n_frames), dtype=np.float64)
+    times = np.arange(n_frames, dtype=np.float64) * dt
+    freqs = np.arange(n_bins, dtype=np.float64) * df
+
+    def hann_lobe(delta_bins):
+        x = delta_bins * (400.0 / 1024.0)
+        denom = 1.0 - x * x
+        safe_denom = np.where(np.abs(denom) < 1e-6, 1.0, denom)
+        val = np.where(np.abs(denom) < 1e-6, 0.5, np.abs(np.sinc(x) / safe_denom))
+        return np.where(np.abs(x) < 2.4, val, 0.0)
+
+    def sax_formant(f):
+        r1 = 0.45 * np.exp(-0.5 * ((f - 650.0) / 300.0) ** 2)
+        r2 = 0.68 * np.exp(-0.5 * ((f - 1450.0) / 450.0) ** 2)
+        r3 = 0.35 * np.exp(-0.5 * ((f - 2750.0) / 600.0) ** 2)
+        roll = np.exp(-np.maximum(0.0, f - 3700.0) / 1700.0)
+        return (1.0 + r1 + r2 + r3) * roll
+
+    n_notes = len(score)
+    for idx, note in enumerate(score):
+        pitch = note["pitch"]
+        t_on = note["onset"]
+        t_off = note["offset"]
+        dur = t_off - t_on
+        f0_base = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+
+        legato_in = idx > 0 and (t_on - score[idx - 1]["offset"]) < 0.015
+        legato_out = idx < (n_notes - 1) and (score[idx + 1]["onset"] - t_off) < 0.015
+
+        t_Attack = 0.012 if legato_in else 0.020
+        t_Decay = 0.045
+        t_Release = 0.012 if legato_out else 0.018
+
+        m_start = max(0, int(np.floor((t_on - 0.008) / dt)))
+        m_end = min(n_frames, int(np.ceil((t_off + t_Release + 0.008) / dt)))
+        if m_end <= m_start:
+            continue
+
+        t_slice = times[m_start:m_end]
+        rel_t = t_slice - t_on
+
+        att_env = np.clip(rel_t / t_Attack, 0.0, 1.0)
+        att_env = 0.5 - 0.5 * np.cos(np.pi * att_env)
+
+        dec_phase = np.clip((rel_t - t_Attack) / t_Decay, 0.0, 1.0)
+        sustain_level = 0.88
+        if dur > 0.35:
+            swell = 0.10 * np.sin(np.pi * np.clip(rel_t / dur, 0.0, 1.0))
+        else:
+            swell = 0.0
+        sus_env = 1.0 - (1.0 - sustain_level) * dec_phase + swell
+
+        rel_phase = np.clip((t_slice - t_off) / t_Release, 0.0, 1.0)
+        rel_env = 0.5 + 0.5 * np.cos(np.pi * rel_phase)
+        rel_env = np.where(t_slice <= t_off, 1.0, rel_env)
+
+        env = att_env * sus_env * rel_env
+
+        scoop_depth = 0.004 if legato_in else 0.008
+        scoop = -scoop_depth * np.exp(-np.maximum(0.0, rel_t) / 0.018)
+
+        if dur > 0.30:
+            vib_onset = np.clip((rel_t - 0.12) / 0.12, 0.0, 1.0)
+            vib = 0.0035 * vib_onset * np.sin(2.0 * np.pi * 5.6 * rel_t)
+        else:
+            vib = 0.0
+
+        f0_t = f0_base * (1.0 + scoop + vib)
+
+        max_h = int(7800.0 // f0_base)
+        h_indices = np.arange(1, max_h + 1, dtype=np.float64)
+        base_weights = (1.0 / (h_indices ** 0.85)) * (
+            1.0 + 0.28 * np.exp(-((h_indices - 2.0) ** 2) / 1.5)
+        )
+        formant_weights = sax_formant(h_indices * f0_base)
+        h_weights = base_weights * formant_weights
+        h_weights /= np.max(h_weights)
+
+        note_peak_mag = 54.0
+
+        for h_idx in range(1, max_h + 1):
+            w_h = h_weights[h_idx - 1]
+            if w_h < 0.002:
+                continue
+
+            fh_t = f0_t * h_idx
+            bin_t = fh_t / df
+
+            k_min = max(0, int(np.floor(np.min(bin_t))) - 6)
+            k_max = min(n_bins, int(np.ceil(np.max(bin_t))) + 7)
+            if k_max <= k_min:
+                continue
+
+            k_bins = np.arange(k_min, k_max, dtype=np.float64)[:, None]
+            delta_k = k_bins - bin_t[None, :]
+            lobe = hann_lobe(delta_k)
+
+            nl_exp = 1.0 + 0.11 * (h_idx - 1)
+            h_env = (env ** nl_exp)[None, :]
+            if not legato_in and h_idx >= 2 and h_idx <= 6:
+                chiff_boost = 1.0 + 0.22 * np.exp(-np.maximum(0.0, rel_t) / 0.022)
+                h_env = h_env * chiff_boost[None, :]
+
+            h_mag = note_peak_mag * w_h * h_env * lobe
+            mag_sq[k_min:k_max, m_start:m_end] += h_mag ** 2
+
+        chiff_env = np.exp(-np.maximum(0.0, rel_t) / 0.020) * (rel_t >= 0.0)
+        breath_t = (0.35 * env + (0.65 if not legato_in else 0.2) * chiff_env)[None, :]
+        f_col = freqs[:, None]
+        breath_spec = np.exp(-0.5 * ((f_col - 1800.0) / 950.0) ** 2)
+        k_grid = np.arange(n_bins, dtype=np.float64)[:, None]
+        m_grid = np.arange(m_start, m_end, dtype=np.float64)[None, :]
+        tex = 0.7 + 0.3 * np.sin(0.73 * k_grid + 1.37 * m_grid + 0.11 * k_grid * m_grid)
+        breath_mag = 0.45 * breath_t * breath_spec * tex
+        mag_sq[:, m_start:m_end] += breath_mag ** 2
+
+    mag = np.sqrt(mag_sq)
+    spec_db = 20.0 * np.log10(np.maximum(mag, 1e-6) / 100.0)
+    spec_db = np.clip(spec_db, -80.0, 0.0)
+    return spec_db.astype(np.float32)
+```

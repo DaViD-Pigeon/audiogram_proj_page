@@ -1,0 +1,163 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    hop = 64
+    nb = nfft // 2 + 1
+    df = sr / nfft
+    freqs = np.arange(nb, dtype=float) * df
+    T = 1010
+
+    segs = []
+
+    def sil(t0, t1):
+        segs.append([t0, t1, 's', None])
+
+    def voi(t0, t1, f0a, f0b, Fa, Fb, aa, ab, nasal=False):
+        segs.append([t0, t1, 'v', (float(f0a), float(f0b), tuple(Fa), tuple(Fb),
+                                   float(aa), float(ab), bool(nasal))])
+
+    def noi(t0, t1, amp, center, width, shape='band', Fa=None, tau=0.0):
+        segs.append([t0, t1, 'n', (float(amp), float(center), float(width), shape, Fa, float(tau))])
+
+    # ---- leading silence ----
+    sil(0.00, 0.14)
+    # ---- "Wow," : high exclamatory male onset, falling ----
+    voi(0.14, 0.22, 246.0, 236.0, (300, 700, 2200, 3400), (520, 920, 2300, 3400), 42.0, 88.0)
+    voi(0.22, 0.36, 236.0, 206.0, (740, 1180, 2450, 3500), (700, 1120, 2450, 3500), 95.0, 90.0)
+    voi(0.36, 0.52, 206.0, 158.0, (630, 1010, 2400, 3400), (380, 850, 2300, 3400), 86.0, 30.0)
+    sil(0.52, 0.60)
+    # ---- "thank" ----
+    noi(0.60, 0.70, 1.6, 5800.0, 2400.0)
+    voi(0.70, 0.86, 166.0, 155.0, (700, 1700, 2500, 3400), (660, 1650, 2500, 3400), 78.0, 74.0)
+    voi(0.86, 0.94, 155.0, 150.0, (280, 1300, 2300, 3300), (300, 1400, 2300, 3300), 46.0, 40.0, True)
+    sil(0.94, 0.985)
+    noi(0.985, 1.010, 4.5, 2500.0, 1300.0, 'band', None, 0.007)
+    noi(1.010, 1.030, 1.6, 2200.0, 1800.0, 'band', None, 0.010)
+    # ---- "you." ----
+    voi(1.030, 1.100, 150.0, 145.0, (300, 2200, 3000, 3600), (330, 1600, 2800, 3500), 52.0, 70.0)
+    voi(1.100, 1.300, 145.0, 118.0, (330, 900, 2300, 3400), (320, 800, 2300, 3400), 72.0, 26.0)
+    sil(1.300, 1.500)
+    # ---- "Hey," : slightly elevated, upward inflection ----
+    noi(1.500, 1.560, 3.0, 0.0, 0.0, 'h', (550, 1800, 2550, 3450), 0.0)
+    voi(1.560, 1.860, 154.0, 208.0, (550, 1800, 2550, 3450), (400, 2200, 2600, 3500), 82.0, 66.0)
+    sil(1.860, 1.930)
+    # ---- "I'm" ----
+    voi(1.930, 2.130, 176.0, 160.0, (750, 1250, 2450, 3400), (420, 2000, 2600, 3500), 80.0, 70.0)
+    voi(2.130, 2.220, 160.0, 152.0, (280, 1100, 2200, 3300), (280, 1050, 2200, 3300), 46.0, 36.0, True)
+    # ---- "sure" ----
+    noi(2.220, 2.360, 3.2, 3000.0, 1200.0)
+    voi(2.360, 2.540, 158.0, 150.0, (450, 1350, 1650, 3300), (430, 1300, 1600, 3300), 68.0, 60.0)
+    # ---- "he" ----
+    noi(2.540, 2.600, 2.6, 0.0, 0.0, 'h', (300, 2300, 3000, 3700), 0.0)
+    voi(2.600, 2.800, 152.0, 148.0, (300, 2300, 3000, 3700), (300, 2300, 3000, 3700), 66.0, 58.0)
+    # ---- "would" ----
+    voi(2.800, 2.860, 150.0, 152.0, (320, 750, 2200, 3300), (380, 850, 2250, 3300), 50.0, 62.0)
+    voi(2.860, 2.970, 152.0, 148.0, (420, 950, 2300, 3300), (410, 930, 2300, 3300), 65.0, 55.0)
+    voi(2.970, 3.020, 148.0, 147.0, (250, 1200, 2300, 3300), (260, 1250, 2300, 3300), 22.0, 18.0, True)
+    noi(3.020, 3.040, 2.5, 2800.0, 1500.0, 'band', None, 0.006)
+    # ---- "like" ----
+    voi(3.040, 3.120, 150.0, 158.0, (350, 1100, 2700, 3400), (400, 1150, 2650, 3400), 56.0, 72.0)
+    voi(3.120, 3.290, 160.0, 150.0, (730, 1250, 2450, 3400), (430, 1950, 2600, 3500), 78.0, 62.0)
+    sil(3.290, 3.330)
+    noi(3.330, 3.360, 4.0, 2400.0, 1300.0, 'band', None, 0.007)
+    # ---- "you" ----
+    voi(3.360, 3.420, 148.0, 145.0, (300, 2200, 3000, 3600), (330, 1500, 2800, 3500), 50.0, 62.0)
+    voi(3.420, 3.580, 145.0, 138.0, (330, 850, 2300, 3400), (325, 830, 2300, 3400), 65.0, 52.0)
+    # ---- "too." ----
+    sil(3.580, 3.630)
+    noi(3.630, 3.652, 4.5, 4200.0, 2000.0, 'band', None, 0.006)
+    noi(3.652, 3.680, 2.0, 3200.0, 2400.0, 'band', None, 0.012)
+    voi(3.680, 3.900, 138.0, 104.0, (330, 800, 2300, 3400), (320, 780, 2300, 3400), 62.0, 16.0)
+    # ---- trailing silence ----
+    sil(3.900, 4.05)
+
+    bw = (90.0, 120.0, 170.0, 250.0)
+    fa = (1.0, 0.55, 0.28, 0.12)
+
+    def fgain(f, F, nasal):
+        g = 0.02
+        for i in range(4):
+            g = g + fa[i] * np.exp(-0.5 * ((f - F[i]) / bw[i]) ** 2)
+        if nasal:
+            g = g * (1.0 - 0.75 * np.exp(-0.5 * ((f - 1150.0) / 260.0) ** 2))
+            g = g * np.exp(-np.maximum(f - 2400.0, 0.0) / 2200.0)
+        return g
+
+    spec = np.zeros((nb, T), dtype=float)
+    hp = freqs ** 2 / (freqs ** 2 + 800.0 ** 2)
+
+    for i in range(T):
+        t = (i + 0.5) * hop / sr
+        j = -1
+        for k in range(len(segs)):
+            if segs[k][0] <= t < segs[k][1]:
+                j = k
+                break
+        if j < 0:
+            continue
+        s = segs[j]
+        kind = s[2]
+        if kind == 's':
+            continue
+        t0, t1 = s[0], s[1]
+        u = (t - t0) / max(t1 - t0, 1e-9)
+        u = min(1.0, max(0.0, u))
+        col = np.zeros(nb, dtype=float)
+        rip = 0.35 + 1.05 * np.abs(np.sin(freqs * 0.0173 + t * 449.0) *
+                                   np.cos(freqs * 0.0611 - t * 917.0))
+
+        if kind == 'v':
+            f0a, f0b, Fa, Fb, aa, ab, nasal = s[3]
+            f0 = f0a + (f0b - f0a) * u
+            f0 = f0 * (1.0 + 0.008 * np.sin(2.0 * np.pi * 4.7 * t) +
+                       0.005 * np.sin(2.0 * np.pi * 11.3 * t + 1.0))
+            F = tuple(Fa[q] + (Fb[q] - Fa[q]) * u for q in range(4))
+            amp = aa + (ab - aa) * u
+            prevk = segs[j - 1][2] if j > 0 else 's'
+            nextk = segs[j + 1][2] if j < len(segs) - 1 else 's'
+            env = 1.0
+            if prevk != 'v':
+                env = min(env, (t - t0) / 0.012)
+            if nextk != 'v':
+                env = min(env, (t1 - t) / 0.020)
+            env = min(1.0, max(0.0, env))
+            env = env * env * (3.0 - 2.0 * env)
+            amp = amp * env
+            amp = amp * (1.0 + 0.05 * np.sin(2.0 * np.pi * 6.3 * t + 0.7))
+            n = 1
+            while n * f0 < 7800.0:
+                f = n * f0
+                src = (200.0 / f) ** 0.65
+                g = float(fgain(f, F, nasal))
+                jit = 0.90 + 0.20 * abs(np.sin(n * 1.7 + t * 23.0))
+                a = amp * src * g * jit
+                sig = 24.0 + 0.0025 * f
+                lo = int((f - 3.5 * sig) / df)
+                hi = int((f + 3.5 * sig) / df) + 2
+                lo = max(0, lo)
+                hi = min(nb, hi)
+                if hi > lo:
+                    col[lo:hi] += a * np.exp(-0.5 * ((freqs[lo:hi] - f) / sig) ** 2)
+                n += 1
+            gv = fgain(freqs, F, nasal)
+            col += 0.9 * (amp / 80.0) * gv * (freqs / (freqs + 900.0)) * rip
+        else:
+            amp, center, width, shape, Fa, tau = s[3]
+            if shape == 'h':
+                g = fgain(freqs, Fa, False)
+                band = (0.25 + g) * (freqs ** 2 / (freqs ** 2 + 500.0 ** 2)) * np.exp(-freqs / 5500.0)
+            else:
+                band = np.exp(-0.5 * ((freqs - center) / width) ** 2) * hp
+            env = min(1.0, (t - t0) / 0.003)
+            if tau > 0.0:
+                env = env * np.exp(-(t - t0) / tau)
+            else:
+                env = env * min(1.0, max(0.0, (t1 - t) / 0.010))
+            col += amp * env * band * rip
+
+        spec[:, i] = col
+
+    mag = np.maximum(spec, 0.01)
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return np.asarray(db, dtype=float)

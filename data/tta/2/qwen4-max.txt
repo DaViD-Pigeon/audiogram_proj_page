@@ -1,0 +1,120 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    K = 513
+    T = 1451
+    hop = 64.0
+
+    f = np.arange(K, dtype=np.float64) * (sr / nfft)
+    t = np.arange(T, dtype=np.float64) * (hop / sr)
+
+    def frac(x):
+        return x - np.floor(x)
+
+    def hashv(k, tt, s):
+        a = np.sin(k * 12.9898 + tt * 78.233 + s * 37.719) * 43758.5453123
+        b = np.sin(k * 39.3468 + tt * 11.1351 + s * 17.331) * 24634.6345217
+        return frac(a + b)
+
+    def sh(i, s):
+        x = np.sin(i * 12.9898 + s * 78.233) * 43758.5453123
+        y = np.sin(i * 39.3468 + s * 11.1351) * 24634.6345217
+        return float(frac(x + y))
+
+    kk = np.arange(K, dtype=np.float64)[:, None]
+    tt = np.arange(T, dtype=np.float64)[None, :]
+
+    w = np.hanning(9)
+    w = w / np.sqrt(np.sum(w * w))
+
+    def smooth_time(A):
+        out = np.zeros_like(A)
+        N = A.shape[1]
+        half = len(w) // 2
+        for j in range(len(w)):
+            off = j - half
+            wj = w[j]
+            if off > 0:
+                out[:, off:] += wj * A[:, :N - off]
+            elif off < 0:
+                out[:, :N + off] += wj * A[:, -off:]
+            else:
+                out += wj * A
+        return out
+
+    def gauss_field(seed):
+        u1 = 1e-7 + (1.0 - 2e-7) * hashv(kk, tt, seed)
+        u2 = hashv(kk, tt, seed + 5.0)
+        g = np.sqrt(-2.0 * np.log(u1)) * np.cos(2.0 * np.pi * u2)
+        return smooth_time(g)
+
+    g1 = gauss_field(1.0)
+    g2 = gauss_field(2.0)
+    noise = np.sqrt(g1 * g1 + g2 * g2) / 1.2533141373155003
+
+    env_db = -45.0 * np.exp(-f / 140.0)
+    env_db = env_db - 8.0 * (f / 8000.0) ** 1.6
+    env_db = env_db + 2.5 * np.exp(-((f - 3500.0) / 2200.0) ** 2)
+    base_db = -33.0
+    bg_level = 100.0 * 10.0 ** ((base_db + env_db) / 20.0)
+
+    def ss(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    gate = ss((t - 0.24) / 0.45) * ss((5.52 - t) / 0.55)
+    amp = (0.86
+           + 0.17 * np.sin(2.0 * np.pi * 0.21 * t + 0.9)
+           + 0.10 * np.sin(2.0 * np.pi * 0.53 * t + 2.3)
+           + 0.05 * np.sin(2.0 * np.pi * 1.07 * t + 0.4))
+    amp = amp * gate
+
+    P = (bg_level[:, None] * noise * amp[None, :]) ** 2
+
+    kv = np.arange(K, dtype=np.float64)
+    N = 132
+    t0 = 0.30
+    t1 = 5.45
+    for i in range(N):
+        u1 = sh(i, 1.0)
+        u2 = sh(i, 2.0)
+        u3 = sh(i, 3.0)
+        u4 = sh(i, 4.0)
+        u5 = sh(i, 5.0)
+        ti = t0 + (i + 0.10 + 0.80 * u1) * (t1 - t0) / N
+        tau = 0.010 + 0.030 * u3
+        fc = 700.0 + 5000.0 * u4
+        bw = 260.0 + 900.0 * u5
+        pdb = -29.0 + 14.0 * u2 * u2
+        if i % 9 == 4:
+            fc = 240.0 + 500.0 * u4
+            bw = 160.0 + 220.0 * u5
+            tau = 0.035 + 0.045 * u3
+            pdb = -26.0 + 10.0 * u2
+        ai = 100.0 * 10.0 ** (pdb / 20.0)
+        tau_eff = tau + 0.008
+
+        i0 = int(np.floor(ti * sr / hop)) - 5
+        i1 = i0 + int(np.ceil((8.0 * tau_eff + 0.03) * sr / hop)) + 8
+        i0 = max(0, i0)
+        i1 = min(T, i1)
+        if i1 <= i0:
+            continue
+
+        dt = t[i0:i1] - ti
+        te = np.exp(-np.maximum(dt, 0.0) / tau_eff) / (1.0 + np.exp(-dt / 0.0025))
+        ripple = 0.55 + 0.9 * hashv(kv, float(i), 9.0)
+        prof = np.exp(-0.5 * ((f - fc) / bw) ** 2) + 0.28 * (f / (f + 1200.0))
+        prof = prof * ripple
+        loc = float(np.interp(ti, t, amp))
+        contrib = (ai * loc) * (prof[:, None] * te[None, :])
+        P[:, i0:i1] += contrib * contrib
+
+    M = np.sqrt(P)
+    db = 20.0 * np.log10(np.maximum(M, 1e-10) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[0, :] = -80.0
+    sil = gate <= 1e-9
+    db[:, sil] = -80.0
+    db = np.nan_to_num(db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return db.astype(np.float64)

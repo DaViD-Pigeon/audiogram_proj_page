@@ -1,0 +1,32 @@
+def draw():
+    grid = np.full((513, 1225), -80.0)
+    mag = np.zeros((513, 1225), dtype=np.float64)
+    times = np.arange(1225) * 0.004
+    bins = np.arange(513, dtype=np.float64)
+    weights = [1.0, 0.76, 0.57, 0.44, 0.35, 0.29, 0.24, 0.20, 0.17, 0.14, 0.12, 0.10, 0.08, 0.06, 0.045, 0.035]
+    notes = [
+        (66, 0.025, 0.313), (67, 0.313, 0.443), (69, 0.448, 0.611),
+        (71, 0.617, 0.867), (67, 0.936, 1.168), (66, 1.256, 1.493),
+        (62, 1.569, 1.888), (62, 1.887, 2.457), (66, 2.532, 2.758),
+        (69, 2.805, 3.066), (62, 3.113, 3.434), (62, 3.434, 3.554),
+        (67, 3.583, 3.727), (66, 3.727, 4.054), (66, 4.054, 4.188),
+        (67, 4.188, 4.321), (69, 4.326, 4.610), (66, 4.640, 4.872)
+    ]
+    for pitch, onset, offset in notes:
+        f0 = 440.0 * 2.0 ** ((pitch - 69) / 12.0)
+        active = (times >= onset) & (times < offset)
+        idx = np.flatnonzero(active)
+        if idx.size == 0:
+            continue
+        t = times[idx]
+        attack = np.clip((t - onset) / 0.012, 0.0, 1.0)
+        release = np.clip((offset - t) / 0.016, 0.0, 1.0)
+        env = np.minimum(attack, release)
+        vibrato = 0.0015 * np.sin(2.0 * np.pi * 5.2 * (t - onset))
+        for h, weight in enumerate(weights, 1):
+            center = (f0 * h * (1.0 + vibrato)) / 15.625
+            profile = np.exp(-0.5 * ((bins[:, None] - center[None, :]) / 0.95) ** 2)
+            formant = 1.0 + 0.18 * np.exp(-0.5 * ((h - 5.0) / 2.0) ** 2)
+            mag[:, idx] += (0.25 * weight * formant) * profile * env[None, :]
+    grid = np.clip(20.0 * np.log10(np.maximum(mag / 100.0, 1e-4)), -80.0, 0.0)
+    return grid

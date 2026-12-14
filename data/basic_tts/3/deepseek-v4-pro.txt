@@ -1,0 +1,151 @@
+def draw():
+    SR = 16000
+    NFFT = 1024
+    NF = NFFT // 2 + 1
+    FREQS = np.arange(NF) * SR / NFFT
+    T = 920
+    mag = np.zeros((NF, T), dtype=np.float64)
+
+    def add_voiced(start, end, f0_start, f0_end, formants_start, formants_end=None, f0_mid=None, amp=1.0):
+        start = int(start)
+        end = int(end)
+        if end <= start:
+            return
+        if formants_end is None:
+            formants_end = formants_start
+        dur = end - start
+        fade_in = max(1, int(dur * 0.12))
+        fade_out = max(1, int(dur * 0.15))
+        for t in range(start, end):
+            env = 1.0
+            if t - start < fade_in:
+                env = (t - start + 0.5) / fade_in
+            if end - 1 - t < fade_out:
+                env = min(env, (end - 1 - t + 0.5) / fade_out)
+            env = np.clip(env, 0.0, 1.0)
+            if env <= 0.0:
+                continue
+            p = (t - start + 0.5) / dur
+            if f0_mid is not None:
+                if p < 0.5:
+                    f0 = f0_start + (f0_mid - f0_start) * (p / 0.5)
+                else:
+                    f0 = f0_mid + (f0_end - f0_mid) * ((p - 0.5) / 0.5)
+            else:
+                f0 = f0_start + (f0_end - f0_start) * p
+            f0 *= 1.0 + 0.006 * np.sin(2.0 * np.pi * 0.08 * t)
+            form = []
+            for (Fs, BWs, As), (Fe, BWe, Ae) in zip(formants_start, formants_end):
+                F = Fs + (Fe - Fs) * p
+                BW = BWs + (BWe - BWs) * p
+                A = As + (Ae - As) * p
+                form.append((F, BW, A))
+            nharm = int(6000.0 // f0) + 1
+            for h in range(1, nharm + 1):
+                f = h * f0
+                source = np.exp(-h / 20.0) / (1.0 + 0.12 * h)
+                fe = 0.02
+                for F, BW, A in form:
+                    fe += A * np.exp(-0.5 * ((f - F) / BW) ** 2)
+                amp_h = amp * env * source * fe
+                amp_h *= 1.0 + 0.05 * np.sin(2.0 * np.pi * 0.06 * t)
+                if amp_h < 1e-5:
+                    continue
+                bw = 32.0 + 0.022 * f
+                mag[:, t] += amp_h * np.exp(-0.5 * ((FREQS - f) / bw) ** 2)
+
+    def add_noise(start, end, center, bw, amp=1.0):
+        start = int(start)
+        end = int(end)
+        if end <= start:
+            return
+        dur = end - start
+        fade_in = max(1, int(dur * 0.12))
+        fade_out = max(1, int(dur * 0.15))
+        for t in range(start, end):
+            env = 1.0
+            if t - start < fade_in:
+                env = (t - start + 0.5) / fade_in
+            if end - 1 - t < fade_out:
+                env = min(env, (end - 1 - t + 0.5) / fade_out)
+            env = np.clip(env, 0.0, 1.0)
+            if env <= 0.0:
+                continue
+            center_t = center * (1.0 + 0.06 * np.sin(2.0 * np.pi * 0.11 * t + 0.5))
+            amp_t = amp * (1.0 + 0.12 * np.sin(2.0 * np.pi * 0.07 * t + 0.3))
+            mag[:, t] += amp_t * env * np.exp(-0.5 * ((FREQS - center_t) / bw) ** 2)
+
+    def F(f1, f2, f3=2500, f4=3500):
+        return [(f1, 70.0, 0.90), (f2, 110.0, 0.65), (f3, 180.0, 0.35), (f4, 260.0, 0.18)]
+
+    V = 90.0
+    G = 65.0
+    N = 32.0
+    B = 32.0
+
+    # kàn
+    add_noise(25, 32, 2200, 1200, amp=B)
+    add_noise(30, 45, 3000, 1600, amp=N * 0.8)
+    add_voiced(45, 95, 180, 120, F(800, 1200, 2500, 3500), F(350, 1000, 2300, 3200), amp=V)
+
+    # sì
+    add_noise(95, 120, 4500, 2200, amp=N * 1.1)
+    add_noise(120, 135, 4000, 2000, amp=N * 0.4)
+    add_voiced(120, 150, 175, 120, F(450, 1500, 2600, 3500), amp=V * 0.8)
+
+    # méi
+    add_voiced(150, 165, 138, 145, F(280, 1000, 2300, 3300), amp=G * 0.7)
+    add_voiced(165, 210, 140, 170, F(500, 1700, 2400, 3400), F(350, 2100, 2600, 3500), amp=V)
+
+    # yǒu
+    add_voiced(210, 225, 135, 125, F(300, 2100, 2800, 3500), F(450, 1200, 2600, 3500), amp=G)
+    add_voiced(225, 270, 140, 130, F(500, 1000, 2500, 3500), F(350, 750, 2400, 3300), f0_mid=100, amp=V)
+
+    # fāng
+    add_noise(270, 290, 5000, 2200, amp=N * 0.8)
+    add_voiced(290, 335, 170, 170, F(750, 1100, 2600, 3500), F(350, 900, 2400, 3300), amp=V)
+
+    # xiàng
+    add_noise(335, 357, 3800, 1800, amp=N * 0.9)
+    add_voiced(357, 405, 180, 120, F(300, 2200, 2800, 3500), F(350, 900, 2400, 3300), amp=V)
+
+    # de
+    add_noise(405, 411, 3000, 1400, amp=B)
+    add_voiced(411, 435, 110, 100, F(500, 1500, 2500, 3300), amp=G * 0.8)
+
+    # jìng
+    add_noise(435, 455, 3300, 1400, amp=N * 0.9)
+    add_voiced(455, 490, 180, 120, F(300, 2100, 2800, 3500), F(350, 900, 2400, 3300), amp=V)
+
+    # zhēng
+    add_noise(490, 510, 3600, 1600, amp=N * 0.9)
+    add_voiced(510, 545, 170, 170, F(500, 1200, 2500, 3400), F(350, 900, 2400, 3300), amp=V)
+
+    # fǎng
+    add_noise(545, 563, 5000, 2200, amp=N * 0.8)
+    add_voiced(563, 595, 140, 130, F(750, 1100, 2500, 3400), F(350, 900, 2400, 3300), f0_mid=100, amp=V * 0.9)
+
+    # fú
+    add_noise(595, 613, 4800, 2200, amp=N * 0.8)
+    add_voiced(613, 645, 140, 170, F(350, 800, 2300, 3300), amp=V)
+
+    # bō
+    add_noise(645, 651, 800, 600, amp=B)
+    add_voiced(651, 695, 170, 170, F(550, 950, 2500, 3400), F(450, 850, 2400, 3300), amp=V)
+
+    # yún
+    add_voiced(695, 710, 135, 145, F(300, 1900, 2700, 3400), amp=G)
+    add_voiced(710, 755, 140, 170, F(300, 1900, 2500, 3400), F(350, 1200, 2400, 3300), amp=V)
+
+    # jiàn
+    add_noise(755, 775, 3300, 1400, amp=N * 0.9)
+    add_voiced(775, 820, 180, 120, F(300, 2200, 2800, 3500), F(400, 1800, 2500, 3300), amp=V)
+
+    # rì
+    add_voiced(820, 830, 180, 175, F(450, 1500, 2600, 3400), amp=G * 0.7)
+    add_noise(822, 840, 2400, 1000, amp=N * 0.25)
+    add_voiced(830, 880, 180, 120, F(450, 1500, 2500, 3400), amp=V * 0.85)
+
+    db = 20.0 * np.log10((mag / 100.0) + 1e-10)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float32)

@@ -1,0 +1,92 @@
+```python
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    hop = 64
+    T = 1375
+    nb = nfft // 2 + 1
+    df = sr / nfft
+    times = np.arange(T) * (hop / sr)
+    freqs = np.arange(nb) * df
+
+    score = [
+        (71, 0.025, 0.177), (72, 0.176, 0.315), (74, 0.379, 0.571),
+        (71, 0.634, 0.930), (69, 0.983, 1.825), (67, 1.865, 1.975),
+        (71, 1.987, 2.167), (69, 2.173, 3.067), (67, 3.125, 3.241),
+        (71, 3.275, 3.420), (69, 3.426, 3.815), (74, 4.373, 4.623),
+        (74, 4.663, 4.936), (76, 4.976, 5.098), (78, 5.104, 5.238),
+        (79, 5.238, 5.469),
+    ]
+
+    power = np.zeros((nb, T), dtype=np.float64)
+    offs = np.arange(-11, 12)
+    two_pi = 2.0 * np.pi
+
+    def formant(f):
+        return (1.0
+                + 1.20 * np.exp(-0.5 * ((f - 700.0) / 430.0) ** 2)
+                + 1.70 * np.exp(-0.5 * ((f - 1600.0) / 700.0) ** 2)
+                + 0.95 * np.exp(-0.5 * ((f - 3000.0) / 1000.0) ** 2))
+
+    base_amp = 1.0 ** (-0.85) * formant(440.0)
+
+    for (pitch, onset, offset) in score:
+        f0 = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
+        dur = offset - onset
+        idx = np.where((times > onset - 0.008) & (times < offset + 0.019))[0]
+        if idx.size == 0:
+            continue
+        tt = times[idx]
+        tau = tt - onset
+        taup = np.maximum(tau, 0.0)
+
+        att = np.clip((tau + 0.006) / 0.020, 0.0, 1.0) ** 0.6
+        rel = np.clip((offset + 0.018 - tt) / 0.022, 0.0, 1.0) ** 0.7
+        env = att * rel
+        env = env * (0.82 + 0.18 * np.exp(-taup / 0.40))
+        env = env * (1.0 + 0.045 * np.sin(two_pi * 4.7 * tau + 0.9))
+        env = np.maximum(env, 0.0)
+
+        vib_gate = np.clip((tau - 0.05) / 0.16, 0.0, 1.0)
+        vib = 0.0038 * np.sin(two_pi * 5.3 * tau + 0.6) * vib_gate
+        drift = 0.0045 * np.exp(-taup / 0.028)
+        f0t = f0 * (1.0 + vib + drift)
+
+        A = 28.0
+        nh = int(min(24, max(2, 7600.0 / f0)))
+        for h in range(1, nh + 1):
+            fh_nom = h * f0
+            if fh_nom > 7700.0:
+                break
+            amp = (h ** (-0.85)) * formant(fh_nom) / base_amp
+            amp = amp * (0.90 + 0.10 * np.cos(0.7 * h))
+            fh = h * f0t * (1.0 + 0.0006 * np.sin(two_pi * 3.1 * tau + h))
+            center = fh / df
+            sigma = 2.05 + 0.00016 * fh_nom
+            bins = np.round(center)[:, None].astype(np.int64) + offs[None, :]
+            d = (bins - center[:, None]) / sigma
+            g = np.exp(-0.5 * d * d)
+            strength = (A * amp * env)[:, None] * g
+            vals = strength * strength
+            valid = (bins >= 0) & (bins < nb)
+            bb = bins[valid]
+            cols = np.broadcast_to(idx[:, None], bins.shape)[valid]
+            np.add.at(power, (bb, cols), vals[valid])
+
+        # breath / key noise, deterministic arithmetic texture
+        band = (0.85 * np.exp(-0.5 * ((freqs - 2600.0) / 1700.0) ** 2)
+                + 0.30 * np.exp(-0.5 * ((freqs - 900.0) / 600.0) ** 2)
+                + 0.12)
+        seed = np.sin(freqs[:, None] * 0.1137 + tt[None, :] * 971.13
+                      + pitch * 3.71) * 43758.5453
+        frac = seed - np.floor(seed)
+        gate = env ** 0.6 * (1.0 + 0.9 * np.exp(-taup / 0.030))
+        nmag = 0.30 * (0.35 + 0.65 * frac) * band[:, None] * gate[None, :]
+        power[:, idx] += nmag * nmag
+
+    mag = np.sqrt(np.maximum(power, 0.0))
+    db = 20.0 * np.log10(np.maximum(mag, 1.0e-6) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[~np.isfinite(db)] = -80.0
+    return db.astype(np.float64)
+```

@@ -1,0 +1,261 @@
+```python
+def draw():
+    F = 513
+    T = 1210
+    freqs = np.arange(F, dtype=np.float64) * (16000.0 / 1024.0)
+    frames = np.arange(T, dtype=np.float64)
+    f_grid = freqs[:, None]
+    t_grid = frames[None, :]
+    f_idx = np.arange(F, dtype=np.float64)[:, None]
+
+    def hash1d(k, seed=1.0):
+        a = np.sin(k * 127.1 + seed * 311.7) * 43758.5453123
+        b = np.cos(k * 269.5 + seed * 183.3) * 28001.8384921
+        return np.mod(a + b, 1.0)
+
+    def hash2d(fi, ti, seed=1.0):
+        a = np.sin(fi * 12.9898 + ti * 78.233 + seed * 37.719) * 43758.5453
+        b = np.cos(fi * 93.989 + ti * 67.345 + seed * 19.137) * 24634.6345
+        return np.mod(a + b, 1.0)
+
+    def smooth2d(x, wf, wt):
+        y = wf[0] * x
+        for k in range(1, len(wf)):
+            y[k:, :] += wf[k] * x[:-k, :]
+            y[:-k, :] += wf[k] * x[k:, :]
+        z = wt[0] * y
+        for k in range(1, len(wt)):
+            z[:, k:] += wt[k] * y[:, :-k]
+            z[:, :-k] += wt[k] * y[:, k:]
+        norm_f = wf[0] ** 2 + 2.0 * np.sum(wf[1:] ** 2)
+        norm_t = wt[0] ** 2 + 2.0 * np.sum(wt[1:] ** 2)
+        return z / np.sqrt((1.0 / 3.0) * norm_f * norm_t)
+
+    # Generate realistic STFT Rayleigh speckle matched to 400-sample Hann window
+    wf_fine = np.array([1.0, 0.72, 0.22], dtype=np.float64)
+    wt_fine = np.array([1.0, 0.82, 0.45, 0.14], dtype=np.float64)
+    u1 = smooth2d(2.0 * hash2d(f_idx, t_grid, 1.1) - 1.0, wf_fine, wt_fine)
+    u2 = smooth2d(2.0 * hash2d(f_idx, t_grid, 2.3) - 1.0, wf_fine, wt_fine)
+    speckle_fine = 0.5 * (u1 ** 2 + u2 ** 2)
+
+    # Medium-scale turbulent eddies (clusters of ~25 ms x 80 Hz)
+    wf_med = np.array([1.0, 0.85, 0.60, 0.32, 0.12], dtype=np.float64)
+    wt_med = np.array([1.0, 0.90, 0.72, 0.50, 0.28, 0.12], dtype=np.float64)
+    u3 = smooth2d(2.0 * hash2d(f_idx, t_grid, 3.7) - 1.0, wf_med, wt_med)
+    u4 = smooth2d(2.0 * hash2d(f_idx, t_grid, 5.1) - 1.0, wf_med, wt_med)
+    speckle_med = 0.5 * (u3 ** 2 + u4 ** 2)
+
+    turbulence_tf = speckle_fine * (0.62 + 0.38 * speckle_med)
+
+    # Macroscopic timeline envelopes (frames 0..1209, 4 ms per frame)
+    # Tap turns on around frame 82, full flow by 110, shuts off at 1045..1075
+    env_jet = np.zeros(T, dtype=np.float64)
+    t_on = np.clip((frames - 84.0) / 26.0, 0.0, 1.0)
+    t_off = np.clip((1072.0 - frames) / 26.0, 0.0, 1.0)
+    env_jet = (t_on ** 1.6) * (t_off ** 1.8)
+    env_jet[frames < 84] = 0.0
+    env_jet[frames > 1072] = 0.0
+
+    # Initial splash surge when stream first hits the sink basin (frames 95..118)
+    splash_surge = 0.42 * np.exp(-0.5 * ((frames - 103.0) / 6.5) ** 2)
+    env_jet = env_jet + splash_surge * (frames >= 92) * (frames <= 125)
+
+    # Continuous multi-rate flow modulation (turbulent sputtering & pressure eddies)
+    mod_fast = (
+        0.10 * np.sin(2.0 * np.pi * frames * 0.004 * 1.9 + 0.4)
+        + 0.09 * np.sin(2.0 * np.pi * frames * 0.004 * 4.7 + 1.7)
+        + 0.08 * np.sin(2.0 * np.pi * frames * 0.004 * 11.3 + 2.8)
+        + 0.07 * np.sin(2.0 * np.pi * frames * 0.004 * 23.5 + 0.9)
+    )
+    # Stochastic 1D flutter smoothed over ~5 frames
+    raw_flutter = 2.0 * hash1d(frames, 9.2) - 1.0
+    flutter = 0.35 * raw_flutter
+    for k in range(1, 5):
+        w = np.exp(-0.25 * k * k)
+        flutter[k:] += 0.25 * w * raw_flutter[:-k]
+        flutter[:-k] += 0.25 * w * raw_flutter[k:]
+    flow_mod = np.clip(1.0 + mod_fast + 0.16 * flutter, 0.55, 1.55)
+    env_jet_mod = env_jet * flow_mod
+
+    # Basin & drain sloshing envelope (lags jet onset slightly, decays slower at shutoff)
+    t_basin_on = np.clip((frames - 94.0) / 30.0, 0.0, 1.0)
+    t_basin_off = np.clip((1102.0 - frames) / 48.0, 0.0, 1.0)
+    env_basin = (t_basin_on ** 1.5) * (t_basin_off ** 2.2)
+    env_basin[frames < 94] = 0.0
+    env_basin[frames > 1102] = 0.0
+
+    power = np.zeros((F, T), dtype=np.float64)
+
+    # 1. Valve opening/closing pressurized narrow-slit hiss ("psshhh" at tap crack)
+    env_valve_open = np.exp(-0.5 * ((frames - 92.0) / 7.5) ** 2) * (frames >= 78) * (frames <= 115)
+    env_valve_close = 0.65 * np.exp(-0.5 * ((frames - 1058.0) / 6.5) ** 2) * (frames >= 1042) * (frames <= 1076)
+    f_center_open = 4800.0 - 2200.0 * np.clip((frames - 80.0) / 28.0, 0.0, 1.0)
+    valve_spec_open = np.exp(-0.5 * ((f_grid - f_center_open[None, :]) / 1350.0) ** 2)
+    valve_spec_close = np.exp(-0.5 * ((f_grid - 3800.0) / 1400.0) ** 2)
+    valve_mag = 12.5 * valve_spec_open * env_valve_open[None, :] + 9.0 * valve_spec_close * env_valve_close[None, :]
+    power += (valve_mag ** 2) * turbulence_tf
+
+    # Subtle mechanical turn thump & stem friction at frames 77..85
+    mech_env = np.exp(-0.5 * ((frames - 80.0) / 2.2) ** 2) * (frames >= 75) * (frames <= 86)
+    mech_low = 5.5 * np.exp(-0.5 * ((freqs - 210.0) / 90.0) ** 2)[:, None] * mech_env[None, :]
+    mech_squeak = 3.2 * np.exp(-0.5 * ((freqs - 1950.0) / 85.0) ** 2)[:, None] * mech_env[None, :]
+    power += (mech_low ** 2 + mech_squeak ** 2) * speckle_fine
+
+    # 2. Continuous Faucet Aerator Hiss & Splash Broadband Bed
+    # Broad spectral shape peaking 1.6 kHz - 5.2 kHz with pipe/cavity comb resonances
+    low_cut = np.clip((freqs - 55.0) / 220.0, 0.0, 1.0) ** 2
+    high_roll = np.exp(-0.5 * (np.maximum(0.0, freqs - 4600.0) / 2100.0) ** 2)
+    aerator_base = (
+        0.55 * np.exp(-0.5 * ((freqs - 2800.0) / 1600.0) ** 2)
+        + 0.45 * np.exp(-0.5 * ((freqs - 4900.0) / 1700.0) ** 2)
+        + 0.35 * np.exp(-0.5 * ((freqs - 1250.0) / 650.0) ** 2)
+    )
+    # Subtle acoustic cavity reflections from sink walls
+    cavity_comb = 1.0 + 0.16 * np.sin(2.0 * np.pi * freqs / 680.0 + 0.5) + 0.10 * np.cos(2.0 * np.pi * freqs / 1150.0)
+    aerator_spec = 11.2 * low_cut * high_roll * aerator_base * cavity_comb
+    power += ((aerator_spec[:, None] * env_jet_mod[None, :]) ** 2) * turbulence_tf
+
+    # 3. Sink Basin & Drain Pipe Hydro-Acoustic Resonances (140 Hz - 1100 Hz churning)
+    basin_modes = [
+        (175.0, 55.0, 6.2, 11.0),
+        (335.0, 85.0, 7.8, 17.0),
+        (565.0, 120.0, 8.5, 23.0),
+        (890.0, 165.0, 7.5, 31.0),
+    ]
+    for f0, bw, amp, seed_m in basin_modes:
+        mode_spec = np.exp(-0.5 * ((freqs - f0) / bw) ** 2) * low_cut
+        # Independent churning modulation per resonance band (~35 ms correlation)
+        r_m = 2.0 * hash1d(frames, seed_m) - 1.0
+        churn = r_m.copy()
+        for k in range(1, 9):
+            w = np.exp(-0.08 * k * k)
+            churn[k:] += w * r_m[:-k]
+            churn[:-k] += w * r_m[k:]
+        churn = np.clip(1.0 + 0.22 * churn, 0.3, 1.9)
+        mode_env = env_basin * churn
+        power += ((amp * mode_spec[:, None] * mode_env[None, :]) ** 2) * turbulence_tf
+
+    # 4. Stochastic Bubble Cloud (Upward-Chirping Minnaert Resonances)
+    # Helper to render a single water bubble + optional initial droplet impact click
+    def add_bubble(t0, f_start, chirp_frac, dur, amp, click_amp=0.0):
+        if t0 < 0 or t0 >= T - 2:
+            return
+        t1 = min(T, t0 + dur)
+        n_t = t1 - t0
+        if n_t <= 1:
+            return
+        tau = np.arange(n_t, dtype=np.float64)
+        tau_norm = tau / max(1.0, float(dur - 1))
+        # Upward pitch sweep characteristic of detaching/collapsing water bubbles
+        f_inst = f_start * (1.0 + chirp_frac * (tau_norm ** 1.35))
+        k_inst = f_inst * (1024.0 / 16000.0)
+
+        # Fast attack (1 frame) + exponential ringing decay
+        env_t = (1.0 - 0.45 * np.exp(-tau * 2.5)) * np.exp(-tau / max(1.5, 0.36 * dur))
+        env_t[0] *= 0.65
+
+        k_min = max(2, int(np.min(k_inst)) - 4)
+        k_max = min(F - 1, int(np.max(k_inst)) + 5)
+        if k_max > k_min:
+            k_slice = np.arange(k_min, k_max + 1, dtype=np.float64)[:, None]
+            dk = np.abs(f_start * chirp_frac * (1024.0 / 16000.0) / max(1.0, float(dur)))
+            sigma_k = np.sqrt(1.12 ** 2 + (0.55 * dk) ** 2)
+            spec_patch = np.exp(-0.5 * ((k_slice - k_inst[None, :]) / sigma_k) ** 2)
+            patch_mag = amp * env_t[None, :] * spec_patch
+            power[k_min : k_max + 1, t0:t1] += patch_mag ** 2
+
+            # Faint 2nd harmonic for nonlinear cavity oscillation
+            k2_inst = 2.0 * k_inst
+            k2_min = max(2, int(np.min(k2_inst)) - 3)
+            k2_max = min(F - 1, int(np.max(k2_inst)) + 4)
+            if k2_max > k2_min and k2_max < F - 10:
+                k2_slice = np.arange(k2_min, k2_max + 1, dtype=np.float64)[:, None]
+                spec2_patch = np.exp(-0.5 * ((k2_slice - k2_inst[None, :]) / (1.25 * sigma_k)) ** 2)
+                patch2_mag = (0.18 * amp) * env_t[None, :] * spec2_patch
+                power[k2_min : k2_max + 1, t0:t1] += patch2_mag ** 2
+
+        # Initial broadband droplet impact transient at tau = 0..1
+        if click_amp > 0.0 and t0 + 2 <= T:
+            ck_min = max(18, int(f_start * 0.7 * 1024.0 / 16000.0))
+            ck_max = min(F - 8, max(ck_min + 40, int(min(7200.0, f_start * 3.8) * 1024.0 / 16000.0)))
+            if ck_max > ck_min:
+                ck_bins = np.arange(ck_min, ck_max + 1, dtype=np.float64)
+                win_f = np.sin(np.pi * (ck_bins - ck_min) / max(1.0, float(ck_max - ck_min))) ** 1.2
+                c_env = np.array([1.0, 0.45], dtype=np.float64)
+                c_patch = click_amp * win_f[:, None] * c_env[None, :]
+                power[ck_min : ck_max + 1, t0 : t0 + 2] += (c_patch ** 2) * speckle_fine[ck_min : ck_max + 1, t0 : t0 + 2]
+
+    # Population A: Low-mid basin gurgle bubbles (280 Hz - 950 Hz, ~240 events)
+    n_low_bubbles = 240
+    idx_a = np.arange(n_low_bubbles, dtype=np.float64)
+    t_a = (96.0 + hash1d(idx_a, 10.1) * 990.0).astype(np.int32)
+    f_a = 280.0 + (hash1d(idx_a, 11.2) ** 1.2) * 670.0
+    c_a = 0.09 + hash1d(idx_a, 12.3) * 0.15
+    d_a = (8.0 + hash1d(idx_a, 13.4) * 7.0).astype(np.int32)
+    a_a = (10.0 + hash1d(idx_a, 14.5) * 14.0) * env_basin[np.clip(t_a, 0, T - 1)]
+    for i in range(n_low_bubbles):
+        add_bubble(int(t_a[i]), float(f_a[i]), float(c_a[i]), int(d_a[i]), float(a_a[i]), float(0.18 * a_a[i]))
+
+    # Population B: Mid-range splash & stream bubbles (850 Hz - 2650 Hz, ~480 events)
+    n_mid_bubbles = 480
+    idx_b = np.arange(n_mid_bubbles, dtype=np.float64)
+    t_b = (92.0 + hash1d(idx_b, 20.1) * 988.0).astype(np.int32)
+    f_b = 850.0 + (hash1d(idx_b, 21.2) ** 1.1) * 1800.0
+    c_b = 0.11 + hash1d(idx_b, 22.3) * 0.18
+    d_b = (5.0 + hash1d(idx_b, 23.4) * 6.0).astype(np.int32)
+    a_b = (12.0 + (hash1d(idx_b, 24.5) ** 1.4) * 21.0) * env_jet_mod[np.clip(t_b, 0, T - 1)]
+    for i in range(n_mid_bubbles):
+        add_bubble(int(t_b[i]), float(f_b[i]), float(c_b[i]), int(d_b[i]), float(a_b[i]), float(0.24 * a_b[i]))
+
+    # Population C: High-mid froth & trickle micro-bubbles (2400 Hz - 5300 Hz, ~460 events)
+    n_hi_bubbles = 460
+    idx_c = np.arange(n_hi_bubbles, dtype=np.float64)
+    t_c = (88.0 + hash1d(idx_c, 30.1) * 988.0).astype(np.int32)
+    f_c = 2400.0 + hash1d(idx_c, 31.2) * 2900.0
+    c_c = 0.08 + hash1d(idx_c, 32.3) * 0.14
+    d_c = (3.0 + hash1d(idx_c, 33.4) * 4.0).astype(np.int32)
+    a_c = (7.5 + (hash1d(idx_c, 34.5) ** 1.3) * 14.0) * env_jet_mod[np.clip(t_c, 0, T - 1)]
+    for i in range(n_hi_bubbles):
+        add_bubble(int(t_c[i]), float(f_c[i]), float(c_c[i]), int(d_c[i]), float(a_c[i]), float(0.28 * a_c[i]))
+
+    # 5. Dense Broadband Droplet Splatter Transients (vertical impact ridges)
+    n_splatter = 340
+    idx_s = np.arange(n_splatter, dtype=np.float64)
+    t_s = (92.0 + hash1d(idx_s, 40.1) * 980.0).astype(np.int32)
+    k_lo_s = (35.0 + hash1d(idx_s, 41.2) * 95.0).astype(np.int32)
+    k_hi_s = (260.0 + hash1d(idx_s, 42.3) * 225.0).astype(np.int32)
+    amp_s = (7.0 + (hash1d(idx_s, 43.4) ** 1.5) * 13.5) * env_jet_mod[np.clip(t_s, 0, T - 1)]
+    for i in range(n_splatter):
+        ts = int(t_s[i])
+        if ts < T - 3:
+            kl = int(k_lo_s[i])
+            kh = min(F - 6, int(k_hi_s[i]))
+            if kh > kl + 10:
+                kb = np.arange(kl, kh + 1, dtype=np.float64)
+                wf_s = np.sin(np.pi * (kb - kl) / float(kh - kl))
+                wt_s = np.array([0.75, 1.0, 0.38], dtype=np.float64)
+                sp_patch = amp_s[i] * wf_s[:, None] * wt_s[None, :]
+                power[kl : kh + 1, ts : ts + 3] += (sp_patch ** 2) * speckle_fine[kl : kh + 1, ts : ts + 3]
+
+    # 6. Post-Shutoff Residual Water Drips (frames 1110, 1135, 1156)
+    # Drip 1 (~4.44 s): Classic resonant water drop hitting the wet sink
+    add_bubble(1110, 660.0, 0.95, 9, 27.0, click_amp=8.5)
+    add_bubble(1116, 1480.0, 0.35, 5, 10.5, click_amp=2.5)
+
+    # Drip 2 (~4.54 s): Slightly smaller, higher-pitched drop
+    add_bubble(1135, 860.0, 0.88, 8, 21.5, click_amp=6.8)
+    add_bubble(1140, 1820.0, 0.30, 4, 7.5, click_amp=0.0)
+
+    # Drip 3 (~4.62 s): Soft final drop before trailing silence
+    add_bubble(1156, 740.0, 0.82, 7, 15.0, click_amp=4.5)
+
+    # Roll off extreme sub-bass (< 50 Hz) and Nyquist edge (bin 512) cleanly
+    sub_mask = np.clip((freqs - 25.0) / 45.0, 0.0, 1.0) ** 2
+    nyq_mask = np.clip((8000.0 - freqs) / 250.0, 0.08, 1.0)
+    power *= (sub_mask * nyq_mask)[:, None]
+
+    # Convert accumulated power to unnormalized STFT magnitude and dB in [-80, 0]
+    mag = np.sqrt(np.maximum(power, 1e-4))
+    db = 20.0 * np.log10(mag / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(np.float64)
+```

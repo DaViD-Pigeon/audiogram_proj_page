@@ -1,0 +1,219 @@
+def _hash01(idx, salt):
+    p = 2147483647
+    x = (idx + salt) % p
+    x = (x * 48271 + 1234567) % p
+    x = x ^ (x >> 13)
+    x = (x * 69621 + 876543) % p
+    x = x ^ (x >> 15)
+    x = (x * 16807 + 314159) % p
+    x = x ^ (x >> 11)
+    return (x.astype(np.float64) + 0.5) / 2147483648.0
+
+
+def _smooth_2d(field, sig_k, sig_t, rad=4):
+    offs = np.arange(-rad, rad + 1, dtype=np.float64)
+    wk = np.exp(-0.5 * (offs / sig_k) ** 2)
+    wk = wk / np.sqrt(np.sum(wk ** 2))
+    wt = np.exp(-0.5 * (offs / sig_t) ** 2)
+    wt = wt / np.sqrt(np.sum(wt ** 2))
+
+    h, w = field.shape
+    pad_k = np.pad(field, ((rad, rad), (0, 0)), mode='reflect')
+    tmp = np.zeros_like(field)
+    for i in range(len(wk)):
+        tmp += wk[i] * pad_k[i:i + h, :]
+
+    pad_t = np.pad(tmp, ((0, 0), (rad, rad)), mode='reflect')
+    out = np.zeros_like(field)
+    for i in range(len(wt)):
+        out += wt[i] * pad_t[:, i:i + w]
+    return out
+
+
+def _rayleigh_field(n_bins, n_frames, salt_a, salt_b):
+    k_idx = np.arange(n_bins, dtype=np.int64)[:, None]
+    t_idx = np.arange(n_frames, dtype=np.int64)[None, :]
+    idx1 = k_idx * 1459 + t_idx
+    idx2 = t_idx * 521 + k_idx
+
+    u1 = _hash01(idx1, salt_a)
+    u2 = _hash01(idx2, salt_b)
+    r = np.sqrt(-2.0 * np.log(u1))
+    g1 = r * np.cos(2.0 * np.pi * u2)
+    g2 = r * np.sin(2.0 * np.pi * u2)
+
+    re = _smooth_2d(g1, 1.25, 1.15, rad=4)
+    im = _smooth_2d(g2, 1.25, 1.15, rad=4)
+    return np.sqrt(0.5 * (re * re + im * im))
+
+
+def _raised_cos_env(n_frames, t_start, t_in_end, t_out_start, t_end, power=1.3):
+    t = np.arange(n_frames, dtype=np.float64)
+    env = np.zeros(n_frames, dtype=np.float64)
+
+    mask_in = (t >= t_start) & (t < t_in_end)
+    u_in = (t[mask_in] - t_start) / float(t_in_end - t_start)
+    env[mask_in] = (0.5 * (1.0 - np.cos(np.pi * u_in))) ** power
+
+    mask_mid = (t >= t_in_end) & (t < t_out_start)
+    env[mask_mid] = 1.0
+
+    mask_out = (t >= t_out_start) & (t < t_end)
+    u_out = (t_end - t[mask_out]) / float(t_end - t_out_start)
+    env[mask_out] = (0.5 * (1.0 - np.cos(np.pi * u_out))) ** power
+    return env
+
+
+def _add_splash_burst(power_grid, t0, k0, bw_k, tau_a, tau_d, amp):
+    n_bins, n_frames = power_grid.shape
+    t_min = max(0, int(np.floor(t0 - 3.5 * tau_a)))
+    t_max = min(n_frames, int(np.ceil(t0 + 5.0 * tau_d)) + 1)
+    k_min = max(1, int(np.floor(k0 - 3.2 * bw_k)))
+    k_max = min(n_bins, int(np.ceil(k0 + 3.2 * bw_k)) + 1)
+    if t_min >= t_max or k_min >= k_max:
+        return
+
+    dt = np.arange(t_min, t_max, dtype=np.float64) - t0
+    dk = np.arange(k_min, k_max, dtype=np.float64) - k0
+    t_env = np.where(dt < 0.0, np.exp(-0.5 * (dt / tau_a) ** 2), np.exp(-dt / tau_d))
+    f_env = np.exp(-0.5 * (dk / bw_k) ** 2)
+    patch = (amp * f_env[:, None] * t_env[None, :]) ** 2
+    power_grid[k_min:k_max, t_min:t_max] += patch
+
+
+def _add_bubble_plip(power_grid, t0, k_start, ratio, dur, tau_d, sig_k, amp):
+    n_bins, n_frames = power_grid.shape
+    t_min = max(0, int(np.floor(t0 - 3.5)))
+    t_max = min(n_frames, int(np.ceil(t0 + dur + 4.5 * tau_d)) + 1)
+    k_end = k_start * ratio
+    k_min = max(1, int(np.floor(k_start - 4.0 * sig_k)))
+    k_max = min(n_bins, int(np.ceil(k_end + 4.0 * sig_k)) + 1)
+    if t_min >= t_max or k_min >= k_max:
+        return
+
+    dt = np.arange(t_min, t_max, dtype=np.float64) - t0
+    k_arr = np.arange(k_min, k_max, dtype=np.float64)
+    dt_pos = np.maximum(dt, 0.0)
+    k_inst = k_start * (1.0 + (ratio - 1.0) * (1.0 - np.exp(-2.4 * dt_pos / dur)))
+
+    f_env = np.exp(-0.5 * ((k_arr[:, None] - k_inst[None, :]) / sig_k) ** 2)
+    t_env = np.where(dt < 0.0, np.exp(-0.5 * (dt / 1.15) ** 2), np.exp(-dt / tau_d))
+    patch = (amp * f_env * t_env[None, :]) ** 2
+    power_grid[k_min:k_max, t_min:t_max] += patch
+
+
+def draw():
+    n_bins = 513
+    n_frames = 1451
+    freqs = np.arange(n_bins, dtype=np.float64) * (16000.0 / 1024.0)
+    time_s = np.arange(n_frames, dtype=np.float64) * 0.004
+
+    hp = -10.0 * np.log10(1.0 + (420.0 / np.maximum(freqs, 1.0)) ** 2.4)
+    lp = -10.0 * np.log10(1.0 + (freqs / 4600.0) ** 2.2)
+    contour = (
+        1.2 * np.exp(-0.5 * ((freqs - 1400.0) / 700.0) ** 2)
+        + 1.0 * np.exp(-0.5 * ((freqs - 3800.0) / 1100.0) ** 2)
+    )
+    wash_db = -36.5 + hp + lp + contour
+    wash_db[0] = -80.0
+
+    swell_db = (
+        1.3 * np.sin(2.0 * np.pi * 0.21 * time_s + 0.4)
+        + 0.9 * np.sin(2.0 * np.pi * 0.43 * time_s + 1.9)
+        + 0.5 * np.sin(2.0 * np.pi * 0.77 * time_s + 3.1)
+    )
+    hf_weight = np.clip((freqs - 1200.0) / 4000.0, 0.0, 1.0)
+    tilt_wave = (
+        0.9 * np.sin(2.0 * np.pi * 0.31 * time_s + 1.1)
+        + 0.6 * np.sin(2.0 * np.pi * 0.67 * time_s + 2.5)
+    )
+    wash_total_db = wash_db[:, None] + swell_db[None, :] + hf_weight[:, None] * tilt_wave[None, :]
+    wash_amp = 100.0 * np.power(10.0, wash_total_db / 20.0)
+
+    ray1 = _rayleigh_field(n_bins, n_frames, 17389, 948127)
+    ray2 = _rayleigh_field(n_bins, n_frames, 519233, 281741)
+
+    env_wash = _raised_cos_env(n_frames, 50, 175, 1275, 1395, power=1.3)
+    env_drops = _raised_cos_env(n_frames, 64, 138, 1312, 1386, power=1.2)
+
+    p_wash = (wash_amp * ray1 * env_wash[None, :]) ** 2
+
+    p_patter_env = np.zeros((n_bins, n_frames), dtype=np.float64)
+    n_patter = 380
+    idx_p = np.arange(n_patter, dtype=np.int64)
+    u_pt = _hash01(idx_p, 10011)
+    u_pk = _hash01(idx_p, 20023)
+    u_pbw = _hash01(idx_p, 30047)
+    u_pa = _hash01(idx_p, 40063)
+    u_pd = _hash01(idx_p, 50077)
+    u_pamp = _hash01(idx_p, 60089)
+
+    for i in range(n_patter):
+        t0 = 78.0 + u_pt[i] * (1368.0 - 78.0)
+        k0 = 75.0 + (u_pk[i] ** 0.85) * 355.0
+        bw_k = 36.0 + u_pbw[i] * 92.0
+        tau_a = 1.2 + u_pa[i] * 0.75
+        tau_d = 2.2 + u_pd[i] * 3.2
+        amp_db = -33.0 + u_pamp[i] * 8.0
+        amp = 100.0 * (10.0 ** (amp_db / 20.0))
+        _add_splash_burst(p_patter_env, t0, k0, bw_k, tau_a, tau_d, amp)
+
+    p_close_env = np.zeros((n_bins, n_frames), dtype=np.float64)
+    n_close = 48
+    idx_c = np.arange(n_close, dtype=np.int64)
+    u_ct = _hash01(idx_c, 71011)
+    u_ck = _hash01(idx_c, 81023)
+    u_cbw = _hash01(idx_c, 91033)
+    u_ca = _hash01(idx_c, 101051)
+    u_cd = _hash01(idx_c, 111091)
+    u_camp = _hash01(idx_c, 121103)
+    u_clow = _hash01(idx_c, 131129)
+
+    for i in range(n_close):
+        t0 = 86.0 + ((i + 0.15 + 0.7 * u_ct[i]) / float(n_close)) * (1358.0 - 86.0)
+        k0 = 115.0 + u_ck[i] * 295.0
+        bw_k = 62.0 + u_cbw[i] * 95.0
+        tau_a = 1.15 + u_ca[i] * 0.65
+        tau_d = 3.0 + u_cd[i] * 4.0
+        amp_db = -26.5 + u_camp[i] * 7.5
+        amp = 100.0 * (10.0 ** (amp_db / 20.0))
+        _add_splash_burst(p_close_env, t0, k0, bw_k, tau_a, tau_d, amp)
+
+        k_low = 18.0 + u_clow[i] * 46.0
+        bw_low = 12.0 + u_cbw[i] * 20.0
+        amp_low_db = -31.5 + u_camp[i] * 6.5
+        amp_low = 100.0 * (10.0 ** (amp_low_db / 20.0))
+        _add_splash_burst(p_close_env, t0 - 0.3, k_low, bw_low, 1.1, 2.1 + u_cd[i] * 1.6, amp_low)
+
+    splash_tex = (0.38 + 0.78 * ray2) ** 2
+    p_splashes = (p_patter_env + p_close_env) * splash_tex * (env_drops[None, :] ** 2)
+
+    p_plips = np.zeros((n_bins, n_frames), dtype=np.float64)
+    n_plip = 24
+    idx_b = np.arange(n_plip, dtype=np.int64)
+    u_bt = _hash01(idx_b, 141157)
+    u_bk = _hash01(idx_b, 151171)
+    u_br = _hash01(idx_b, 161189)
+    u_bdur = _hash01(idx_b, 171203)
+    u_bsig = _hash01(idx_b, 181219)
+    u_bamp = _hash01(idx_b, 191237)
+
+    for i in range(n_plip):
+        t0 = 108.0 + ((i + 0.15 + 0.7 * u_bt[i]) / float(n_plip)) * (1345.0 - 108.0)
+        k_start = 58.0 + u_bk[i] * 116.0
+        ratio = 1.16 + u_br[i] * 0.20
+        dur = 6.0 + u_bdur[i] * 5.0
+        tau_d = 2.6 + u_bdur[i] * 2.0
+        sig_k = 2.0 + u_bsig[i] * 0.8
+        amp_db = -29.0 + u_bamp[i] * 7.0
+        amp = 100.0 * (10.0 ** (amp_db / 20.0))
+        _add_bubble_plip(p_plips, t0, k_start, ratio, dur, tau_d, sig_k, amp)
+
+    p_plips *= env_drops[None, :] ** 2
+
+    mag = np.sqrt(p_wash + p_splashes + p_plips)
+    db = 20.0 * np.log10(np.maximum(mag, 1e-2) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[:, :50] = -80.0
+    db[:, 1395:] = -80.0
+    return db.astype(np.float32)

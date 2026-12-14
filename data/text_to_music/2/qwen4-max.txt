@@ -1,0 +1,182 @@
+def draw():
+    F = 513
+    T = 2501
+    binhz = 16000.0 / 1024.0
+    M = np.zeros((F, T), dtype=np.float64)
+    fr = np.arange(F, dtype=np.float64) * binhz
+
+    def midi(m):
+        return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
+
+    def body(f):
+        return (0.50
+                + 1.45 * np.exp(-((f - 100.0) / 42.0) ** 2)
+                + 0.95 * np.exp(-((f - 205.0) / 60.0) ** 2)
+                + 0.60 * np.exp(-((f - 410.0) / 150.0) ** 2)
+                + 0.32 * np.exp(-((f - 780.0) / 300.0) ** 2))
+
+    def noise(a, b):
+        x = np.sin(a * 12.9898 + b * 78.233) * 43758.5453
+        return x - np.floor(x)
+
+    def partial(f0, h, t0, n, amp, tau, sig, vib):
+        f = f0 * h * (1.0 + 0.000025 * h * h)
+        if amp <= 1e-3 or f > 7700.0:
+            return
+        s = int(t0)
+        e = min(T, s + int(n))
+        if e <= s:
+            return
+        tt = np.arange(e - s, dtype=np.float64)
+        c0 = f / binhz
+        bend = 1.0 + 0.0022 * np.exp(-tt / 2.5)
+        if vib > 0.0:
+            bend = bend + vib * (1.0 - np.exp(-tt / 20.0)) * np.sin(0.1382 * tt)
+        c = c0 * bend
+        w = sig * (1.0 + 0.00005 * f)
+        lo = int(max(0, np.floor(c0 - 4.5 * w - 2.0)))
+        hi = int(min(F - 1, np.ceil(c0 + 4.5 * w + 2.0)))
+        if hi < lo:
+            return
+        idx = np.arange(lo, hi + 1, dtype=np.float64)[:, None]
+        g = np.exp(-0.5 * ((idx - c[None, :]) / w) ** 2)
+        env = (1.0 - np.exp(-tt / 0.8)) * (0.88 * np.exp(-tt / tau)
+                                          + 0.12 * np.exp(-tt / (2.6 * tau)))
+        rel = np.clip((e - s - 1 - tt) / 12.0, 0.0, 1.0) ** 1.5
+        M[lo:hi + 1, s:e] += amp * g * (env * rel)[None, :]
+
+    def string(f0, t0, n, amp, bright, tau0, nh=16, vib=0.0):
+        for h in range(1, nh + 1):
+            f = f0 * h
+            if f > 7700.0:
+                break
+            a = amp * body(f) * (h ** -1.28)
+            a *= 0.45 + 0.55 * abs(np.sin(np.pi * h * 0.115 + 0.35))
+            a *= np.exp(-max(0.0, f - 2500.0) / (2200.0 + 1800.0 * bright))
+            a *= np.exp(-(h - 1) * 0.09 / max(0.35, bright))
+            tau = tau0 / (1.0 + 0.20 * (h - 1))
+            partial(f0, h, t0, n, a, tau, 1.15, vib)
+
+    def scrape(t0, amp, up):
+        n = 7
+        s = int(t0)
+        e = min(T, s + n)
+        if e <= s:
+            return
+        tt = np.arange(e - s, dtype=np.float64)
+        env = (1.0 - np.exp(-tt / 0.5)) * np.exp(-tt / 1.6)
+        cen = 4200.0 if up else 3100.0
+        spec = (np.exp(-0.5 * ((fr - cen) / 1800.0) ** 2)
+                + 0.30 * np.exp(-0.5 * ((fr - 1200.0) / 700.0) ** 2))
+        nz = 0.4 + 1.2 * noise(fr[:, None] * 0.021 + 7.0, tt[None, :] * 2.3 + 11.0)
+        M[:, s:e] += amp * spec[:, None] * nz * env[None, :]
+
+    def perc(t0, amp, low, hi, n=14, tau=2.4):
+        s = int(t0)
+        e = min(T, s + n)
+        if e <= s:
+            return
+        tt = np.arange(e - s, dtype=np.float64)
+        env = (1.0 - np.exp(-tt / 0.6)) * np.exp(-tt / tau)
+        spec = (np.exp(-0.5 * ((fr - low) / (low * 0.55 + 40.0)) ** 2)
+                + 0.55 * np.exp(-0.5 * ((fr - hi) / (hi * 0.6 + 200.0)) ** 2))
+        nz = 0.45 + 1.1 * noise(fr[:, None] * 0.013 + 1.0, tt[None, :] * 1.7 + 3.0)
+        M[:, s:e] += amp * spec[:, None] * nz * env[None, :]
+
+    def strum(chord, t0, accent, up, n, tau0, bright):
+        ns = chord[-4:][::-1] if up else chord[:]
+        for i, m in enumerate(ns):
+            dt = i * (0.9 if up else 1.15)
+            a = accent * (0.70 if up else 1.0)
+            if (not up) and i == 0:
+                a *= 1.12
+            string(midi(m), t0 + dt, n, a, bright, tau0 * (0.8 if up else 1.0))
+        scrape(t0, accent * (0.055 if up else 0.085), up)
+
+    Am = [45, 52, 57, 60, 64]
+    Gc = [43, 50, 55, 59, 62, 67]
+    Fc = [41, 48, 53, 57, 60, 65]
+    Ec = [40, 47, 52, 56, 59, 64]
+
+    bar0 = 64
+    barlen = 400
+    slot = 25
+    prog = [(Am, 45, 40), (Gc, 43, 50), (Fc, 41, 48), (Ec, 40, 47), (Am, 45, 40)]
+    bg = [0.86, 0.94, 1.00, 1.05, 1.02]
+    pattern = [(0, 1.00, False), (2, 0.30, True), (3, 0.62, False),
+               (5, 0.26, True), (6, 0.80, False), (8, 0.92, False),
+               (10, 0.28, True), (11, 0.58, False), (13, 0.25, True),
+               (14, 0.78, False), (15, 0.34, True)]
+
+    for b in range(5):
+        t = bar0 + b * barlen
+        chord, root, fifth = prog[b]
+        g = bg[b]
+        for (sl, acc, up) in pattern:
+            hum = 1.0 + 0.06 * np.sin(sl * 1.7 + b * 0.9)
+            a = acc * hum
+            ts = t + sl * slot + 0.6 * np.sin(sl * 2.1 + b)
+            n = 72 if acc > 0.5 else 42
+            tau0 = 62.0 if acc > 0.5 else 34.0
+            strum(chord, ts, a * 11.0 * g, up, n, tau0, 1.0 + 0.28 * acc)
+        string(midi(root), t, 165, 17.0 * g, 0.75, 105.0)
+        string(midi(fifth), t + 8 * slot, 140, 13.5 * g, 0.80, 92.0)
+        if b in (1, 3):
+            string(midi(root + 12), t + 14 * slot, 55, 6.5 * g, 0.95, 42.0)
+        perc(t, 3.0 * g, 110.0, 700.0, n=16, tau=3.2)
+        perc(t + 8 * slot, 2.4 * g, 115.0, 650.0, n=15, tau=3.0)
+        perc(t + 4 * slot, 3.1 * g, 190.0, 2400.0, n=13, tau=2.2)
+        perc(t + 12 * slot, 3.6 * g, 175.0, 2900.0, n=14, tau=2.6)
+        if b >= 2:
+            perc(t + 7 * slot, 1.7 * g, 230.0, 3400.0, n=10, tau=1.8)
+
+    mel = [
+        (1, 0, 74, 2.5, 1.00), (1, 3, 71, 1.0, 0.80), (1, 4, 67, 2.0, 0.85),
+        (1, 6, 69, 2.0, 0.90), (1, 8, 71, 3.0, 1.00), (1, 12, 74, 2.0, 0.95),
+        (1, 14, 72, 1.0, 0.80), (1, 15, 71, 1.0, 0.80),
+        (2, 0, 72, 2.0, 1.00), (2, 2, 69, 1.0, 0.80), (2, 3, 65, 2.5, 0.90),
+        (2, 6, 69, 2.0, 0.90), (2, 8, 72, 3.0, 1.00), (2, 11, 74, 1.0, 0.85),
+        (2, 12, 72, 2.0, 0.90), (2, 14, 69, 2.0, 0.90),
+        (3, 0, 71, 2.0, 1.00), (3, 2, 68, 1.0, 0.85), (3, 3, 65, 2.5, 0.90),
+        (3, 6, 64, 2.0, 0.90), (3, 8, 68, 2.0, 0.95), (3, 10, 71, 1.0, 0.85),
+        (3, 11, 72, 1.0, 0.85), (3, 12, 71, 1.0, 0.85), (3, 13, 68, 1.0, 0.85),
+        (3, 14, 65, 1.0, 0.85), (3, 15, 64, 1.0, 0.90),
+        (4, 0, 69, 4.0, 1.05), (4, 6, 72, 2.0, 0.90), (4, 8, 76, 3.0, 1.00),
+        (4, 11, 74, 1.0, 0.85), (4, 12, 72, 2.0, 0.90), (4, 14, 71, 2.0, 0.90),
+    ]
+    for (b, sl, m, ds, af) in mel:
+        t = bar0 + b * barlen + sl * slot
+        n = int(ds * slot) + 14
+        tau0 = min(78.0, 20.0 + 0.5 * n)
+        vib = 0.0035 if ds >= 2.5 else 0.0
+        string(midi(m), t, n, 10.5 * af * bg[b], 1.30, tau0, nh=14, vib=vib)
+
+    tf = bar0 + 5 * barlen
+    roll = [(0, 0.50, True), (5, 0.60, False), (10, 0.66, True),
+            (15, 0.76, False), (20, 0.86, True)]
+    for (off, acc, up) in roll:
+        strum(Ec, tf + off, acc * 9.5, up, 46, 30.0, 1.35)
+    for i, m in enumerate(Ec):
+        string(midi(m), tf + 26 + i * 1.6, 300, 14.5, 1.10, 92.0)
+    string(midi(40), tf + 26, 300, 17.5, 0.70, 110.0)
+    string(midi(76), tf + 31, 285, 9.5, 1.25, 88.0, nh=14, vib=0.004)
+    perc(tf + 26, 4.4, 130.0, 1500.0, n=18, tau=3.5)
+
+    R = M.copy()
+    tilt = (0.25 + 0.75 * np.exp(-fr / 3800.0))[:, None]
+    for d, gg in ((9, 0.16), (17, 0.10), (29, 0.060), (44, 0.035), (63, 0.020)):
+        R[:, d:] += gg * M[:, :-d] * tilt
+    M = R * 1.20
+
+    fs, fe = 2270, 2385
+    gate = np.ones(T, dtype=np.float64)
+    k = np.arange(fe - fs, dtype=np.float64)
+    gate[fs:fe] = 0.5 * (1.0 + np.cos(np.pi * k / (fe - fs)))
+    gate[fe:] = 0.0
+    M *= gate[None, :]
+
+    M = np.maximum(M, 0.0)
+    dB = 20.0 * np.log10(np.maximum(M, 1e-6) / 100.0)
+    dB = np.clip(dB, -80.0, 0.0)
+    dB[~np.isfinite(dB)] = -80.0
+    return dB.astype(np.float64)

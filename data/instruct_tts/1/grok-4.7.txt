@@ -1,0 +1,221 @@
+def draw():
+    n_freq = 513
+    T = 1100
+    S = np.full((n_freq, T), -80.0)
+    freq = np.arange(n_freq) * (16000.0 / 1024.0)
+    def voiced_db(f0, f1, f2, f3, peak):
+        env = np.zeros(n_freq)
+        env = env + np.exp(-0.5 * ((freq - f1) / 60.0) ** 2)
+        env = env + 0.7 * np.exp(-0.5 * ((freq - f2) / 80.0) ** 2)
+        env = env + 0.4 * np.exp(-0.5 * ((freq - f3) / 110.0) ** 2)
+        env = env + 0.3 * np.exp(-0.5 * ((freq - 250.0) / 80.0) ** 2)
+        env = env * np.exp(-freq / 4500.0)
+        spec = np.zeros(n_freq)
+        nh = int(7800.0 / f0)
+        for hh in range(1, nh + 1):
+            h = hh * f0
+            if h > 7900.0:
+                break
+            ha = np.interp(h, freq, env)
+            spec = spec + ha * np.exp(-0.5 * ((freq - h) / 28.0) ** 2)
+        mx = np.max(spec)
+        if mx > 1e-8:
+            spec = spec * (peak / mx)
+        db = 20.0 * np.log10(spec / 100.0 + 1e-12)
+        return np.clip(db, -80.0, 0.0)
+    def noise_db(low, high, peak):
+        spec = np.zeros(n_freq)
+        band = np.logical_and(freq >= low, freq <= high)
+        shape = 0.6 + 0.4 * np.sin(freq * 0.02)
+        spec = np.where(band, shape, 0.0)
+        mx = np.max(spec)
+        if mx > 1e-8:
+            spec = spec * (peak / mx)
+        db = 20.0 * np.log10(spec / 100.0 + 1e-12)
+        return np.clip(db, -80.0, 0.0)
+    def add_db(S, start, dur, db, fade=3):
+        for i in range(dur):
+            tt = start + i
+            if tt < 0 or tt >= T:
+                continue
+            ef = 1.0
+            if fade > 0 and dur > 2 * fade:
+                if i < fade:
+                    ef = i / float(fade)
+                elif i >= dur - fade:
+                    ef = (dur - 1 - i) / float(fade)
+            if ef < 0.05:
+                continue
+            adjusted = db + 20.0 * np.log10(ef)
+            adjusted = np.clip(adjusted, -80.0, 0.0)
+            S[:, tt] = np.maximum(S[:, tt], adjusted)
+    pos = 80
+    f0 = 118.0
+    dbv = voiced_db(f0, 670.0, 1680.0, 2420.0, 65.0)
+    add_db(S, pos, 35, dbv)
+    pos += 35
+    dbv = voiced_db(f0, 280.0, 1350.0, 2300.0, 25.0)
+    add_db(S, pos, 20, dbv, fade=2)
+    pos += 20
+    pos += 5
+    dbn = noise_db(2500.0, 5000.0, 40.0)
+    add_db(S, pos, 4, dbn, fade=1)
+    pos += 4
+    pos += 6
+    dbn = noise_db(800.0, 2500.0, 30.0)
+    add_db(S, pos, 3, dbn, fade=1)
+    pos += 3
+    dbv = voiced_db(f0, 440.0, 1020.0, 2240.0, 70.0)
+    add_db(S, pos, 30, dbv)
+    pos += 30
+    dbv = voiced_db(f0, 380.0, 1150.0, 2550.0, 45.0)
+    add_db(S, pos, 15, dbv)
+    pos += 15
+    dbv = voiced_db(f0, 320.0, 2100.0, 2900.0, 40.0)
+    add_db(S, pos, 12, dbv, fade=2)
+    pos += 12
+    dbv = voiced_db(f0, 480.0, 950.0, 2300.0, 65.0)
+    add_db(S, pos, 25, dbv)
+    pos += 25
+    dbv = voiced_db(f0, 420.0, 1300.0, 1650.0, 55.0)
+    add_db(S, pos, 18, dbv)
+    pos += 18
+    pos += 5
+    dbn = noise_db(1000.0, 2800.0, 28.0)
+    add_db(S, pos, 3, dbn, fade=1)
+    pos += 3
+    dbv = voiced_db(f0, 520.0, 980.0, 2400.0, 60.0)
+    add_db(S, pos, 18, dbv)
+    pos += 18
+    dbv = voiced_db(f0, 400.0, 780.0, 2300.0, 60.0)
+    add_db(S, pos, 18, dbv)
+    pos += 18
+    dbv = voiced_db(f0, 390.0, 1100.0, 2500.0, 40.0)
+    add_db(S, pos, 12, dbv)
+    pos += 12
+    pos += 6
+    dbn = noise_db(1800.0, 3500.0, 45.0)
+    add_db(S, pos, 4, dbn, fade=1)
+    pos += 4
+    dbv = voiced_db(f0, 500.0, 1500.0, 2500.0, 35.0)
+    add_db(S, pos, 18, dbv)
+    pos += 18
+    pos += 5
+    dbn = noise_db(3500.0, 6500.0, 50.0)
+    add_db(S, pos, 4, dbn, fade=1)
+    pos += 4
+    dbv = voiced_db(f0, 720.0, 1100.0, 2450.0, 70.0)
+    add_db(S, pos, 25, dbv)
+    pos += 25
+    pos += 6
+    dbn = noise_db(4000.0, 7000.0, 55.0)
+    add_db(S, pos, 4, dbn, fade=1)
+    pos += 4
+    dbv = voiced_db(f0, 400.0, 1950.0, 2550.0, 55.0)
+    add_db(S, pos, 18, dbv)
+    pos += 18
+    pos += 5
+    dbn = noise_db(3200.0, 6000.0, 40.0)
+    add_db(S, pos, 3, dbn, fade=1)
+    pos += 3
+    pos += 6
+    dbn = noise_db(1600.0, 3000.0, 48.0)
+    add_db(S, pos, 4, dbn, fade=1)
+    pos += 4
+    dbv = voiced_db(f0, 730.0, 1250.0, 2500.0, 65.0)
+    add_db(S, pos, 18, dbv)
+    pos += 18
+    dbv = voiced_db(f0, 340.0, 2150.0, 2850.0, 60.0)
+    add_db(S, pos, 22, dbv)
+    pos += 22
+    dbn = noise_db(4500.0, 7800.0, 50.0)
+    add_db(S, pos, 25, dbn, fade=3)
+    pos += 25
+    pos += 5
+    dbn = noise_db(3800.0, 6800.0, 48.0)
+    add_db(S, pos, 3, dbn, fade=1)
+    pos += 3
+    dbv = voiced_db(f0, 480.0, 1350.0, 1700.0, 45.0)
+    add_db(S, pos, 20, dbv)
+    pos += 20
+    dbv = voiced_db(f0, 700.0, 1200.0, 2500.0, 65.0)
+    add_db(S, pos, 15, dbv)
+    pos += 15
+    dbv = voiced_db(f0, 450.0, 850.0, 2300.0, 60.0)
+    add_db(S, pos, 18, dbv)
+    pos += 18
+    pos += 6
+    dbn = noise_db(3600.0, 6500.0, 50.0)
+    add_db(S, pos, 4, dbn, fade=1)
+    pos += 4
+    dbv = voiced_db(f0, 520.0, 1450.0, 2480.0, 30.0)
+    add_db(S, pos, 12, dbv)
+    pos += 12
+    dbv = voiced_db(f0, 350.0, 1400.0, 2400.0, 20.0)
+    add_db(S, pos, 12, dbv, fade=2)
+    dbn = noise_db(1500.0, 4000.0, 25.0)
+    add_db(S, pos, 12, dbn, fade=2)
+    pos += 12
+    dbv = voiced_db(f0, 300.0, 1500.0, 2500.0, 18.0)
+    add_db(S, pos, 10, dbv, fade=1)
+    dbn = noise_db(2000.0, 5000.0, 20.0)
+    add_db(S, pos, 10, dbn, fade=1)
+    pos += 10
+    dbv = voiced_db(f0, 500.0, 1550.0, 2500.0, 32.0)
+    add_db(S, pos, 12, dbv)
+    pos += 12
+    dbn = noise_db(1400.0, 6000.0, 28.0)
+    add_db(S, pos, 12, dbn, fade=2)
+    pos += 12
+    dbv = voiced_db(f0, 740.0, 1300.0, 2500.0, 68.0)
+    add_db(S, pos, 18, dbv)
+    pos += 18
+    dbv = voiced_db(f0, 360.0, 2100.0, 2800.0, 62.0)
+    add_db(S, pos, 20, dbv)
+    pos += 20
+    dbv = voiced_db(f0, 430.0, 1250.0, 1600.0, 50.0)
+    add_db(S, pos, 15, dbv)
+    pos += 15
+    pos += 35
+    dbv = voiced_db(f0, 300.0, 2200.0, 3000.0, 45.0)
+    add_db(S, pos, 10, dbv, fade=2)
+    pos += 10
+    dbv = voiced_db(f0, 310.0, 820.0, 2200.0, 72.0)
+    add_db(S, pos, 30, dbv)
+    pos += 30
+    pos += 60
+    dbv = voiced_db(f0, 270.0, 1400.0, 2400.0, 28.0)
+    add_db(S, pos, 15, dbv)
+    pos += 15
+    dbv = voiced_db(f0, 280.0, 2280.0, 3050.0, 70.0)
+    add_db(S, pos, 25, dbv)
+    pos += 25
+    pos += 5
+    dbn = noise_db(3400.0, 6200.0, 45.0)
+    add_db(S, pos, 4, dbn, fade=1)
+    pos += 4
+    dbv = voiced_db(f0, 510.0, 1480.0, 2500.0, 30.0)
+    add_db(S, pos, 10, dbv)
+    pos += 10
+    pos += 5
+    dbn = noise_db(900.0, 2600.0, 32.0)
+    add_db(S, pos, 3, dbn, fade=1)
+    pos += 3
+    dbv = voiced_db(f0, 730.0, 1090.0, 2440.0, 68.0)
+    add_db(S, pos, 25, dbv)
+    pos += 25
+    dbv = voiced_db(f0, 450.0, 1200.0, 1620.0, 50.0)
+    add_db(S, pos, 12, dbv)
+    pos += 12
+    pos += 5
+    dbn = noise_db(3700.0, 6600.0, 48.0)
+    add_db(S, pos, 3, dbn, fade=1)
+    pos += 3
+    dbv = voiced_db(f0, 290.0, 1300.0, 2350.0, 26.0)
+    add_db(S, pos, 12, dbv)
+    pos += 12
+    dbv = voiced_db(f0, 490.0, 1400.0, 1750.0, 48.0)
+    add_db(S, pos, 20, dbv)
+    pos += 20
+    S = np.clip(S, -80.0, 0.0)
+    return S

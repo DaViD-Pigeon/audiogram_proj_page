@@ -1,0 +1,104 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    mag = np.zeros((513, 2501))
+    freqs = np.arange(513) * 15.625
+    times = np.arange(2501) * 0.004
+
+    def tone(start, duration, frequency, level, harmonics, decay, wobble=0.0):
+        a = max(0, int(start / 0.004))
+        b = min(2501, int((start + duration) / 0.004) + 1)
+        if b <= a:
+            return
+        t = times[a:b] - start
+        attack = np.clip(t / 0.018, 0.0, 1.0)
+        release = np.clip((duration - t) / 0.055, 0.0, 1.0)
+        env = attack * release * np.exp(-decay * t)
+        pitch = frequency * (1.0 + wobble * np.sin(2.0 * np.pi * 5.2 * t))
+        for h in range(1, harmonics + 1):
+            center = h * pitch
+            width = 10.0 + h * 1.7
+            profile = np.exp(-0.5 * ((freqs[:, np.newaxis] - center[np.newaxis, :]) / width) ** 2)
+            mag[:, a:b] += level * env[np.newaxis, :] * profile / (h ** 1.15)
+
+    def kick(start, strength):
+        a = int(start / 0.004)
+        b = min(2501, a + 75)
+        t = times[a:b] - start
+        env = np.exp(-t * 18.0)
+        center = 48.0 + 105.0 * np.exp(-t * 35.0)
+        profile = np.exp(-0.5 * ((freqs[:, np.newaxis] - center[np.newaxis, :]) / 19.0) ** 2)
+        click = np.exp(-t * 65.0)[np.newaxis, :] * np.exp(-freqs[:, np.newaxis] / 1600.0)
+        mag[:, a:b] += strength * (profile * env[np.newaxis, :] + 0.10 * click)
+
+    def clap(start, strength):
+        a = int(start / 0.004)
+        b = min(2501, a + 65)
+        t = times[a:b] - start
+        env = np.zeros_like(t)
+        for delay, weight in ((0.0, 1.0), (0.012, 0.75), (0.025, 0.65), (0.039, 0.48)):
+            u = t - delay
+            env += weight * np.where(u >= 0.0, np.exp(-np.maximum(u, 0.0) * 30.0), 0.0)
+        shape = (0.4 + 0.6 * np.exp(-0.5 * ((freqs - 1900.0) / 1500.0) ** 2))
+        shape *= np.clip(freqs / 500.0, 0.0, 1.0)
+        texture = 0.72 + 0.28 * np.sin(freqs[:, np.newaxis] * 0.019 + t[np.newaxis, :] * 173.0) ** 2
+        mag[:, a:b] += strength * shape[:, np.newaxis] * env[np.newaxis, :] * texture
+
+    def hat(start, strength, length):
+        a = int(start / 0.004)
+        b = min(2501, a + int(length / 0.004) + 1)
+        t = times[a:b] - start
+        env = np.exp(-t * (32.0 if length < 0.12 else 13.0))
+        shape = np.clip((freqs - 2400.0) / 2500.0, 0.0, 1.0) * np.exp(-freqs / 11000.0)
+        texture = 0.65 + 0.35 * np.sin(freqs[:, np.newaxis] * 0.031 + t[np.newaxis, :] * 240.0) ** 2
+        mag[:, a:b] += strength * shape[:, np.newaxis] * env[np.newaxis, :] * texture
+
+    beat = 0.5
+    origin = 0.45
+    bass = (55.0, 55.0, 65.406, 49.0, 55.0, 55.0, 73.416, 65.406)
+    arp = (220.0, 329.628, 440.0, 523.251, 391.995, 329.628, 261.626, 329.628)
+    counter = (659.255, 587.330, 523.251, 493.883, 523.251, 659.255, 783.991, 659.255)
+
+    for i in range(19):
+        t = origin + i * beat
+        section = 0.78 if i < 4 else (1.0 if i < 16 else 0.82)
+        kick(t, 23.0 * section)
+        if i % 4 == 3:
+            kick(t + 0.375, 10.0 * section)
+        if i % 2 == 1:
+            clap(t, 2.7 * section)
+        for j in range(4):
+            hat(t + j * 0.125, (1.1 if j % 2 == 0 else 0.65) * section, 0.07)
+        if i % 4 == 3:
+            hat(t + 0.375, 1.1 * section, 0.19)
+        tone(t, 0.31, bass[i % 8], 13.0 * section, 5, 3.2)
+        if i % 2 == 0:
+            tone(t + 0.375, 0.12, bass[(i + 1) % 8], 7.0 * section, 4, 5.0)
+
+    for i in range(76):
+        t = origin + i * 0.125
+        if t > 9.78:
+            break
+        section = 0.5 if i < 16 else (1.0 if i < 64 else 0.75)
+        tone(t, 0.105, arp[i % 8], 4.2 * section, 5, 4.5, 0.002)
+
+    for i in range(38):
+        t = origin + i * 0.25 + 0.0625
+        if t > 9.78:
+            break
+        if i >= 8:
+            level = 2.0 if i < 32 else 1.5
+            tone(t, 0.16, counter[(i * 3) % 8], level, 3, 5.0, 0.004)
+
+    for bar in range(5):
+        t = origin + bar * 2.0
+        if t > 8.5:
+            break
+        roots = (110.0, 130.813, 97.999, 110.0, 110.0)
+        root = roots[bar]
+        for ratio in (1.0, 1.259921, 1.498307):
+            tone(t, 1.75, root * ratio, 2.5, 4, 0.45, 0.003)
+
+    fade = np.clip((times - 0.22) / 0.18, 0.0, 1.0) * np.clip((9.88 - times) / 0.25, 0.0, 1.0)
+    mag *= fade[np.newaxis, :]
+    grid[:] = np.clip(20.0 * np.log10(np.maximum(mag, 0.01) / 100.0), -80.0, 0.0)
+    return grid

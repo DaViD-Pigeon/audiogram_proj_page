@@ -1,0 +1,113 @@
+def draw():
+    n_freq = 513
+    n_frames = 1375
+    grid = np.full((n_freq, n_frames), -80.0)
+    mag = np.zeros((n_freq, n_frames), dtype=np.float64)
+
+    notes = np.array([
+        [71, 0.025, 0.177],
+        [72, 0.176, 0.315],
+        [74, 0.379, 0.571],
+        [71, 0.634, 0.93],
+        [69, 0.983, 1.825],
+        [67, 1.865, 1.975],
+        [71, 1.987, 2.167],
+        [69, 2.173, 3.067],
+        [67, 3.125, 3.241],
+        [71, 3.275, 3.42],
+        [69, 3.426, 3.815],
+        [74, 4.373, 4.623],
+        [74, 4.663, 4.936],
+        [76, 4.976, 5.098],
+        [78, 5.104, 5.238],
+        [79, 5.238, 5.469],
+    ], dtype=np.float64)
+
+    def hann_mag(k):
+        return np.abs(np.sinc(k) + 0.5 * np.sinc(k - 1.0) + 0.5 * np.sinc(k + 1.0))
+
+    offs = np.arange(-16, 17, dtype=np.int64)
+    scale = (16000.0 / 1024.0) / 40.0
+
+    for ni in range(int(notes.shape[0])):
+        pitch = float(notes[ni, 0])
+        onset = float(notes[ni, 1])
+        offset = float(notes[ni, 2])
+        f0 = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+        dur = offset - onset
+        attack = 0.032 if dur > 0.11 else dur * 0.30
+        release = 0.050 if dur > 0.16 else dur * 0.34
+        if attack < 0.008:
+            attack = 0.008
+        if release < 0.008:
+            release = 0.008
+
+        i0 = int(np.floor((onset - 0.015) / 0.004))
+        i1 = int(np.ceil((offset + 0.015) / 0.004))
+        if i0 < 0:
+            i0 = 0
+        if i1 > n_frames:
+            i1 = n_frames
+        if i0 >= i1:
+            continue
+
+        frames = np.arange(i0, i1, dtype=np.int64)
+        times = (frames.astype(np.float64) * 64.0 + 200.0) / 16000.0
+
+        att = np.clip((times - onset) / attack, 0.0, 1.0)
+        rel = np.clip((offset - times) / release, 0.0, 1.0)
+        env = (0.5 - 0.5 * np.cos(np.pi * att)) * (0.5 - 0.5 * np.cos(np.pi * rel))
+        alive = (times >= onset) & (times <= offset)
+        env = env * alive.astype(np.float64)
+        env = env * np.exp(-0.30 * np.maximum(times - onset, 0.0))
+        if dur > 0.35:
+            swell_pos = np.clip((times - onset) / dur, 0.0, 1.0)
+            env = env * (0.90 + 0.16 * np.sin(np.pi * swell_pos))
+
+        vib_rate = 5.1 + 0.035 * (pitch - 71.0)
+        vib_fade = np.clip((times - onset - 0.09) / 0.16, 0.0, 1.0)
+        vib_fade = vib_fade * vib_fade * (3.0 - 2.0 * vib_fade)
+        vib = 0.20 * vib_fade * np.sin(2.0 * np.pi * vib_rate * (times - onset))
+        scoop = 0.32 * np.exp(-np.maximum(times - onset, 0.0) / 0.026)
+        f_inst = f0 * np.exp2((vib - scoop) / 12.0)
+        trem = 1.0 + 0.04 * vib_fade * np.sin(2.0 * np.pi * vib_rate * (times - onset) + 0.5)
+        env = env * trem
+
+        n_h = int(np.floor(7400.0 / f0))
+        if n_h < 1:
+            n_h = 1
+        hs = np.zeros(n_h, dtype=np.float64)
+        for h in range(1, n_h + 1):
+            f = h * f0
+            base = h ** -0.75
+            g = 1.0 + 1.45 * np.exp(-((f - 1480.0) / 500.0) ** 2)
+            g = g * (1.0 + 0.90 * np.exp(-((f - 2750.0) / 650.0) ** 2))
+            g = g * (1.0 + 0.38 * np.exp(-((f - 3950.0) / 540.0) ** 2))
+            if f > 4600.0:
+                g = g * np.exp(-(f - 4600.0) / 1500.0)
+            if (h % 2) == 0:
+                g = g * 0.90
+            hs[h - 1] = base * g
+        peak = float(np.max(hs))
+        hs = hs / peak * 0.40
+
+        bright = np.exp(-np.maximum(times - onset, 0.0) / 0.038)
+
+        for h in range(1, n_h + 1):
+            hf = 1.0 + bright * np.minimum(0.09 * float(h - 1), 0.85)
+            amp = env * hs[h - 1] * hf
+            bin_pos = (h * f_inst) * (1024.0 / 16000.0)
+            bin_idx = np.rint(bin_pos).astype(np.int64)
+            for oi in range(int(offs.size)):
+                b = bin_idx + int(offs[oi])
+                valid = (b >= 0) & (b < n_freq)
+                dlt = (b.astype(np.float64) - bin_pos) * scale
+                rsp = hann_mag(dlt)
+                vals = amp * rsp * 100.0
+                mag[b[valid], frames[valid]] += vals[valid]
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-8) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db = np.nan_to_num(db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    grid[:, :] = db
+    return grid

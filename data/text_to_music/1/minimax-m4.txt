@@ -1,0 +1,312 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    win = 400
+    T = 2501
+    F = 513
+    dfreq = sr / nfft
+    bins = np.arange(F, dtype=np.float64)
+    freqs = bins * dfreq
+    M = np.zeros((F, T), dtype=np.float64)
+
+    def dsum(x):
+        xh = 0.5 * x
+        sn = np.sin(xh)
+        safe = np.abs(sn) < 1e-9
+        den = np.where(safe, 1.0, sn)
+        r = np.where(safe, float(win), np.sin(win * xh) / den)
+        return r * np.exp(-1j * xh * (win - 1.0))
+
+    def hann_mag(off):
+        om = 2.0 * np.pi * off / nfft
+        w = 0.5 * dsum(om) - 0.25 * dsum(om - 2.0 * np.pi / win) - 0.25 * dsum(om + 2.0 * np.pi / win)
+        return 0.5 * np.abs(w)
+
+    def add_partial(b0, env, gain):
+        k_lo = max(int(np.floor(b0)) - 16, 0)
+        k_hi = min(int(np.ceil(b0)) + 17, F)
+        if k_lo >= k_hi:
+            return
+        kern = hann_mag(bins[k_lo:k_hi] - b0)
+        M[k_lo:k_hi, :] += (gain * kern)[:, None] * env[None, :]
+
+    def add_sweep(barr, env, o):
+        k_lo = max(int(np.floor(np.min(barr))) - 16, 0)
+        k_hi = min(int(np.ceil(np.max(barr))) + 17, F)
+        if k_lo >= k_hi:
+            return
+        kern = hann_mag(bins[k_lo:k_hi, None] - barr[None, :])
+        n = env.shape[0]
+        M[k_lo:k_hi, o:o + n] += kern * env[None, :]
+
+    def burst(onsets, amps, tau):
+        e = np.zeros(T)
+        for o, a in zip(onsets, amps):
+            o = int(o)
+            if o < 0 or o >= T:
+                continue
+            n = T - o
+            e[o:] += a * np.exp(-np.arange(n, dtype=np.float64) / tau)
+        return e
+
+    def adsr(onsets, durs, amps, ta, td, sus, tr):
+        e = np.zeros(T)
+        for o, d, a in zip(onsets, durs, amps):
+            o = int(o)
+            d = int(d)
+            if o < 0 or o >= T:
+                continue
+            n = min(d + int(6.0 * tr) + 2, T - o)
+            tt = np.arange(n, dtype=np.float64)
+            lvl = sus + (1.0 - sus) * np.exp(-tt / td)
+            rel = (sus + (1.0 - sus) * np.exp(-d / td)) * np.exp(-np.maximum(tt - d, 0.0) / tr)
+            e[o:o + n] += a * np.where(tt < d, lvl, rel) * (1.0 - np.exp(-tt / ta))
+        return e
+
+    def clap_env(onsets, amps, tail):
+        e = np.zeros(T)
+        for o, a in zip(onsets, amps):
+            o = int(o)
+            if o < 0 or o >= T:
+                continue
+            n = T - o
+            tt = np.arange(n, dtype=np.float64)
+            env = np.zeros(n)
+            for d, g in ((0.0, 1.0), (2.3, 0.8), (4.6, 0.9)):
+                m = tt >= d
+                env[m] += g * np.exp(-(tt[m] - d) / 1.4)
+            m = tt >= 6.5
+            env[m] += 0.5 * np.exp(-(tt[m] - 6.5) / tail)
+            e[o:] += a * env
+        return e
+
+    def make_tex(seed):
+        idx = np.arange(F * T, dtype=np.uint64)
+        v = (idx * np.uint64(2654435761) + np.uint64(seed)) & np.uint64(0xFFFFFFFF)
+        v = ((v ^ (v >> np.uint64(15))) * np.uint64(2246822519)) & np.uint64(0xFFFFFFFF)
+        v = v ^ (v >> np.uint64(13))
+        u = (v & np.uint64(0xFFFFFF)).astype(np.float64) / 16777216.0
+        r = np.sqrt(-2.0 * np.log(1.0 - 0.95 * u)).reshape(F, T)
+        y = r.copy()
+        y[:, 1:-1] = 0.25 * r[:, :-2] + 0.5 * r[:, 1:-1] + 0.25 * r[:, 2:]
+        return y
+
+    def group(notes):
+        d = {}
+        for o, du, f, a in notes:
+            d.setdefault(round(f, 3), []).append((int(o), int(du), a))
+        return d
+
+    tex1 = make_tex(12345)
+    tex2 = make_tex(987654321)
+
+    lf = np.log2(np.maximum(freqs, 20.0) / 1700.0)
+    clap_shape = np.exp(-0.5 * (lf / 0.80) ** 2)
+    clap_shape = clap_shape * (1.0 / (1.0 + np.exp(-(freqs - 500.0) / 120.0)))
+    clap_shape = clap_shape + 0.07 * np.exp(-0.5 * ((freqs - 6000.0) / 2200.0) ** 2)
+    lf2 = np.log2(np.maximum(freqs, 20.0) / 3000.0)
+    clap_shape2 = np.exp(-0.5 * (lf2 / 0.65) ** 2)
+    clap_shape2 = clap_shape2 * (1.0 / (1.0 + np.exp(-(freqs - 900.0) / 200.0)))
+    hat_shape = (1.0 / (1.0 + np.exp(-(freqs - 5200.0) / 700.0))) * np.exp(-0.5 * ((freqs - 7600.0) / 1700.0) ** 2)
+    crash_shape = (1.0 / (1.0 + np.exp(-(freqs - 3200.0) / 600.0))) * np.exp(-0.5 * ((freqs - 7200.0) / 2400.0) ** 2)
+    click_shape = (1.0 / (1.0 + np.exp(-(freqs - 150.0) / 60.0))) / (1.0 + (freqs / 2200.0) ** 2)
+
+    t0 = 100
+    step = 30
+    bar = 16 * step
+
+    def at(b, s):
+        return t0 + b * bar + s * step
+
+    final_hit = at(4, 8)
+
+    chords = [
+        [220.00, 261.63, 329.63, 440.00],
+        [220.00, 261.63, 329.63, 440.00],
+        [174.61, 220.00, 261.63, 349.23],
+        [196.00, 246.94, 293.66, 392.00],
+        [220.00, 261.63, 329.63, 440.00],
+    ]
+    arp_sets = [
+        [440.00, 523.25, 659.26, 880.00, 1046.50, 1318.51],
+        [440.00, 523.25, 659.26, 880.00, 1046.50, 1318.51],
+        [349.23, 440.00, 523.25, 698.46, 880.00, 1046.50],
+        [392.00, 493.88, 587.33, 783.99, 987.77, 1174.66],
+        [440.00, 523.25, 659.26, 880.00, 1046.50, 1318.51],
+    ]
+    roots = [55.00, 55.00, 43.65, 49.00, 55.00]
+
+    kick_on = []
+    for b in (1, 2, 3):
+        for s in (0, 4, 8, 12):
+            kick_on.append(at(b, s))
+    kick_on.append(at(4, 0))
+    kick_on.append(at(4, 4))
+    kick_on.append(final_hit)
+
+    duck = np.ones(T)
+    for o in kick_on:
+        n = T - o
+        duck[o:] *= 1.0 - 0.62 * np.exp(-np.arange(n, dtype=np.float64) / 14.0)
+
+    for o in kick_on:
+        last = (o == final_hit)
+        n = min(T - o, 80)
+        tt = np.arange(n, dtype=np.float64) / 250.0
+        amp = 0.62 if last else 0.44
+        tau = 0.16 if last else 0.10
+        b0 = (46.0 + 95.0 * np.exp(-tt / 0.022)) / dfreq
+        env = amp * (1.0 - np.exp(-tt / 0.002)) * np.exp(-tt / tau)
+        add_sweep(b0, env, o)
+        env2 = 0.35 * amp * (1.0 - np.exp(-tt / 0.002)) * np.exp(-tt / 0.045)
+        add_sweep(2.0 * b0, env2, o)
+
+    kclick = burst(kick_on, [1.0] * len(kick_on), 1.4)
+    M += 2.2 * click_shape[:, None] * kclick[None, :] * tex1
+
+    clap_on = []
+    clap_amp = []
+    for b in range(4):
+        for s in (4, 12):
+            clap_on.append(at(b, s))
+            clap_amp.append(0.85 if b == 0 else 1.0)
+    clap_on.append(at(4, 4))
+    clap_amp.append(1.0)
+    clap_on.append(final_hit)
+    clap_amp.append(1.35)
+    for s, a in ((7, 0.4), (15, 0.4)):
+        clap_on.append(at(2, s))
+        clap_amp.append(a)
+    for s, a in ((13, 0.45), (14, 0.55), (15, 0.7)):
+        clap_on.append(at(3, s))
+        clap_amp.append(a)
+    e_clap = clap_env(clap_on, clap_amp, 14.0)
+    M += 5.5 * clap_shape[:, None] * e_clap[None, :] * tex1
+
+    c2_on = [at(b, s) for b in (2, 3) for s in (4, 12)] + [at(4, 4), final_hit]
+    c2_amp = [0.55, 0.55, 0.55, 0.55, 0.55, 0.8]
+    e_clap2 = clap_env([o + 3 for o in c2_on], c2_amp, 18.0)
+    M += 4.2 * clap_shape2[:, None] * e_clap2[None, :] * tex2
+
+    hat_on = []
+    hat_amp = []
+    for b in range(5):
+        for s in range(0, 16, 2):
+            if b == 4 and s >= 8:
+                break
+            a = 0.55 if s % 4 == 0 else 1.0
+            if b == 0:
+                a *= 0.6
+            hat_on.append(at(b, s))
+            hat_amp.append(a)
+    e_hat = burst(hat_on, hat_amp, 1.5)
+    M += 2.0 * hat_shape[:, None] * e_hat[None, :] * tex2
+
+    oh_on = [at(b, s) for b in (1, 2, 3) for s in (2, 6, 10, 14)] + [at(4, 6)]
+    e_oh = burst(oh_on, [0.85] * len(oh_on), 7.0)
+    M += 2.2 * hat_shape[:, None] * e_oh[None, :] * tex1
+
+    gh_on = [at(b, s) for b in (2, 3) for s in (3, 7, 11, 15)] + [at(4, 3), at(4, 7)]
+    e_gh = burst(gh_on, [0.45] * len(gh_on), 1.2)
+    M += 1.6 * hat_shape[:, None] * e_gh[None, :] * tex1
+
+    e_cr = burst([at(1, 0), final_hit], [0.55, 1.0], 28.0)
+    M += 2.0 * crash_shape[:, None] * e_cr[None, :] * tex2
+
+    arp_pat = [0, 2, 1, 3, 2, 4, 3, 5, 4, 3, 2, 1, 3, 2, 1, 0]
+    arp_notes = []
+    for b in range(5):
+        ns = 16 if b < 4 else 8
+        for s in range(ns):
+            acc = 1.0 if s % 4 == 0 else (0.82 if s % 2 == 0 else 0.66)
+            arp_notes.append((at(b, s), 0, arp_sets[b][arp_pat[s]], acc))
+    for f, lst in group(arp_notes).items():
+        env = burst([x[0] for x in lst], [x[2] for x in lst], 7.0) * duck ** 0.4
+        for dc, g in ((0.0, 1.0), (7.0, 0.5)):
+            fd = f * 2.0 ** (dc / 1200.0)
+            for n, gn in ((1, 1.0), (2, 0.4), (3, 0.28), (4, 0.10)):
+                add_partial(fd * n / dfreq, env, 0.15 * g * gn)
+
+    stab_pat = [(0, 1.0), (3, 0.8), (6, 0.9), (10, 0.85), (12, 0.9)]
+    stab_notes = []
+    for b in (2, 3, 4):
+        for s, a in stab_pat:
+            if b == 4 and s >= 8:
+                continue
+            for f in chords[b]:
+                stab_notes.append((at(b, s), 2 * step, f, a))
+    for f in chords[4]:
+        stab_notes.append((final_hit, 6 * step, f, 1.5))
+    for f, lst in group(stab_notes).items():
+        env = adsr([x[0] for x in lst], [x[1] for x in lst], [x[2] for x in lst], 1.0, 10.0, 0.3, 5.0)
+        env = env * duck ** 0.7
+        for dc in (-7.0, 7.0):
+            fd = f * 2.0 ** (dc / 1200.0)
+            for n in range(1, 9):
+                fn = fd * n
+                if fn > 7600.0:
+                    break
+                gn = (1.0 / n) / (1.0 + (fn / 2400.0) ** 2)
+                add_partial(fn / dfreq, env, 0.085 * gn)
+
+    pad_notes = []
+    for b in (2, 3):
+        for f in chords[b][:3]:
+            pad_notes.append((at(b, 0), 16 * step, f, 1.0))
+    for f in chords[4][:3]:
+        pad_notes.append((at(4, 0), 8 * step, f, 1.0))
+    for f, lst in group(pad_notes).items():
+        env = adsr([x[0] for x in lst], [x[1] for x in lst], [x[2] for x in lst], 25.0, 60.0, 0.8, 12.0)
+        env = env * duck ** 0.8
+        for dc in (-5.0, 5.0):
+            fd = f * 2.0 ** (dc / 1200.0)
+            for n in range(1, 7):
+                fn = fd * n
+                if fn > 7600.0:
+                    break
+                gn = (1.0 / n) / (1.0 + (fn / 1500.0) ** 2)
+                add_partial(fn / dfreq, env, 0.045 * gn)
+
+    blip_f = [880.00, 1318.51, 1046.50, 783.99]
+    fr0 = at(1, 0)
+    bl_on = []
+    bl_amp = []
+    i = 0
+    while fr0 + i * 90 < final_hit:
+        bl_on.append(fr0 + i * 90)
+        bl_amp.append(1.0 if i % 2 == 0 else 0.72)
+        i += 1
+    for j, f in enumerate(blip_f):
+        on = [bl_on[q] for q in range(len(bl_on)) if q % 4 == j]
+        am = [bl_amp[q] for q in range(len(bl_on)) if q % 4 == j]
+        env = burst(on, am, 5.0)
+        for n, gn in ((1, 1.0), (3, 0.28), (5, 0.10)):
+            add_partial(f * n / dfreq, env, 0.085 * gn)
+
+    bass_pat = [(0, 2, 0), (3, 1, 1), (6, 2, 0), (8, 2, 0), (11, 1, 1), (14, 2, 0)]
+    bass_notes = []
+    for b in (1, 2, 3, 4):
+        for s, d, oc in bass_pat:
+            if b == 4 and s >= 8:
+                continue
+            bass_notes.append((at(b, s), d * step, roots[b] * (2.0 ** oc), 1.0))
+    bass_notes.append((final_hit, 5 * step, roots[4], 1.15))
+    for f, lst in group(bass_notes).items():
+        env = adsr([x[0] for x in lst], [x[1] for x in lst], [x[2] for x in lst], 0.8, 7.0, 0.55, 3.0)
+        env = env * duck ** 1.3
+        add_partial(f / dfreq, env, 0.14)
+        for dc, g in ((0.0, 1.0), (9.0, 0.45)):
+            fd = f * 2.0 ** (dc / 1200.0)
+            for n in range(1, 13):
+                fn = fd * n
+                if fn > 7600.0:
+                    break
+                gn = (1.0 / n) / (1.0 + (fn / 750.0) ** 2)
+                add_partial(fn / dfreq, env, 0.16 * g * gn)
+
+    mx = float(np.max(M))
+    if mx > 95.0:
+        M *= 95.0 / mx
+    db = 20.0 * np.log10(np.maximum(M, 1e-9) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db

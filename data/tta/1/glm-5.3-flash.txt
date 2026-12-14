@@ -1,0 +1,76 @@
+def draw():
+    n_bins = 513
+    n_frames = 1451
+    bin_hz = 16000.0 / 1024.0
+    fps = 250.0
+
+    grid = np.full((n_bins, n_frames), -80.0)
+    M = np.zeros_like(grid)
+
+    def add_chirp(t0, dur, f0, f1, peak_db, weight=1.0, harm=None, curve=0.0,
+                  am_hz=0.0, am_depth=0.0, fm_dev=0.0, fm_rate=0.0):
+        if harm is None:
+            harm = []
+        parts = [(1.0, 1.0)]
+        parts.extend(harm)
+        i0 = int(round(t0))
+        i1 = int(round(t0 + dur))
+        for i in range(i0, min(i1, n_frames)):
+            if i < 0:
+                continue
+            p = (i - t0) / dur
+            pc = min(max(p, 0.0), 1.0)
+            e = (1.0 - curve) * pc + curve * (0.5 - 0.5 * np.cos(np.pi * pc))
+            f = f0 + (f1 - f0) * e
+            if fm_dev > 0.0:
+                f = f + fm_dev * np.sin(2.0 * np.pi * fm_rate * (i / fps))
+            env = np.exp(-(((pc - 0.28) / 0.30) ** 2))
+            if am_hz > 0.0:
+                env = env * (1.0 - am_depth + am_depth * 0.5 * (1.0 + np.cos(2.0 * np.pi * am_hz * (i / fps))))
+            amp = 100.0 * (10.0 ** (peak_db / 20.0)) * env * weight
+            if amp <= 0.0:
+                continue
+            for mult, w in parts:
+                fk = f * mult
+                if fk >= 7800.0:
+                    continue
+                k0 = fk / bin_hz
+                sigma = 2.0 + 0.5 * np.log2(max(mult, 1.0))
+                lo = int(max(0, np.floor(k0 - 10.0)))
+                hi = int(min(n_bins, np.ceil(k0 + 11.0)))
+                if hi <= lo:
+                    continue
+                ks = np.arange(lo, hi)
+                prof = np.exp(-(((ks - k0) / sigma) ** 2))
+                M[lo:hi, i] += amp * w * prof
+
+    # Phrase of four descending chirps (rising then falling pitch order of events)
+    starts = [80.0, 168.0, 256.0, 344.0]
+    for j in range(4):
+        t0 = starts[j]
+        f0 = 4300.0 - 120.0 * j
+        add_chirp(t0, 26.0, f0, f0 - 1500.0, -7.0, 1.0, [(2.0, 0.30), (3.0, 0.10)])
+
+    # Rapid trill of short pulses
+    for j in range(9):
+        t0 = 470.0 + 12.0 * j
+        wgt = 1.0 if j % 2 == 0 else 0.65
+        add_chirp(t0, 7.0, 3700.0, 3200.0, -13.0, wgt)
+
+    # Rising whistle pair
+    add_chirp(650.0, 46.0, 2500.0, 4600.0, -8.0, 1.0, [(2.0, 0.20)], 1.0)
+    add_chirp(715.0, 38.0, 2700.0, 4800.0, -10.0, 1.0, [(2.0, 0.20)], 1.0)
+
+    # Two sharp chip notes
+    add_chirp(895.0, 24.0, 5000.0, 3800.0, -9.0, 1.0, [(2.0, 0.15)])
+    add_chirp(930.0, 30.0, 4600.0, 3300.0, -11.0, 1.0, [(2.0, 0.15)])
+
+    # Buzzy frequency-modulated warble
+    add_chirp(1140.0, 130.0, 3200.0, 2900.0, -14.0, 1.0, [(2.0, 0.12)], 0.0, 32.0, 0.6, 550.0, 22.0)
+
+    # Distant faint chirp near the end
+    add_chirp(1330.0, 36.0, 3300.0, 2500.0, -22.0)
+
+    db = 20.0 * np.log10(np.maximum(M, 1e-8) / 100.0)
+    grid = np.clip(db, -80.0, 0.0)
+    return grid

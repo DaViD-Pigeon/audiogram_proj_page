@@ -1,0 +1,135 @@
+def draw():
+    sr = 16000.0
+    hop = 64.0
+    n = 1080
+    freq = np.arange(513, dtype=np.float64) * 15.625
+    mag = np.zeros((513, n), dtype=np.float64)
+
+    vowels = dict()
+    vowels["uh"] = (520, 1450, 2500)
+    vowels["ae"] = (720, 1750, 2600)
+    vowels["oo"] = (330, 900, 2250)
+    vowels["ih"] = (390, 1950, 2600)
+    vowels["oh"] = (500, 900, 2400)
+    vowels["ah"] = (750, 1250, 2500)
+    vowels["er"] = (490, 1350, 1750)
+    vowels["ee"] = (300, 2200, 2900)
+    vowels["aw"] = (570, 950, 2450)
+
+    segments = [
+        ("sil", 20), ("ae", 17), ("n", 9), ("d", 5),
+        ("p", 7), ("oo", 19), ("l", 10),
+        ("y", 7), ("er", 18),
+        ("p", 7), ("oh", 18), ("l", 8), ("k", 7), ("uh", 12),
+        ("d", 6), ("ah", 15), ("t", 6), ("ih", 10), ("d", 5),
+        ("k", 7), ("ee", 17), ("s", 14), ("t", 6), ("er", 19),
+        ("ow", 19), ("t", 6),
+        ("uh", 10), ("v", 7),
+        ("th", 8), ("uh", 10),
+        ("f", 13), ("aw", 19), ("er", 18),
+        ("sil", 54),
+        ("y", 9), ("oo", 33),
+        ("sil", 72),
+        ("n", 10), ("ee", 25), ("d", 6),
+        ("uh", 12),
+        ("p", 8), ("ah", 26), ("r", 9), ("t", 7), ("n", 9), ("er", 35),
+        ("sil", 40)
+    ]
+
+    segments2 = []
+    for name, dur in segments:
+        if name == "ow":
+            segments2.append(("ah", 10))
+            segments2.append(("oo", 9))
+        else:
+            segments2.append((name, dur))
+
+    starts = []
+    pos = 0
+    for name, dur in segments2:
+        starts.append(pos)
+        pos += dur
+
+    def formants(name):
+        if name in vowels:
+            return vowels[name]
+        if name == "y":
+            return (320, 2100, 2800)
+        if name == "w":
+            return (330, 800, 2200)
+        if name == "l":
+            return (420, 1150, 2500)
+        if name == "r":
+            return (420, 1250, 1750)
+        if name == "n":
+            return (350, 1400, 2400)
+        if name == "v" or name == "th":
+            return (450, 1500, 2500)
+        return (500, 1500, 2500)
+
+    voiced = ("uh", "ae", "oo", "ih", "oh", "ah", "er", "ee", "aw", "y", "w", "l", "r", "n", "v", "th")
+    for idx in range(len(segments2)):
+        name, dur = segments2[idx]
+        start = starts[idx]
+        if name == "sil":
+            continue
+        for j in range(dur):
+            t = start + j
+            if t >= n:
+                continue
+            edge = min(1.0, (j + 1.0) / 3.0, (dur - j) / 3.0)
+            if name in voiced:
+                f1, f2, f3 = formants(name)
+                if idx > 0 and segments2[idx - 1][0] in voiced and j < 4:
+                    a = (4.0 - j) / 8.0
+                    q1, q2, q3 = formants(segments2[idx - 1][0])
+                    f1 = f1 * (1.0 - a) + q1 * a
+                    f2 = f2 * (1.0 - a) + q2 * a
+                    f3 = f3 * (1.0 - a) + q3 * a
+                if idx + 1 < len(segments2) and segments2[idx + 1][0] in voiced and dur - j <= 4:
+                    a = (5.0 - (dur - j)) / 8.0
+                    q1, q2, q3 = formants(segments2[idx + 1][0])
+                    f1 = f1 * (1.0 - a) + q1 * a
+                    f2 = f2 * (1.0 - a) + q2 * a
+                    f3 = f3 * (1.0 - a) + q3 * a
+                pitch = 117.0 + 8.0 * np.sin(t * 0.016) + 2.0 * np.sin(t * 0.069)
+                if t > 550:
+                    pitch = 110.0 + 7.0 * np.sin(t * 0.012) - 0.015 * (t - 550)
+                env = 0.13 + 1.5 * np.exp(-0.5 * ((freq - f1) / 100.0) ** 2)
+                env += 1.0 * np.exp(-0.5 * ((freq - f2) / 150.0) ** 2)
+                env += 0.55 * np.exp(-0.5 * ((freq - f3) / 220.0) ** 2)
+                env *= 1.0 / (1.0 + (freq / 2300.0) ** 1.4)
+                harmonics = np.zeros_like(freq)
+                for h in range(1, 48):
+                    center = h * pitch
+                    if center > 7500:
+                        break
+                    harmonics += np.exp(-0.5 * ((freq - center) / 19.0) ** 2)
+                strength = 12.0
+                if name in ("n", "l", "r", "y", "w"):
+                    strength = 7.0
+                if name in ("v", "th"):
+                    strength = 5.0
+                mag[:, t] += edge * strength * env * harmonics
+            if name in ("s", "f", "th", "v"):
+                if name == "s":
+                    center, width, level = 5100.0, 1800.0, 2.8
+                elif name == "f":
+                    center, width, level = 4200.0, 2300.0, 1.1
+                else:
+                    center, width, level = 4000.0, 2200.0, 0.8
+                texture = 0.55 + 0.25 * np.sin(freq * 0.031 + t * 1.71) + 0.2 * np.sin(freq * 0.077 - t * 2.13)
+                mag[:, t] += edge * level * np.exp(-0.5 * ((freq - center) / width) ** 2) * np.maximum(0.1, texture)
+            if name in ("p", "t", "k", "d"):
+                if j >= dur - 3:
+                    center = 1800.0
+                    if name == "t" or name == "d":
+                        center = 4000.0
+                    if name == "k":
+                        center = 2600.0
+                    burst = np.exp(-0.5 * ((freq - center) / 1600.0) ** 2)
+                    texture = 0.6 + 0.4 * np.sin(freq * 0.05 + t * 2.0) ** 2
+                    mag[:, t] += (dur - j) * 0.7 * burst * texture
+
+    db = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(np.float32)

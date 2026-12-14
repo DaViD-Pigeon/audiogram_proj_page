@@ -1,0 +1,211 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    win = 400
+    hop = 64
+    T = 2501
+    nb = nfft // 2 + 1
+    dt = hop / sr
+    freqs = np.arange(nb, dtype=np.float64) * (sr / nfft)
+    P = np.zeros((nb, T), dtype=np.float64)
+    w0 = 2.0 * np.pi / (win - 1.0)
+
+    def kern(f):
+        d = 2.0 * np.pi * (freqs - f) / sr
+
+        def s(x):
+            return win * np.sinc(win * x / (2.0 * np.pi)) / np.sinc(x / (2.0 * np.pi))
+
+        return np.abs(0.5 * s(d) + 0.25 * s(d - w0) + 0.25 * s(d + w0)) / (0.5 * win)
+
+    hk = np.hanning(7)
+    hk = hk / hk.sum()
+
+    def bshape(fc, bw, rip):
+        f = np.maximum(freqs, 20.0)
+        g = np.exp(-0.5 * (np.log2(f / fc) / bw) ** 2)
+        g = g * (1.0 + rip * np.sin(f / 151.0) + 0.5 * rip * np.sin(f / 61.0 + 1.3))
+        return g / g.max()
+
+    SH = [bshape(3600.0, 1.1, 0.25), bshape(1500.0, 1.2, 0.25),
+          bshape(2300.0, 0.9, 0.3), bshape(720.0, 1.0, 0.3)]
+
+    groups = {}
+    nev = []
+    tones = []
+
+    def pluck(gid, midi, t, amp, nk=0, na=0.12, ntau=0.012):
+        groups.setdefault(gid, []).append((float(t), int(midi), float(amp)))
+        nev.append((float(t), float(amp * na), float(ntau), int(nk)))
+
+    t0g = 0.32
+    beat = 60.0 / 132.0
+    bar = 4.0 * beat
+    CH = [[45, 52, 57, 60, 64],
+          [43, 47, 50, 55, 59, 67],
+          [41, 48, 53, 57, 60, 65],
+          [40, 47, 52, 56, 59, 64],
+          [45, 52, 57, 60, 64, 69]]
+    BA = [0.86, 0.92, 0.97, 1.0, 1.06]
+    SA = 0.165
+
+    def strum(t, notes, down, amp, spread):
+        seq = list(notes) if down else list(notes)[::-1][:4]
+        n = len(seq)
+        L = len(notes)
+        for i, m in enumerate(seq):
+            if down:
+                w = 1.15 if i == 0 else (0.85 if i == n - 1 else 1.0)
+                si = i
+                nk = 1 if i < 2 else 0
+            else:
+                w = 0.92 if i == 0 else 0.78
+                si = L - 1 - i
+                nk = 0
+            pluck(si, m, t + i * spread, amp * w, nk=nk)
+
+    PAT = [(0, 1, 1.0), (1, 1, 0.72), (2, 0, 0.62), (3, 0, 0.62),
+           (4, 1, 0.92), (5, 1, 0.72), (6, 0, 0.62), (7, 0, 0.62)]
+
+    for b in range(4):
+        tb = t0g + b * bar
+        for sl, dr, am in PAT:
+            strum(tb + sl * 0.5 * beat, CH[b], dr == 1, am * BA[b] * SA,
+                  0.008 if dr == 1 else 0.0065)
+        if b in (1, 3):
+            strum(tb + 3.75 * beat, CH[b], False, 0.6 * BA[b] * SA, 0.006)
+        pluck(10, CH[b][0], tb, 0.25 * BA[b], nk=1, na=0.10)
+        pluck(10, CH[b][1], tb + 2.0 * beat, 0.19 * BA[b], nk=1, na=0.10)
+        for bt in (1.0, 3.0):
+            t = tb + bt * beat
+            tones.append((92.0, t, 0.20 * BA[b], 0.055))
+            tones.append((205.0, t, 0.11 * BA[b], 0.032))
+            tones.append((430.0, t, 0.055 * BA[b], 0.018))
+            nev.append((t, 0.07 * BA[b], 0.016, 3))
+            nev.append((t, 0.055 * BA[b], 0.022, 2))
+        nev.append((tb + 3.5 * beat, 0.035 * BA[b], 0.014, 2))
+
+    tb = t0g + 4.0 * bar
+    strum(tb, CH[4], True, 1.0 * BA[4] * SA, 0.009)
+    pluck(10, 45, tb, 0.27 * BA[4], nk=1, na=0.10)
+    for i, (am, dr) in enumerate([(0.72, 1), (0.55, 0), (0.8, 1), (0.6, 0)]):
+        strum(tb + (1.0 + 0.25 * i) * beat, CH[4], dr == 1, am * BA[4] * SA, 0.0045)
+    tf = tb + 2.0 * beat
+    strum(tf, CH[4], True, 1.15 * BA[4] * SA, 0.011)
+    pluck(10, 45, tf, 0.28 * BA[4], nk=1, na=0.10)
+    tones.append((92.0, tf, 0.20 * BA[4], 0.06))
+    nev.append((tf, 0.06 * BA[4], 0.016, 3))
+
+    MEL = [(0, 1.0, 76), (0, 1.5, 81), (0, 2.0, 79), (0, 2.5, 76),
+           (0, 3.0, 72), (0, 3.5, 76), (0, 4.0, 81), (0, 4.5, 79),
+           (1, 1.0, 74), (1, 1.5, 79), (1, 2.0, 83), (1, 2.5, 79),
+           (1, 3.0, 74), (1, 3.5, 71), (1, 4.0, 74), (1, 4.5, 71),
+           (2, 1.0, 72), (2, 1.5, 77), (2, 2.0, 81), (2, 2.5, 84),
+           (2, 3.0, 81), (2, 3.5, 77), (2, 4.0, 72), (2, 4.5, 69),
+           (3, 1.0, 71), (3, 1.5, 76), (3, 2.0, 80), (3, 2.5, 83)]
+    for i, m in enumerate([76, 74, 72, 71, 69, 68, 65, 64]):
+        MEL.append((3, 3.0 + 0.25 * i, m))
+    for (b, bt, m) in MEL:
+        t = t0g + b * bar + (bt - 1.0) * beat
+        acc = 1.0 if abs(bt - np.round(bt)) < 1e-6 else 0.86
+        pluck(11, m, t, 0.215 * BA[b] * acc, nk=0, na=0.16)
+    pluck(11, 81, tb, 0.22 * BA[4], nk=0, na=0.16)
+    pluck(11, 81, tf + 0.005, 0.24 * BA[4], nk=0, na=0.16)
+    pluck(11, 76, tf + 0.002, 0.15 * BA[4], nk=0, na=0.14)
+
+    vplk = {}
+    for gid, evs in groups.items():
+        evs.sort(key=lambda e: e[0])
+        for i, e in enumerate(evs):
+            if i + 1 < len(evs):
+                m1 = int(round(evs[i + 1][0] / dt)) + 8
+                fd = True
+            else:
+                m1 = T
+                fd = False
+            vplk.setdefault((gid, e[1]), []).append((e[0], e[2], m1, fd))
+
+    for (gid, midi), lst in vplk.items():
+        f0 = 440.0 * 2.0 ** ((midi - 69) / 12.0)
+        H = int(min(40, (0.45 * sr) // f0))
+        if H < 1:
+            H = 1
+        h = np.arange(1, H + 1, dtype=np.float64)
+        fh = f0 * h * (1.0 + 2.0e-5 * h * h)
+        a = np.abs(np.sin(np.pi * h * 0.21)) / h ** 1.15
+        a = a / np.sqrt(1.0 + (fh / 4500.0) ** 2)
+        a = a * (1.0 + 0.8 * np.exp(-((fh - 200.0) / 120.0) ** 2))
+        amx = a.max()
+        if amx <= 0.0:
+            continue
+        a = a / amx
+        tau = float(np.clip(1.15 * (110.0 / f0) ** 0.35, 0.25, 1.4))
+        th = tau / (1.0 + 0.28 * (h - 1.0))
+        E = np.zeros((H, T), dtype=np.float64)
+        for (t0, amp, m1, fd) in lst:
+            m0 = int(round(t0 / dt))
+            if m0 < 0:
+                m0 = 0
+            if m1 > T:
+                m1 = T
+            if m1 <= m0:
+                continue
+            tt = (np.arange(m0, m1) - t0 / dt) * dt
+            tt = np.maximum(tt, 0.0)
+            e = amp * np.exp(-tt[None, :] / th[:, None])
+            if fd:
+                nf = min(8, m1 - m0)
+                e[:, m1 - m0 - nf:] *= np.linspace(1.0, 0.0, nf)[None, :]
+            E[:, m0:m1] = np.maximum(E[:, m0:m1], e)
+        for j in range(H):
+            env = np.convolve(E[j], hk, mode='same')
+            pw = env * env
+            idx = np.nonzero(pw > 1e-9)[0]
+            if idx.size == 0:
+                continue
+            a0 = int(idx[0])
+            a1 = int(idx[-1]) + 1
+            kk = kern(fh[j])
+            pk = int(np.argmax(kk))
+            b0 = max(0, pk - 48)
+            b1 = min(nb, pk + 49)
+            P[b0:b1, a0:a1] += (a[j] ** 2) * np.outer(kk[b0:b1] ** 2, pw[a0:a1])
+
+    for (f, t0, amp, tau) in tones:
+        m0 = max(0, int(round(t0 / dt)) - 4)
+        m1 = min(T, m0 + int(10.0 * tau / dt) + 14)
+        if m1 <= m0:
+            continue
+        tt = (np.arange(m0, m1) - t0 / dt) * dt
+        env = amp * np.exp(-np.maximum(tt, 0.0) / tau)
+        env = np.convolve(env, hk, mode='same')
+        kk = kern(f)
+        P[:, m0:m1] += np.outer(kk ** 2, env ** 2)
+
+    NS = [np.zeros(T, dtype=np.float64) for _ in range(4)]
+    for (t0, amp, tau, k) in nev:
+        m0 = max(0, int(round(t0 / dt)) - 4)
+        m1 = min(T, m0 + int(8.0 * tau / dt) + 14)
+        if m1 <= m0:
+            continue
+        tt = (np.arange(m0, m1) - t0 / dt) * dt
+        NS[k][m0:m1] += amp * np.exp(-np.maximum(tt, 0.0) / tau)
+
+    for k in range(4):
+        env = np.convolve(NS[k], hk, mode='same')
+        pw = env * env
+        idx = np.nonzero(pw > 1e-10)[0]
+        if idx.size == 0:
+            continue
+        a0 = int(idx[0])
+        a1 = int(idx[-1]) + 1
+        P[:, a0:a1] += np.outer(SH[k] ** 2, pw[a0:a1])
+
+    tt = np.arange(T, dtype=np.float64) * dt
+    tend = 9.72
+    fade = np.clip((tend - tt) / 0.62, 0.0, 1.0)
+    fade = fade * fade * (3.0 - 2.0 * fade)
+    P = P * (fade * fade)[None, :]
+    P = np.nan_to_num(P, nan=0.0, posinf=0.0, neginf=0.0)
+    dB = 10.0 * np.log10(np.maximum(P * 2.2, 1e-14))
+    return np.clip(dB, -80.0, 0.0)

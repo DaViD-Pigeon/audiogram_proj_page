@@ -1,0 +1,75 @@
+def draw():
+    grid = np.full((513, 1171), -80.0)
+    freqs = np.arange(513) * 15.625
+    t = np.arange(1171) * 64.0 / 16000.0
+    mag = np.zeros_like(grid)
+    formants = dict()
+    formants['a'] = (850.0, 1220.0, 2810.0)
+    formants['e'] = (660.0, 1700.0, 2500.0)
+    formants['schwa'] = (500.0, 1500.0, 2500.0)
+    formants['u'] = (320.0, 800.0, 2500.0)
+    notes = [
+        (66, 0.0, 1.45, 'a'),
+        (59, 1.8, 2.777, 'e'),
+        (71, 2.777, 3.417, 'e'),
+        (69, 3.417, 4.084, 'schwa'),
+        (68, 4.084, 4.341, 'schwa'),
+        (68, 4.341, 4.681, 'u'),
+    ]
+    gain = 26.0
+    for midi, on, off, vow in notes:
+        f0 = 440.0 * 2.0 ** ((midi - 69) / 12.0)
+        F = formants[vow]
+        dur = off - on
+        idx = np.flatnonzero(np.logical_and(t >= on - 0.01, t <= off + 0.01))
+        for j in idx:
+            tt = t[j] - on
+            if tt < 0.0:
+                tt = 0.0
+            env = 1.0
+            a = 0.07
+            if tt < a:
+                env = 0.5 - 0.5 * np.cos(np.pi * tt / a)
+            rem = dur - tt
+            r = 0.09
+            if rem < r:
+                if rem <= 0.0:
+                    env = 0.0
+                else:
+                    env = env * (0.5 - 0.5 * np.cos(np.pi * rem / r))
+            vib = 1.0 + 0.006 * np.sin(2.0 * np.pi * 5.3 * tt) * min(1.0, tt / 0.25)
+            f = f0 * vib
+            col = mag[:, j]
+            h = 1
+            while h <= 28 and h * f < 7900.0:
+                fh = h * f
+                w = 0.12
+                for Fk in F:
+                    w += np.exp(-0.5 * ((fh - Fk) / 260.0) ** 2)
+                amp = gain * env * w / (h ** 1.15)
+                col += amp * np.exp(-0.5 * ((freqs - fh) / 22.0) ** 2)
+                h += 1
+            col += 0.5 * env * np.exp(-0.5 * ((freqs - 3000.0) / 2500.0) ** 2)
+
+    def noise_burst(t0, t1, f_lo, f_hi, level):
+        idx = np.flatnonzero(np.logical_and(t >= t0, t < t1))
+        if idx.size == 0:
+            return
+        center = 0.5 * (f_lo + f_hi)
+        half = 0.5 * (f_hi - f_lo)
+        band = np.exp(-0.5 * ((freqs - center) / (half / 1.2)) ** 2)
+        for j in idx:
+            tt = t[j] - t0
+            env = np.exp(-tt / 0.045)
+            pat = 0.5 + 0.5 * np.sin(freqs * 0.83 + j * 1.7) * np.sin(freqs * 0.31 - j * 2.3)
+            mag[:, j] += level * env * pat * band
+
+    noise_burst(0.0, 0.12, 1500.0, 8000.0, 6.0)
+    noise_burst(1.78, 1.90, 1200.0, 7000.0, 5.0)
+    noise_burst(3.40, 3.50, 2000.0, 7000.0, 4.0)
+    noise_burst(4.30, 4.38, 2000.0, 7500.0, 4.0)
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-12) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    grid = np.where(mag > 0.0, db, -80.0)
+    return grid.astype(np.float64)

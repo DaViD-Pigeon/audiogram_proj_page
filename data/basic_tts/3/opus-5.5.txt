@@ -1,0 +1,251 @@
+def draw():
+    fs = 16000.0
+    hop = 4.0
+    V = dict()
+    V["i"] = [280.0, 2250.0, 3000.0]
+    V["u"] = [340.0, 720.0, 2400.0]
+    V["a"] = [750.0, 1150.0, 2500.0]
+    V["z"] = [380.0, 1400.0, 2700.0]
+    V["sw"] = [500.0, 1400.0, 2500.0]
+    V["ng"] = [280.0, 1200.0, 2400.0]
+    V["n"] = [260.0, 1500.0, 2600.0]
+    V["m"] = [260.0, 1100.0, 2300.0]
+    V["r"] = [350.0, 1500.0, 1900.0]
+    V["fa"] = [600.0, 1050.0, 2450.0]
+    segs = []
+
+    def add(dur, fa, fb=None, av=-120.0, ah=-120.0, af=-120.0, nc=4000.0, nbw=1.0, rime=0.0, syl=-1, nas=0.0):
+        if fb is None:
+            fb = fa
+        n = int(round(dur / hop))
+        if n < 1:
+            n = 1
+        s = dict()
+        s["n"] = n
+        s["fa"] = fa
+        s["fb"] = fb
+        s["av"] = av
+        s["ah"] = ah
+        s["af"] = af
+        s["nc"] = nc
+        s["nbw"] = nbw
+        s["rime"] = rime
+        s["syl"] = syl
+        s["nas"] = nas
+        segs.append(s)
+
+    add(260, V["a"])
+    # kan4
+    add(10, [650.0, 1650.0, 2300.0], af=-36.0, nc=1800.0, nbw=0.5, syl=0)
+    add(60, [650.0, 1650.0, 2300.0], [800.0, 1350.0, 2500.0], ah=-22.0, af=-50.0, nc=1800.0, nbw=0.6, syl=0)
+    add(40, [650.0, 1650.0, 2300.0], [800.0, 1350.0, 2500.0], av=0.0, rime=1.0, syl=0)
+    add(90, [800.0, 1350.0, 2500.0], [780.0, 1450.0, 2500.0], av=0.0, rime=1.0, syl=0)
+    add(60, V["n"], av=-3.0, rime=1.0, syl=0, nas=1.0)
+    # si4
+    add(110, V["z"], af=-40.0, nc=6200.0, nbw=0.45, syl=1)
+    add(120, V["z"], [400.0, 1450.0, 2650.0], av=-2.0, rime=1.0, syl=1)
+    # mei2
+    add(65, V["m"], av=-3.0, rime=1.0, syl=2, nas=1.0)
+    add(70, [450.0, 1900.0, 2550.0], [430.0, 2000.0, 2600.0], av=-1.0, rime=1.0, syl=2)
+    add(80, [400.0, 2100.0, 2700.0], [300.0, 2250.0, 2950.0], av=-2.0, rime=1.0, syl=2)
+    # you3 (half)
+    add(45, [290.0, 2150.0, 2900.0], [300.0, 2050.0, 2800.0], av=-3.0, rime=1.0, syl=3)
+    add(70, [480.0, 1050.0, 2500.0], [500.0, 900.0, 2450.0], av=-2.0, rime=1.0, syl=3)
+    add(60, [400.0, 780.0, 2400.0], [360.0, 720.0, 2400.0], av=-4.0, rime=1.0, syl=3)
+    # fang1
+    add(90, V["fa"], af=-50.0, nc=4500.0, nbw=1.6, ah=-45.0, syl=4)
+    add(30, V["fa"], V["a"], av=0.0, rime=1.0, syl=4)
+    add(120, V["a"], [700.0, 1250.0, 2500.0], av=0.0, rime=1.0, syl=4)
+    add(60, V["ng"], av=-3.0, rime=1.0, syl=4, nas=1.0)
+    # xiang4
+    add(100, V["i"], af=-40.0, nc=4200.0, nbw=0.45, syl=5)
+    add(45, V["i"], [300.0, 2100.0, 2850.0], av=-3.0, rime=1.0, syl=5)
+    add(110, [700.0, 1300.0, 2500.0], [750.0, 1200.0, 2500.0], av=0.0, rime=1.0, syl=5)
+    add(50, V["ng"], av=-4.0, rime=1.0, syl=5, nas=1.0)
+    # de0
+    add(35, V["sw"], syl=6)
+    add(8, V["sw"], af=-42.0, nc=4000.0, nbw=1.2, syl=6)
+    add(80, [450.0, 1600.0, 2600.0], [500.0, 1400.0, 2500.0], av=-5.0, rime=1.0, syl=6)
+    # jing4
+    add(40, V["i"], syl=7)
+    add(8, V["i"], af=-38.0, nc=3800.0, nbw=0.7, syl=7)
+    add(45, V["i"], af=-42.0, nc=4200.0, nbw=0.5, syl=7)
+    add(100, V["i"], [290.0, 2200.0, 2950.0], av=-1.0, rime=1.0, syl=7)
+    add(30, [350.0, 1900.0, 2700.0], av=-4.0, rime=1.0, syl=7)
+    add(60, V["ng"], av=-4.0, rime=1.0, syl=7, nas=1.0)
+    # zheng1
+    add(40, V["r"], syl=8)
+    add(8, V["r"], af=-40.0, nc=2800.0, nbw=0.6, syl=8)
+    add(50, V["r"], af=-44.0, nc=3000.0, nbw=0.5, syl=8)
+    add(40, [430.0, 1350.0, 2000.0], [500.0, 1280.0, 2350.0], av=-1.0, rime=1.0, syl=8)
+    add(110, [520.0, 1250.0, 2450.0], av=0.0, rime=1.0, syl=8)
+    add(80, V["ng"], av=-4.0, rime=1.0, syl=8, nas=1.0)
+    add(170, V["ng"])
+    # fang3 (half)
+    add(85, V["fa"], af=-50.0, nc=4500.0, nbw=1.6, ah=-45.0, syl=9)
+    add(30, V["fa"], V["a"], av=-1.0, rime=1.0, syl=9)
+    add(100, V["a"], [700.0, 1250.0, 2500.0], av=-1.0, rime=1.0, syl=9)
+    add(50, V["ng"], av=-4.0, rime=1.0, syl=9, nas=1.0)
+    # fu2
+    add(90, V["u"], af=-50.0, nc=4000.0, nbw=1.6, ah=-45.0, syl=10)
+    add(140, [360.0, 750.0, 2400.0], [330.0, 700.0, 2400.0], av=-3.0, rime=1.0, syl=10)
+    # bo1
+    add(50, V["u"], syl=11)
+    add(8, V["u"], af=-42.0, nc=1200.0, nbw=1.2, syl=11)
+    add(40, [350.0, 700.0, 2400.0], [420.0, 780.0, 2450.0], av=-1.0, rime=1.0, syl=11)
+    add(110, [530.0, 880.0, 2500.0], [520.0, 900.0, 2500.0], av=0.0, rime=1.0, syl=11)
+    # yun2
+    add(20, [420.0, 1200.0, 2400.0], av=-9.0, rime=1.0, syl=12)
+    add(130, [300.0, 1850.0, 2250.0], [300.0, 1900.0, 2300.0], av=-2.0, rime=1.0, syl=12)
+    add(70, V["n"], av=-3.0, rime=1.0, syl=12, nas=1.0)
+    # jian4
+    add(40, V["i"], syl=13)
+    add(8, V["i"], af=-38.0, nc=3800.0, nbw=0.7, syl=13)
+    add(45, V["i"], af=-42.0, nc=4200.0, nbw=0.5, syl=13)
+    add(40, [280.0, 2200.0, 2950.0], av=-1.0, rime=1.0, syl=13)
+    add(100, [580.0, 1800.0, 2550.0], [560.0, 1850.0, 2550.0], av=0.0, rime=1.0, syl=13)
+    add(50, V["n"], av=-4.0, rime=1.0, syl=13, nas=1.0)
+    # ri4
+    add(70, [330.0, 1450.0, 1700.0], av=-8.0, af=-52.0, nc=3000.0, nbw=0.6, rime=1.0, syl=14)
+    add(180, [400.0, 1450.0, 1800.0], [400.0, 1450.0, 1850.0], av=-1.0, rime=1.0, syl=14)
+    add(50, [400.0, 1450.0, 1850.0], av=-8.0, rime=1.0, syl=14)
+    add(40, [400.0, 1450.0, 1850.0], av=-16.0, rime=1.0, syl=14)
+    add(380, [400.0, 1450.0, 1850.0])
+
+    gains = [0.0, -2.0, -1.0, -3.0, 0.0, 0.0, -2.0, 0.0, -1.0, -1.0, -2.0, 0.0, -1.0, 0.0, -1.0]
+    tones = [[5, 4.5, 2], [4.5, 4, 2], [3, 2.7, 4.6], [2, 1.3, 1.2], [4.8, 4.8, 4.8],
+             [5, 4, 1.5], [1.8, 1.5, 1.3], [5, 4.4, 2], [4.5, 4.5, 4.4], [2.2, 1.4, 1.3],
+             [2.8, 2.8, 4.6], [4.8, 4.8, 4.8], [3, 2.8, 4.6], [5, 4.3, 2], [4.6, 3.8, 1]]
+
+    F1l = []
+    F2l = []
+    F3l = []
+    AVl = []
+    AHl = []
+    AFl = []
+    NCl = []
+    NBl = []
+    RMl = []
+    SYl = []
+    NSl = []
+    for s in segs:
+        n = s["n"]
+        if n > 1:
+            w = np.linspace(0.0, 1.0, n)
+        else:
+            w = np.zeros(1)
+        fa = s["fa"]
+        fb = s["fb"]
+        F1l.extend(list(fa[0] + (fb[0] - fa[0]) * w))
+        F2l.extend(list(fa[1] + (fb[1] - fa[1]) * w))
+        F3l.extend(list(fa[2] + (fb[2] - fa[2]) * w))
+        g = 0.0
+        if s["syl"] >= 0:
+            g = gains[s["syl"]]
+        av = s["av"] + g if s["av"] > -100 else -120.0
+        AVl.extend([av] * n)
+        AHl.extend([s["ah"] + g if s["ah"] > -100 else -120.0] * n)
+        AFl.extend([s["af"] + g if s["af"] > -100 else -120.0] * n)
+        NCl.extend([s["nc"]] * n)
+        NBl.extend([s["nbw"]] * n)
+        RMl.extend([s["rime"]] * n)
+        SYl.extend([float(s["syl"])] * n)
+        NSl.extend([s["nas"]] * n)
+
+    T = len(AVl)
+
+    def smooth(x, n):
+        if n <= 1:
+            return x
+        k = np.hanning(n + 2)[1:-1]
+        k = k / k.sum()
+        p = n // 2
+        xp = np.pad(x, (p, n - 1 - p), mode="edge")
+        return np.convolve(xp, k, mode="valid")
+
+    F1 = smooth(np.array(F1l), 9)
+    F2 = smooth(np.array(F2l), 9)
+    F3 = smooth(np.array(F3l), 9)
+    NS = smooth(np.array(NSl), 3)
+    avlin = smooth(np.power(10.0, np.array(AVl) / 20.0), 5)
+    ahlin = smooth(np.power(10.0, np.array(AHl) / 20.0), 3)
+    aflin = smooth(np.power(10.0, np.array(AFl) / 20.0), 3)
+    AVd = 20.0 * np.log10(avlin + 1e-7)
+    AHd = 20.0 * np.log10(ahlin + 1e-7)
+    AFd = 20.0 * np.log10(aflin + 1e-7)
+    NC = np.array(NCl)
+    NB = np.array(NBl)
+    RM = np.array(RMl)
+    SY = np.array(SYl)
+
+    lev = np.zeros(T)
+    known = np.zeros(T)
+    for si in range(15):
+        idx = np.flatnonzero(np.logical_and(RM > 0.5, np.abs(SY - si) < 0.1))
+        if idx.size == 0:
+            continue
+        pts = tones[si]
+        x = np.linspace(0.0, idx.size - 1.0, len(pts))
+        lev[idx] = np.interp(np.arange(idx.size), x, np.array(pts, dtype=float))
+        known[idx] = 1.0
+    kidx = np.flatnonzero(known > 0.5)
+    levall = np.interp(np.arange(T), kidx, lev[kidx])
+    f0 = 85.0 * np.exp2((levall - 1.0) / 4.0) * (1.0 - 0.08 * np.arange(T) / T)
+    f0 = smooth(f0, 9)
+
+    f = (np.arange(513) * fs / 1024.0)[:, np.newaxis]
+    fsafe = np.maximum(f, 20.0)
+
+    def res_db(F, B):
+        Fm = np.asarray(F, dtype=float)
+        Bm = np.asarray(B, dtype=float)
+        if Fm.ndim > 0:
+            Fm = Fm[np.newaxis, :]
+        if Bm.ndim > 0:
+            Bm = Bm[np.newaxis, :]
+        hb = Bm / 2.0
+        num = Fm ** 2 + hb ** 2
+        den = np.sqrt(((f - Fm) ** 2 + hb ** 2) * ((f + Fm) ** 2 + hb ** 2))
+        return 20.0 * np.log10(num / den)
+
+    B1 = 90.0 + 40.0 * NS
+    env = res_db(F1, B1) + res_db(F2, 110.0) + res_db(F3, 170.0) + res_db(3400.0, 250.0) + res_db(4300.0, 350.0)
+    tilt = -6.0 * np.log2(1.0 + f / 200.0)
+    hp = 10.0 * np.log10(f ** 2 / (f ** 2 + 120.0 ** 2) + 1e-12)
+    env = env + tilt + hp - 26.0
+    nasx = -16.0 * NS[np.newaxis, :] * np.clip((f - 400.0) / 1200.0, 0.0, 1.0)
+    hfroll = -6.0 * np.clip((f - 4000.0) / 1000.0, 0.0, 4.0)
+
+    ii = np.arange(513)[:, np.newaxis] * 1.0
+    tt = np.arange(T)[np.newaxis, :] * 1.0
+    sv = np.sin(ii * 12.9898 + tt * 78.233 + ii * tt * 0.0137) * 43758.5453
+    u = sv - np.floor(sv)
+    u = 0.001 + 0.998 * u
+    rnd = np.sqrt(-2.0 * np.log(u)) * 0.8
+
+    f0m = f0[np.newaxis, :]
+    h = np.maximum(1.0, np.round(f / f0m))
+    d = f - h * f0m
+    dd = np.abs(np.gradient(f0)) * 6.0
+    sig = np.sqrt(30.0 ** 2 + (0.5 * h * dd[np.newaxis, :]) ** 2)
+    comb = np.exp(-0.5 * (d / sig) ** 2)
+
+    Vmag = np.power(10.0, (AVd[np.newaxis, :] + env + nasx + hfroll) / 20.0) * (comb + 0.015 * rnd)
+    aspx = -12.0 * np.clip((900.0 - f) / 700.0, 0.0, 1.0)
+    Hmag = np.power(10.0, (AHd[np.newaxis, :] + env + aspx) / 20.0) * rnd
+    hpmask = np.clip((f - 1000.0) / 2000.0, 0.0, 1.0)
+    Brmag = np.power(10.0, (AVd[np.newaxis, :] - 40.0 + env + nasx) / 20.0) * rnd * hpmask
+    lb = np.log2(fsafe / NC[np.newaxis, :]) / NB[np.newaxis, :]
+    band = -0.5 * lb ** 2 * 8.686
+    Fmag = np.power(10.0, (AFd[np.newaxis, :] + band) / 20.0) * rnd
+
+    mag = Vmag + Hmag + Brmag + Fmag
+    db = 20.0 * np.log10(mag + 1e-9)
+    db = np.nan_to_num(db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    mx = db.max()
+    if mx > -6.0:
+        db = db - (mx + 6.0)
+    grid = np.full((513, T), -80.0)
+    grid = np.maximum(grid, db)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

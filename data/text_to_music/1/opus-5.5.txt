@@ -1,0 +1,115 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    hop = 64
+    T = 2501
+    dt = hop / sr
+    k = np.arange(513)
+    fk = k * sr / nfft
+    t = np.arange(T) * dt
+
+    def hz(m):
+        return 440.0 * 2.0 ** ((m - 69) / 12.0)
+
+    xn = np.sin(k[:, None] * 12.9898 + np.arange(T)[None, :] * 78.233) * 43758.5453
+    N = xn - np.floor(xn)
+
+    pad = np.zeros((513, T))
+    arp = np.zeros((513, T))
+    bass = np.zeros((513, T))
+    perc = np.zeros((513, T))
+
+    def add_tone(layer, f0, start, dur, amp, hfun, att, dec, rel, bw=18.0):
+        i0 = int(np.ceil(start / dt))
+        i1 = min(T, int((start + dur + rel * 5) / dt) + 1)
+        if i0 >= T or i1 <= i0:
+            return
+        tt = t[i0:i1] - start
+        env = np.minimum(tt / att, 1.0) * np.exp(-tt / dec)
+        after = tt > dur
+        env = np.where(after, env * np.exp(-(tt - dur) / rel), env)
+        spec = np.zeros(513)
+        h = 1
+        while h * f0 < 7800:
+            a = hfun(h, f0)
+            if a > 1e-4:
+                spec += a * np.exp(-0.5 * ((fk - h * f0) / bw) ** 2)
+            h += 1
+        layer[:, i0:i1] += amp * np.outer(spec, env)
+
+    saw = lambda h, f0: (1.0 / h) * np.exp(-h * f0 / 2500.0)
+    padh = lambda h, f0: (1.0 / h) * np.exp(-h * f0 / 1200.0)
+    sq = lambda h, f0: ((1.0 / h) if h % 2 == 1 else 0.08 / h) * np.exp(-h * f0 / 1800.0)
+
+    t0 = 0.5
+    beat = 0.5
+    bar = 4 * beat
+    chords = [[57, 60, 64], [53, 57, 60], [55, 60, 64], [55, 59, 62]]
+    roots = [45, 41, 48, 43]
+
+    for b in range(4):
+        bs = t0 + b * bar
+        ch = chords[b]
+        # pad loop
+        for m in ch:
+            add_tone(pad, hz(m), bs, bar - 0.05, 0.12, padh, 0.35, 12.0, 0.35, bw=22.0)
+            add_tone(pad, hz(m) * 1.006, bs, bar - 0.05, 0.06, padh, 0.5, 12.0, 0.35, bw=22.0)
+        # arp loop
+        tones = [m + 12 for m in ch] + [m + 24 for m in ch]
+        pat = [0, 1, 2, 3, 4, 3, 2, 1] if b < 2 else [0, 2, 4, 5, 3, 1, 4, 2]
+        for s in range(16):
+            m = tones[pat[s % 8]]
+            acc = 1.0 if s % 4 == 0 else 0.7
+            add_tone(arp, hz(m), bs + s * beat / 4, 0.09, 0.35 * acc, saw, 0.005, 0.15, 0.04)
+        # bass loop
+        if b >= 1:
+            bp = [0, 0, 12, 0, 0, 12, 0, 12]
+            for s in range(8):
+                add_tone(bass, hz(roots[b] + bp[s]), bs + s * beat / 2, 0.2, 0.4, sq, 0.008, 0.3, 0.04)
+        # drums
+        for q in range(4):
+            st = bs + q * beat
+            if b >= 1 and q in (0, 2):
+                i0 = int(np.ceil(st / dt))
+                for i in range(i0, min(T, i0 + 60)):
+                    tt = t[i] - st
+                    f = 48.0 + 110.0 * np.exp(-tt / 0.03)
+                    a = 0.7 * np.exp(-tt / 0.13)
+                    perc[:, i] += a * (np.exp(-0.5 * ((fk - f) / 16.0) ** 2)
+                                       + 0.15 * np.exp(-0.5 * ((fk - 2 * f) / 20.0) ** 2))
+                    if tt < 0.012:
+                        perc[:, i] += 0.08 * np.exp(-fk / 3000.0) * N[:, i]
+            if q in (1, 3):
+                i0 = int(np.ceil(st / dt))
+                shape = np.exp(-0.5 * (np.log((fk + 50) / 1600.0) / 0.65) ** 2)
+                for i in range(i0, min(T, i0 + 70)):
+                    tt = t[i] - st
+                    e = 0.0
+                    for d in (0.0, 0.011, 0.022):
+                        if tt >= d:
+                            e += (0.6 if d < 0.02 else 1.0) * np.exp(-(tt - d) / (0.006 if d < 0.02 else 0.07))
+                    perc[:, i] += 0.45 * e * shape * (0.35 + 0.65 * N[:, i])
+            if b >= 2:
+                hs = st + beat / 2
+                i0 = int(np.ceil(hs / dt))
+                hshape = 1.0 / (1.0 + (6500.0 / (fk + 1.0)) ** 4)
+                for i in range(i0, min(T, i0 + 15)):
+                    tt = t[i] - hs
+                    perc[:, i] += 0.14 * np.exp(-tt / 0.025) * hshape * (0.3 + 0.7 * N[:, i])
+
+    # experimental filter sweep on arp loop
+    fc = 500.0 + 3000.0 * (0.5 + 0.5 * np.sin(2 * np.pi * (t - t0) / 4.0 - np.pi / 2))
+    mask = 1.0 / np.sqrt(1.0 + (fk[:, None] / fc[None, :]) ** 4)
+    reso = 0.6 * np.exp(-0.5 * ((fk[:, None] - fc[None, :]) / (0.15 * fc[None, :])) ** 2)
+    arp = arp * (mask + reso)
+
+    # gentle fade out at the end
+    fade = np.clip((9.4 - t) / 0.9, 0.0, 1.0)
+    fade = np.where(t < 8.5, 1.0, fade)
+    A = (pad + arp + bass + perc) * fade[None, :]
+
+    dB = 20.0 * np.log10(np.maximum(A, 1e-4))
+    dB = np.clip(dB, -80.0, 0.0)
+    dB[:, t < 0.45] = -80.0
+    dB[:, t > 9.6] = -80.0
+    return dB.astype(np.float64)

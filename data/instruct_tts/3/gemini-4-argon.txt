@@ -1,0 +1,502 @@
+```python
+def draw():
+    T = 1125
+    F = 513
+    freqs = np.arange(F, dtype=np.float64)[:, None] * 15.625
+
+    f0 = np.full(T, 128.0, dtype=np.float64)
+    voicing = np.zeros(T, dtype=np.float64)
+    nasality = np.zeros(T, dtype=np.float64)
+    f1 = np.full(T, 450.0, dtype=np.float64)
+    f2 = np.full(T, 1450.0, dtype=np.float64)
+    f3 = np.full(T, 2500.0, dtype=np.float64)
+    b1 = np.full(T, 95.0, dtype=np.float64)
+    b2 = np.full(T, 130.0, dtype=np.float64)
+    b3 = np.full(T, 180.0, dtype=np.float64)
+    noise_amp = np.zeros(T, dtype=np.float64)
+    nf1 = np.full(T, 2000.0, dtype=np.float64)
+    nb1 = np.full(T, 600.0, dtype=np.float64)
+    ng1 = np.full(T, 0.8, dtype=np.float64)
+    nf2 = np.full(T, 3400.0, dtype=np.float64)
+    nb2 = np.full(T, 800.0, dtype=np.float64)
+    ng2 = np.full(T, 0.6, dtype=np.float64)
+
+    def interp3(n, v0, v1, v2, p_mid=0.45):
+        if n <= 1:
+            return np.full(n, v1, dtype=np.float64)
+        u = np.linspace(0.0, 1.0, n)
+        out = np.empty(n, dtype=np.float64)
+        m1 = u <= p_mid
+        out[m1] = v0 + (v1 - v0) * (u[m1] / max(p_mid, 1e-6))
+        m2 = ~m1
+        out[m2] = v1 + (v2 - v1) * ((u[m2] - p_mid) / max(1.0 - p_mid, 1e-6))
+        return out
+
+    def set_voiced_env(s, e, amp_scale=1.0, att=3, rel=4):
+        n = e - s
+        if n <= 0:
+            return
+        env = np.ones(n, dtype=np.float64)
+        if att > 0 and n > att:
+            env[:att] = np.linspace(0.25, 1.0, att)
+        if rel > 0 and n > rel:
+            env[-rel:] = np.linspace(1.0, 0.25, rel)
+        voicing[s:e] = env * amp_scale
+
+    def add_obstruent(cur, n_clos, n_rel, f1_loc, f2_loc, f3_loc,
+                      c_nf1, c_nb1, c_ng1, c_nf2, c_nb2, c_ng2, c_amp,
+                      p_f0, voice_bar=0.0):
+        s = cur
+        e_clos = s + n_clos
+        e_rel = e_clos + n_rel
+        f1[s:e_rel] = f1_loc
+        f2[s:e_rel] = f2_loc
+        f3[s:e_rel] = f3_loc
+        f0[s:e_rel] = p_f0
+        if n_clos > 0 and voice_bar > 0.0:
+            voicing[s:e_clos] = voice_bar
+            b1[s:e_clos] = 140.0
+            b2[s:e_clos] = 300.0
+        if n_rel > 0:
+            u = np.linspace(0.0, 1.0, n_rel)
+            env = np.sin(np.pi * np.power(u, 0.65))
+            if n_clos > 0:
+                env[0] = max(env[0], 0.85)
+            noise_amp[e_clos:e_rel] = c_amp * env
+            nf1[e_clos:e_rel] = c_nf1
+            nb1[e_clos:e_rel] = c_nb1
+            ng1[e_clos:e_rel] = c_ng1
+            nf2[e_clos:e_rel] = c_nf2
+            nb2[e_clos:e_rel] = c_nb2
+            ng2[e_clos:e_rel] = c_ng2
+        return e_rel
+
+    cur = 45
+
+    # === Clause 1: 等你真觉得累了 ===
+    # 1. 等 (déng - Tone 2 sandhi)
+    cur = add_obstruent(cur, 5, 4, 410.0, 1520.0, 2550.0,
+                        1900.0, 600.0, 0.85, 3450.0, 900.0, 0.70, 0.22,
+                        122.0, voice_bar=0.03)
+    s_v = cur
+    n_v, n_c = 23, 20
+    f1[cur:cur + n_v] = interp3(n_v, 420.0, 510.0, 450.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1520.0, 1350.0, 1140.0, 0.50)
+    f3[cur:cur + n_v] = interp3(n_v, 2550.0, 2450.0, 2350.0, 0.50)
+    cur += n_v
+    f1[cur:cur + n_c] = np.linspace(450.0, 295.0, n_c)
+    f2[cur:cur + n_c] = np.linspace(1140.0, 1020.0, n_c)
+    f3[cur:cur + n_c] = np.linspace(2350.0, 2300.0, n_c)
+    nasality[cur:cur + n_c] = np.linspace(0.2, 0.88, n_c)
+    cur += n_c
+    f0[s_v:cur] = interp3(cur - s_v, 120.0, 114.0, 144.0, 0.30)
+    set_voiced_env(s_v, cur, 1.0, att=3, rel=2)
+
+    # 2. 你 (nǐ - Tone 3)
+    s_v = cur
+    n_i, n_v = 14, 34
+    f1[cur:cur + n_i] = 275.0
+    f2[cur:cur + n_i] = 1550.0
+    f3[cur:cur + n_i] = 2500.0
+    nasality[cur:cur + n_i] = 0.85
+    cur += n_i
+    f1[cur:cur + n_v] = interp3(n_v, 300.0, 280.0, 290.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1950.0, 2160.0, 2100.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2680.0, 2850.0, 2760.0, 0.45)
+    cur += n_v
+    f0[s_v:cur] = interp3(cur - s_v, 134.0, 98.0, 103.0, 0.65)
+    set_voiced_env(s_v, cur, 0.96, att=2, rel=3)
+    voicing[s_v:s_v + n_i] *= 0.76
+
+    # 3. 真 (zhēn - Tone 1)
+    cur = add_obstruent(cur, 5, 11, 420.0, 1500.0, 2150.0,
+                        2100.0, 550.0, 1.00, 3200.0, 750.0, 0.65, 0.30,
+                        154.0, voice_bar=0.02)
+    s_v = cur
+    n_v, n_c = 22, 18
+    f1[cur:cur + n_v] = interp3(n_v, 420.0, 485.0, 430.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1500.0, 1440.0, 1500.0, 0.50)
+    f3[cur:cur + n_v] = interp3(n_v, 2150.0, 2420.0, 2480.0, 0.45)
+    cur += n_v
+    f1[cur:cur + n_c] = np.linspace(430.0, 290.0, n_c)
+    f2[cur:cur + n_c] = np.linspace(1500.0, 1580.0, n_c)
+    f3[cur:cur + n_c] = np.linspace(2480.0, 2520.0, n_c)
+    nasality[cur:cur + n_c] = np.linspace(0.2, 0.85, n_c)
+    cur += n_c
+    f0[s_v:cur] = interp3(cur - s_v, 154.0, 153.0, 152.0, 0.50)
+    set_voiced_env(s_v, cur, 1.02, att=3, rel=3)
+
+    # 4. 觉 (jué - Tone 2)
+    cur = add_obstruent(cur, 5, 10, 295.0, 1920.0, 2350.0,
+                        3300.0, 650.0, 1.00, 4500.0, 900.0, 0.75, 0.28,
+                        122.0, voice_bar=0.02)
+    s_v = cur
+    n_v = 35
+    f1[cur:cur + n_v] = interp3(n_v, 295.0, 380.0, 455.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1920.0, 1880.0, 1800.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2350.0, 2460.0, 2550.0, 0.45)
+    cur += n_v
+    f0[s_v:cur] = interp3(n_v, 120.0, 132.0, 156.0, 0.40)
+    set_voiced_env(s_v, cur, 1.0, att=3, rel=3)
+
+    # 5. 得 (de - Neutral tone)
+    cur = add_obstruent(cur, 4, 3, 430.0, 1620.0, 2500.0,
+                        1850.0, 600.0, 0.80, 3300.0, 900.0, 0.60, 0.16,
+                        136.0, voice_bar=0.04)
+    s_v = cur
+    n_v = 25
+    f1[cur:cur + n_v] = interp3(n_v, 430.0, 485.0, 460.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1620.0, 1380.0, 1320.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2500.0, 2450.0, 2430.0, 0.50)
+    cur += n_v
+    f0[s_v:cur] = np.linspace(136.0, 114.0, n_v)
+    set_voiced_env(s_v, cur, 0.78, att=2, rel=2)
+
+    # 6. 累 (lèi - Tone 4)
+    s_v = cur
+    n_l, n_v = 13, 41
+    f1[cur:cur + n_l] = 330.0
+    f2[cur:cur + n_l] = 1180.0
+    f3[cur:cur + n_l] = 2620.0
+    nasality[cur:cur + n_l] = 0.18
+    cur += n_l
+    f1[cur:cur + n_v] = interp3(n_v, 475.0, 385.0, 295.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1750.0, 1980.0, 2140.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2550.0, 2700.0, 2820.0, 0.45)
+    cur += n_v
+    f0[s_v:cur] = interp3(cur - s_v, 142.0, 165.0, 102.0, 0.25)
+    set_voiced_env(s_v, cur, 1.06, att=2, rel=2)
+    voicing[s_v:s_v + n_l] *= 0.80
+
+    # 7. 了 (le - Neutral tone)
+    s_v = cur
+    n_l, n_v = 10, 26
+    f1[cur:cur + n_l] = 330.0
+    f2[cur:cur + n_l] = 1220.0
+    f3[cur:cur + n_l] = 2580.0
+    nasality[cur:cur + n_l] = 0.18
+    cur += n_l
+    f1[cur:cur + n_v] = interp3(n_v, 460.0, 495.0, 470.0, 0.40)
+    f2[cur:cur + n_v] = interp3(n_v, 1420.0, 1340.0, 1300.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2450.0, 2420.0, 2400.0, 0.50)
+    cur += n_v
+    f0[s_v:cur] = np.linspace(102.0, 92.0, cur - s_v)
+    set_voiced_env(s_v, cur, 0.72, att=2, rel=7)
+    voicing[s_v:s_v + n_l] *= 0.78
+
+    # Comma Pause 1
+    cur += 34
+
+    # === Clause 2: 你就身体会出问题 ===
+    # 8. 你 (nǐ - Tone 3)
+    s_v = cur
+    n_i, n_v = 13, 31
+    f1[cur:cur + n_i] = 275.0
+    f2[cur:cur + n_i] = 1550.0
+    f3[cur:cur + n_i] = 2500.0
+    nasality[cur:cur + n_i] = 0.85
+    cur += n_i
+    f1[cur:cur + n_v] = interp3(n_v, 295.0, 280.0, 290.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1980.0, 2160.0, 2120.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2700.0, 2850.0, 2800.0, 0.45)
+    cur += n_v
+    f0[s_v:cur] = interp3(cur - s_v, 126.0, 98.0, 104.0, 0.65)
+    set_voiced_env(s_v, cur, 0.96, att=3, rel=3)
+    voicing[s_v:s_v + n_i] *= 0.76
+
+    # 9. 就 (jiù - Tone 4)
+    cur = add_obstruent(cur, 5, 10, 295.0, 2080.0, 2750.0,
+                        3300.0, 650.0, 1.00, 4500.0, 900.0, 0.75, 0.28,
+                        162.0, voice_bar=0.02)
+    s_v = cur
+    n_v = 37
+    f1[cur:cur + n_v] = interp3(n_v, 295.0, 415.0, 325.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 2080.0, 1350.0, 820.0, 0.50)
+    f3[cur:cur + n_v] = interp3(n_v, 2750.0, 2420.0, 2300.0, 0.50)
+    cur += n_v
+    f0[s_v:cur] = interp3(n_v, 162.0, 134.0, 105.0, 0.45)
+    set_voiced_env(s_v, cur, 1.04, att=3, rel=3)
+
+    # 10. 身 (shēn - Tone 1)
+    cur = add_obstruent(cur, 0, 19, 430.0, 1500.0, 2150.0,
+                        2150.0, 550.0, 1.00, 3300.0, 750.0, 0.70, 0.34,
+                        152.0, voice_bar=0.0)
+    s_v = cur
+    n_v, n_c = 21, 18
+    f1[cur:cur + n_v] = interp3(n_v, 430.0, 480.0, 420.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1500.0, 1420.0, 1500.0, 0.50)
+    f3[cur:cur + n_v] = interp3(n_v, 2150.0, 2420.0, 2480.0, 0.45)
+    cur += n_v
+    f1[cur:cur + n_c] = np.linspace(420.0, 290.0, n_c)
+    f2[cur:cur + n_c] = np.linspace(1500.0, 1580.0, n_c)
+    f3[cur:cur + n_c] = np.linspace(2480.0, 2520.0, n_c)
+    nasality[cur:cur + n_c] = np.linspace(0.2, 0.85, n_c)
+    cur += n_c
+    f0[s_v:cur] = interp3(cur - s_v, 152.0, 153.0, 152.0, 0.50)
+    set_voiced_env(s_v, cur, 1.02, att=3, rel=3)
+
+    # 11. 体 (tǐ - Tone 3)
+    cur = add_obstruent(cur, 6, 15, 300.0, 2050.0, 2750.0,
+                        2100.0, 650.0, 0.85, 3500.0, 950.0, 0.85, 0.30,
+                        126.0, voice_bar=0.0)
+    s_v = cur
+    n_v = 33
+    f1[cur:cur + n_v] = interp3(n_v, 300.0, 280.0, 290.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 2050.0, 2170.0, 2080.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2750.0, 2860.0, 2750.0, 0.45)
+    cur += n_v
+    f0[s_v:cur] = interp3(n_v, 124.0, 96.0, 104.0, 0.65)
+    set_voiced_env(s_v, cur, 0.96, att=3, rel=3)
+
+    # 12. 会 (huì - Tone 4)
+    cur = add_obstruent(cur, 0, 16, 330.0, 800.0, 2300.0,
+                        1050.0, 400.0, 0.95, 2450.0, 650.0, 0.65, 0.27,
+                        160.0, voice_bar=0.0)
+    s_v = cur
+    n_v = 38
+    f1[cur:cur + n_v] = interp3(n_v, 330.0, 445.0, 305.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 800.0, 1620.0, 2060.0, 0.50)
+    f3[cur:cur + n_v] = interp3(n_v, 2300.0, 2520.0, 2750.0, 0.50)
+    cur += n_v
+    f0[s_v:cur] = interp3(n_v, 160.0, 132.0, 105.0, 0.45)
+    set_voiced_env(s_v, cur, 1.04, att=3, rel=3)
+
+    # 13. 出 (chū - Tone 1)
+    cur = add_obstruent(cur, 5, 18, 330.0, 950.0, 2250.0,
+                        1850.0, 500.0, 1.00, 2950.0, 750.0, 0.75, 0.35,
+                        153.0, voice_bar=0.0)
+    s_v = cur
+    n_v = 35
+    f1[cur:cur + n_v] = interp3(n_v, 330.0, 310.0, 315.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 950.0, 780.0, 760.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2250.0, 2300.0, 2300.0, 0.45)
+    cur += n_v
+    f0[s_v:cur] = interp3(n_v, 152.0, 154.0, 152.0, 0.50)
+    set_voiced_env(s_v, cur, 1.0, att=3, rel=2)
+
+    # 14. 问 (wèn - Tone 4)
+    s_v = cur
+    n_w, n_v, n_c = 12, 20, 18
+    f1[cur:cur + n_w] = np.linspace(305.0, 360.0, n_w)
+    f2[cur:cur + n_w] = np.linspace(720.0, 1050.0, n_w)
+    f3[cur:cur + n_w] = np.linspace(2250.0, 2350.0, n_w)
+    cur += n_w
+    f1[cur:cur + n_v] = interp3(n_v, 360.0, 475.0, 420.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1050.0, 1350.0, 1480.0, 0.50)
+    f3[cur:cur + n_v] = interp3(n_v, 2350.0, 2450.0, 2480.0, 0.50)
+    cur += n_v
+    f1[cur:cur + n_c] = np.linspace(420.0, 290.0, n_c)
+    f2[cur:cur + n_c] = np.linspace(1480.0, 1550.0, n_c)
+    f3[cur:cur + n_c] = np.linspace(2480.0, 2500.0, n_c)
+    nasality[cur:cur + n_c] = np.linspace(0.2, 0.85, n_c)
+    cur += n_c
+    f0[s_v:cur] = interp3(cur - s_v, 150.0, 162.0, 100.0, 0.25)
+    set_voiced_env(s_v, cur, 1.02, att=2, rel=3)
+    voicing[s_v:s_v + n_w] *= 0.82
+
+    # 15. 题 (tí - Tone 2)
+    cur = add_obstruent(cur, 6, 14, 305.0, 2050.0, 2750.0,
+                        2100.0, 650.0, 0.85, 3500.0, 950.0, 0.85, 0.29,
+                        112.0, voice_bar=0.0)
+    s_v = cur
+    n_v = 36
+    f1[cur:cur + n_v] = interp3(n_v, 305.0, 280.0, 285.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 2050.0, 2170.0, 2150.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2750.0, 2860.0, 2840.0, 0.45)
+    cur += n_v
+    f0[s_v:cur] = interp3(n_v, 110.0, 126.0, 148.0, 0.45)
+    set_voiced_env(s_v, cur, 0.98, att=3, rel=6)
+
+    # Comma Pause 2
+    cur += 34
+
+    # === Clause 3: 你明白吗？ (Question with raised final pitch) ===
+    # 16. 你 (nǐ - Tone 3)
+    s_v = cur
+    n_i, n_v = 13, 31
+    f1[cur:cur + n_i] = 275.0
+    f2[cur:cur + n_i] = 1550.0
+    f3[cur:cur + n_i] = 2500.0
+    nasality[cur:cur + n_i] = 0.85
+    cur += n_i
+    f1[cur:cur + n_v] = interp3(n_v, 295.0, 280.0, 290.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1980.0, 2160.0, 2100.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2700.0, 2850.0, 2780.0, 0.45)
+    cur += n_v
+    f0[s_v:cur] = interp3(cur - s_v, 130.0, 106.0, 118.0, 0.60)
+    set_voiced_env(s_v, cur, 0.98, att=3, rel=2)
+    voicing[s_v:s_v + n_i] *= 0.76
+
+    # 17. 明 (míng - Tone 2)
+    s_v = cur
+    n_m, n_v, n_c = 14, 20, 20
+    f1[cur:cur + n_m] = 270.0
+    f2[cur:cur + n_m] = 1100.0
+    f3[cur:cur + n_m] = 2350.0
+    nasality[cur:cur + n_m] = 0.88
+    cur += n_m
+    f1[cur:cur + n_v] = interp3(n_v, 290.0, 285.0, 330.0, 0.45)
+    f2[cur:cur + n_v] = interp3(n_v, 1850.0, 2140.0, 1850.0, 0.45)
+    f3[cur:cur + n_v] = interp3(n_v, 2600.0, 2800.0, 2550.0, 0.45)
+    cur += n_v
+    f1[cur:cur + n_c] = np.linspace(330.0, 300.0, n_c)
+    f2[cur:cur + n_c] = np.linspace(1850.0, 1200.0, n_c)
+    f3[cur:cur + n_c] = np.linspace(2550.0, 2350.0, n_c)
+    nasality[cur:cur + n_c] = np.linspace(0.25, 0.85, n_c)
+    cur += n_c
+    f0[s_v:cur] = interp3(cur - s_v, 120.0, 140.0, 164.0, 0.45)
+    set_voiced_env(s_v, cur, 1.0, att=2, rel=2)
+    voicing[s_v:s_v + n_m] *= 0.78
+
+    # 18. 白 (bái - Rising into question)
+    cur = add_obstruent(cur, 5, 3, 520.0, 1180.0, 2420.0,
+                        850.0, 450.0, 0.90, 1700.0, 650.0, 0.60, 0.20,
+                        156.0, voice_bar=0.04)
+    s_v = cur
+    n_v = 44
+    f1[cur:cur + n_v] = interp3(n_v, 520.0, 730.0, 320.0, 0.42)
+    f2[cur:cur + n_v] = interp3(n_v, 1180.0, 1340.0, 2060.0, 0.42)
+    f3[cur:cur + n_v] = interp3(n_v, 2420.0, 2520.0, 2750.0, 0.45)
+    cur += n_v
+    f0[s_v:cur] = interp3(n_v, 154.0, 170.0, 192.0, 0.45)
+    set_voiced_env(s_v, cur, 1.08, att=2, rel=2)
+
+    # 19. 吗 (ma？ - Sentence-final question particle, raised pitch)
+    s_v = cur
+    n_m, n_v = 14, 44
+    f1[cur:cur + n_m] = 275.0
+    f2[cur:cur + n_m] = 1150.0
+    f3[cur:cur + n_m] = 2400.0
+    nasality[cur:cur + n_m] = 0.88
+    cur += n_m
+    f1[cur:cur + n_v] = interp3(n_v, 480.0, 700.0, 670.0, 0.35)
+    f2[cur:cur + n_v] = interp3(n_v, 1180.0, 1320.0, 1300.0, 0.35)
+    f3[cur:cur + n_v] = interp3(n_v, 2420.0, 2520.0, 2500.0, 0.40)
+    cur += n_v
+    f0[s_v:cur] = interp3(cur - s_v, 190.0, 214.0, 240.0, 0.45)
+    set_voiced_env(s_v, cur, 1.08, att=2, rel=8)
+    voicing[s_v:s_v + n_m] *= 0.78
+
+    # Smooth trajectories across syllable transitions
+    k5 = np.array([0.1, 0.2, 0.4, 0.2, 0.1], dtype=np.float64)
+    k3 = np.array([0.25, 0.5, 0.25], dtype=np.float64)
+
+    def smooth(arr, k):
+        pad = len(k) // 2
+        p = np.pad(arr, pad, mode='edge')
+        out = np.zeros_like(arr)
+        for i in range(len(k)):
+            out += k[i] * p[i:i + len(arr)]
+        return out
+
+    f0 = smooth(f0, k5)
+    f1 = smooth(f1, k5)
+    f2 = smooth(f2, k5)
+    f3 = smooth(f3, k5)
+    voicing = smooth(voicing, k3)
+    nasality = smooth(nasality, k3)
+
+    # Subtle physiological micro-vibrato on voiced pitch
+    t_sec = np.arange(T, dtype=np.float64) * 0.004
+    f0 = f0 * (1.0 + 0.0045 * np.sin(2.0 * np.pi * 5.4 * t_sec))
+
+    # Bandwidth adjustments for nasal coupling
+    b1_eff = b1 + 75.0 * nasality
+    b2_eff = b2 + 55.0 * nasality
+    b3_eff = b3 + 40.0 * nasality
+
+    # Construct vocal tract spectral envelope VT(f, t) of shape (513, T)
+    def lorentz(f_c, bw):
+        hbw2 = (0.5 * bw[None, :]) ** 2
+        return hbw2 / ((freqs - f_c[None, :]) ** 2 + hbw2) + hbw2 / ((freqs + f_c[None, :]) ** 2 + hbw2)
+
+    L1 = lorentz(f1, b1_eff)
+    L2 = lorentz(f2, b2_eff)
+    L3 = lorentz(f3, b3_eff)
+    L4 = lorentz(np.full(T, 3350.0), np.full(T, 220.0))
+    L5 = lorentz(np.full(T, 4350.0), np.full(T, 280.0))
+    LN = lorentz(np.full(T, 265.0), np.full(T, 75.0))
+
+    oral_att = 1.0 - 0.52 * nasality[None, :]
+    nas_zero = 1.0 - 0.55 * nasality[None, :] * np.exp(-((freqs - 1250.0) / 380.0) ** 2)
+
+    g0_base = 0.34 * np.power(125.0 / (freqs + 125.0), 0.55)
+    vt_parallel = (
+        g0_base
+        + 1.05 * L1 * (1.0 - 0.25 * nasality[None, :])
+        + 1.15 * L2 * oral_att
+        + 0.90 * L3 * oral_att
+        + 0.24 * L4 * oral_att
+        + 0.11 * L5 * oral_att
+        + 0.95 * nasality[None, :] * LN
+    )
+    vt_cascade = (1.0 + 0.45 * L1) * (1.0 + 0.38 * L2) * (1.0 + 0.25 * L3) * nas_zero
+    VT_env = vt_parallel * vt_cascade
+
+    # Construct harmonic source comb on (513, T)
+    df0 = np.zeros(T, dtype=np.float64)
+    df0[1:-1] = 0.5 * (f0[2:] - f0[:-2])
+
+    comb = np.zeros((F, T), dtype=np.float64)
+    k_idx = np.arange(F, dtype=np.float64)[:, None]
+    voiced_mask = voicing > 0.005
+
+    for h in range(1, 56):
+        fh = h * f0
+        kh = fh / 15.625
+        active = voiced_mask & (kh < 504.0)
+        if not np.any(active):
+            break
+        act_idx = np.where(active)[0]
+        kh_act = kh[act_idx]
+        df0_act = df0[act_idx]
+
+        k_min = max(0, int(np.floor(np.min(kh_act))) - 7)
+        k_max = min(F, int(np.ceil(np.max(kh_act))) + 8)
+        k_sub = k_idx[k_min:k_max]
+
+        bh = np.sqrt(1.0 + (0.11 * h * df0_act) ** 2)
+        dist2 = ((k_sub - kh_act[None, :]) / bh[None, :]) ** 2
+        lobe = np.exp(-0.112 * dist2) / np.sqrt(bh[None, :])
+
+        # Glottal source spectral tilt + H1/H2 modal shaping
+        tilt = (h ** -0.52) * np.power(1.0 + (fh[act_idx] / 1900.0) ** 2, -0.35)
+        if h == 1:
+            tilt *= 1.18
+        elif h == 2:
+            tilt *= 0.98
+
+        comb[k_min:k_max, act_idx] += lobe * tilt[None, :]
+
+    voiced_mag = 44.0 * voicing[None, :] * comb * VT_env
+
+    # Deterministic spectro-temporal noise texture matching 400-sample Hann STFT statistics
+    kk = np.arange(F, dtype=np.float64)[:, None]
+    tt = np.arange(T, dtype=np.float64)[None, :]
+    raw = (
+        np.sin(kk * 12.9898 + tt * 78.233 + kk * tt * 0.0713) * 43758.5453
+        + np.cos(kk * 26.719 + tt * 41.137 - kk * tt * 0.0391) * 19341.7319
+    )
+    u_rand = raw - np.floor(raw)
+    rayleigh = np.sqrt(-2.0 * np.log(np.clip(u_rand, 0.02, 0.995)))
+
+    # Smooth texture over 3 bins in frequency and 3 frames in time (window/hop correlation)
+    tex = np.pad(rayleigh, ((1, 1), (1, 1)), mode='edge')
+    tex = 0.25 * tex[:-2, :] + 0.50 * tex[1:-1, :] + 0.25 * tex[2:, :]
+    tex = 0.25 * tex[:, :-2] + 0.50 * tex[:, 1:-1] + 0.25 * tex[:, 2:]
+
+    # High-frequency breathiness in voiced regions
+    hp_breath = np.clip((freqs - 1500.0) / 2000.0, 0.0, 1.0)
+    breath_mag = 2.4 * voicing[None, :] * VT_env * hp_breath * tex
+
+    # Unvoiced obstruent noise (fricatives, affricates, aspiration, bursts)
+    LN1 = lorentz(nf1, nb1)
+    LN2 = lorentz(nf2, nb2)
+    hp_obs = np.clip((freqs - 350.0) / 500.0, 0.0, 1.0)
+    obs_env = (ng1[None, :] * LN1 + ng2[None, :] * LN2 + 0.28 * VT_env) * hp_obs
+    unvoiced_mag = 52.0 * noise_amp[None, :] * obs_env * tex
+
+    mag = np.sqrt(voiced_mag ** 2 + breath_mag ** 2 + unvoiced_mag ** 2) + 0.01
+    db = 20.0 * np.log10(mag / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(np.float64)
+```

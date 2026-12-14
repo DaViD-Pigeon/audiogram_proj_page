@@ -1,0 +1,109 @@
+def draw():
+    T = 920
+    grid = np.full((513, T), -80.0)
+    work = np.zeros_like(grid)
+    settings = dict()
+    settings["df"] = 16000.0 / 1024.0
+    def add_voiced(ts, te, f0s, f0e, f1s, f1e, f2s, f2e, f3s, f3e, gs, ge, bw1=75.0, bw2=105.0, bw3=155.0, a1=2.0, a2=1.25, a3=0.7, rolloff=4500.0):
+        n = te - ts
+        if n < 2:
+            return
+        df = settings["df"]
+        for i in range(n):
+            alpha = float(i) / float(n - 1)
+            f0 = f0s + (f0e - f0s) * alpha
+            f0 = f0 + 1.6 * np.sin(0.27 * float(ts + i))
+            f1 = f1s + (f1e - f1s) * alpha
+            f2 = f2s + (f2e - f2s) * alpha
+            f3 = f3s + (f3e - f3s) * alpha
+            g = gs + (ge - gs) * alpha
+            g = g * (1.0 + 0.07 * np.sin(0.11 * float(ts + i)))
+            tt = ts + i
+            if f0 < 75.0 or tt >= T:
+                continue
+            h = 1
+            maxh = int(7000.0 / f0)
+            if maxh > 70:
+                maxh = 70
+            while h <= maxh:
+                fr = f0 * float(h)
+                b = int(np.rint(fr / df))
+                if b > 4 and b < 508:
+                    env = 0.18
+                    d1 = fr - f1
+                    env = env + a1 * np.exp(-(d1 * d1) / (2.0 * bw1 * bw1))
+                    d2 = fr - f2
+                    env = env + a2 * np.exp(-(d2 * d2) / (2.0 * bw2 * bw2))
+                    d3 = fr - f3
+                    env = env + a3 * np.exp(-(d3 * d3) / (2.0 * bw3 * bw3))
+                    env = env * np.exp(-fr / rolloff)
+                    dec = np.exp(-0.007 * float(h))
+                    val = g * env * dec * 0.85
+                    work[b, tt] = work[b, tt] + val
+                    work[b - 1, tt] = work[b - 1, tt] + val * 0.42
+                    work[b + 1, tt] = work[b + 1, tt] + val * 0.42
+                    work[b - 2, tt] = work[b - 2, tt] + val * 0.12
+                    work[b + 2, tt] = work[b + 2, tt] + val * 0.12
+                h = h + 1
+    def add_noise(ts, te, flow, fhigh, cs, ce, ws, we, gs, ge):
+        n = te - ts
+        if n < 1:
+            return
+        df = settings["df"]
+        blo = int(np.floor(flow / df))
+        bhi = int(np.ceil(fhigh / df))
+        if blo < 0:
+            blo = 0
+        if bhi > 512:
+            bhi = 512
+        for i in range(n):
+            alpha = 0.0
+            if n > 1:
+                alpha = float(i) / float(n - 1)
+            g = gs + (ge - gs) * alpha
+            cen = cs + (ce - cs) * alpha
+            wid = ws + (we - ws) * alpha
+            if wid < 80.0:
+                wid = 80.0
+            tt = ts + i
+            if tt >= T:
+                continue
+            for b in range(blo, bhi):
+                fr = float(b) * df
+                dfr = fr - cen
+                sh = np.exp(-(dfr * dfr) / (2.0 * wid * wid))
+                fl1 = 0.45 + 0.55 * np.sin(float(b) * 0.38 + float(tt) * 0.27)
+                fl2 = 0.55 + 0.45 * np.cos(float(b) * 0.15 + float(tt) * 0.21)
+                val = g * sh * fl1 * fl2 * 1.35
+                work[b, tt] = work[b, tt] + val
+    add_noise(36, 40, 1500, 6200, 3300, 2900, 1800, 1500, 24.0, 16.0)
+    add_noise(40, 58, 800, 4600, 2500, 1900, 1300, 950, 10.0, 2.2)
+    add_voiced(50, 102, 166.0, 160.0, 790, 730, 1270, 1160, 2700, 2540, 36.0, 30.0)
+    add_voiced(98, 128, 155.0, 132.0, 680, 490, 1250, 1520, 2520, 2480, 15.0, 9.0)
+    add_noise(124, 154, 2800, 7800, 4900, 4500, 2000, 1650, 17.0, 12.0)
+    add_voiced(148, 202, 184.0, 112.0, 285, 340, 2320, 1850, 3280, 2950, 33.0, 21.0, bw1=52.0, bw2=85.0, bw3=130.0, a1=1.5, a2=2.7, a3=1.05, rolloff=5600.0)
+    add_voiced(198, 228, 114.0, 96.0, 270, 230, 1600, 1150, 2000, 1800, 15.0, 8.0, a1=1.9, a2=0.4, a3=0.12, rolloff=1500.0)
+    add_noise(242, 247, 950, 2900, 1550, 1750, 520, 680, 22.0, 14.0)
+    add_voiced(245, 310, 116.0, 172.0, 475, 515, 1260, 1400, 2450, 2600, 27.0, 34.0)
+    add_noise(305, 328, 650, 2500, 1350, 1550, 720, 580, 12.0, 6.0)
+    add_voiced(320, 382, 124.0, 166.0, 450, 485, 1200, 1340, 2350, 2500, 26.0, 31.0)
+    add_voiced(376, 430, 158.0, 98.0, 370, 490, 640, 860, 2050, 2250, 25.0, 16.0, bw2=75.0, a2=1.35)
+    add_voiced(424, 460, 98.0, 138.0, 510, 570, 880, 990, 2280, 2380, 17.0, 26.0, bw2=85.0)
+    add_voiced(455, 484, 134.0, 118.0, 500, 460, 1400, 1500, 2400, 2450, 12.0, 7.5)
+    add_voiced(479, 532, 120.0, 164.0, 410, 760, 720, 1180, 2180, 2520, 31.0, 37.0)
+    add_voiced(526, 554, 166.0, 158.0, 730, 510, 1200, 1320, 2480, 2150, 23.0, 12.0, a2=0.42, a3=0.15, rolloff=1600.0)
+    add_noise(554, 559, 2100, 6400, 3700, 4300, 1550, 1350, 23.0, 15.0)
+    add_noise(559, 578, 3100, 7600, 5100, 4700, 1750, 1500, 13.0, 8.0)
+    add_voiced(572, 634, 132.0, 180.0, 325, 700, 1980, 1300, 2850, 2520, 33.0, 40.0, a2=1.9, rolloff=5200.0)
+    add_voiced(628, 656, 178.0, 156.0, 670, 440, 1340, 1480, 2380, 2050, 21.0, 11.0, a2=0.38, a3=0.14, rolloff=1550.0)
+    add_noise(651, 679, 2650, 7700, 4600, 4200, 1850, 1550, 15.0, 10.5)
+    add_voiced(673, 738, 167.0, 159.0, 295, 780, 2180, 1170, 3120, 2580, 35.0, 28.0, a2=2.2, rolloff=5400.0)
+    add_voiced(732, 760, 157.0, 147.0, 390, 255, 1280, 1420, 2150, 1850, 15.0, 7.5, a2=0.32, a3=0.1, rolloff=1450.0)
+    add_noise(755, 780, 750, 5000, 1700, 2400, 1900, 1500, 11.0, 6.0)
+    add_voiced(774, 830, 146.0, 90.0, 700, 810, 1130, 1250, 2550, 2650, 27.0, 18.0)
+    add_voiced(824, 872, 90.0, 116.0, 790, 670, 1220, 1090, 2600, 2420, 18.0, 9.0)
+    small = 100.0 * np.power(10.0, -4.0)
+    mag = np.maximum(work, small)
+    db = 20.0 * np.log10(mag / 100.0)
+    grid[:, :] = np.clip(db, -80.0, 0.0)
+    return grid

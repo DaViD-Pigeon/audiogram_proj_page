@@ -1,0 +1,157 @@
+def draw():
+    sr = 16000.0
+    hop = 64
+    T = 1433
+    t = np.arange(T, dtype=float) * hop / sr
+    freqs = np.arange(513, dtype=float) * sr / 1024.0
+
+    notes = [
+        (69, 0.06, 0.762),
+        (67, 0.762, 1.25),
+        (67, 1.25, 1.51),
+        (64, 1.51, 1.76),
+        (65, 1.76, 2.249),
+        (64, 2.249, 2.97),
+        (62, 3.33, 3.844),
+        (65, 3.844, 4.254),
+        (67, 4.254, 4.644),
+        (69, 4.644, 4.905),
+        (62, 4.905, 5.63),
+    ]
+
+    def smooth(x, n):
+        w = np.hanning(n + 2)[1:-1]
+        w = w / np.sum(w)
+        return np.convolve(np.pad(x, (n // 2, n // 2), mode="edge"), w, mode="valid")
+
+    midi = np.full(T, 69.0)
+    act = np.zeros(T)
+    for p, a, b in notes:
+        midi[t >= a] = p
+        act[(t >= a) & (t < b)] = 1.0
+    midi = smooth(midi, 5)
+    act = smooth(act, 5)
+
+    vib = np.zeros(T)
+    for p, a, b in notes:
+        dur = b - a
+        if dur >= 0.38:
+            depth = 0.09 if dur < 0.6 else 0.13
+            ramp = np.clip((t - a - 0.14) / 0.16, 0.0, 1.0)
+            ramp = ramp * np.clip((b - t) / 0.06, 0.0, 1.0)
+            vib += depth * ramp * np.sin(2.0 * np.pi * 5.5 * (t - a))
+    midi = midi + vib + 0.012 * np.sin(2.0 * np.pi * 1.3 * t + 0.4)
+    midi = midi + 0.008 * np.sin(2.0 * np.pi * 6.3 * t + 1.1)
+    f0 = 440.0 * 2.0 ** ((midi - 69.0) / 12.0)
+
+    F1 = np.full(T, 500.0)
+    F2 = np.full(T, 1500.0)
+    F3 = np.full(T, 2600.0)
+    F4 = np.full(T, 3600.0)
+    voice = np.zeros(T)
+    tilt = np.full(T, 1.0)
+    nasal = np.zeros(T)
+    noise = {
+        "v": np.zeros(T),
+        "z": np.zeros(T),
+        "d": np.zeros(T),
+        "g": np.zeros(T),
+        "k": np.zeros(T),
+        "asp": np.zeros(T),
+    }
+
+    def put(a, b, f1, f2, f3, f4, v, ti, na, nz=None):
+        m = (t >= a) & (t < b)
+        F1[m] = f1
+        F2[m] = f2
+        F3[m] = f3
+        F4[m] = f4
+        voice[m] = v
+        tilt[m] = ti
+        nasal[m] = na
+        if nz is not None:
+            for name, value in nz.items():
+                noise[name][m] = value
+
+    put(0.06, 0.40, 300, 2500, 3200, 4100, 1.0, 0.8, 0.0)
+    put(0.40, 0.50, 320, 1500, 2600, 3800, 0.55, 1.2, 0.0, {"v": 0.012})
+    put(0.50, 0.66, 550, 1500, 2600, 3600, 0.9, 0.9, 0.0)
+    put(0.66, 0.762, 280, 1400, 2500, 3400, 0.55, 1.6, 1.0)
+
+    put(0.762, 0.83, 300, 650, 2400, 3400, 0.7, 1.0, 0.0)
+    put(0.83, 1.13, 650, 1900, 2700, 3700, 1.0, 0.85, 0.0)
+    put(1.13, 1.25, 280, 1400, 2500, 3400, 0.55, 1.6, 1.0)
+
+    put(1.25, 1.31, 350, 1500, 2600, 3600, 0.5, 1.2, 0.0, {"d": 0.008})
+    put(1.31, 1.51, 550, 1500, 2600, 3600, 0.9, 0.9, 0.0)
+
+    put(1.51, 1.60, 250, 1000, 2300, 3300, 0.6, 1.6, 1.0)
+    put(1.60, 1.64, 300, 2200, 3000, 3900, 0.9, 0.85, 0.0)
+    put(1.64, 1.76, 350, 850, 2500, 3400, 1.0, 0.9, 0.0)
+    put(1.76, 1.84, 350, 1800, 2700, 3700, 0.45, 1.2, 0.0, {"z": 0.035})
+    put(1.84, 2.17, 450, 2000, 2700, 3700, 1.0, 0.85, 0.0)
+    put(2.17, 2.215, 450, 2000, 2700, 3700, 0.0, 1.0, 0.0)
+    put(2.215, 2.249, 450, 2000, 2700, 3700, 0.0, 1.0, 0.0, {"k": 0.06, "asp": 0.015})
+    put(2.249, 2.70, 350, 1800, 2700, 3700, 0.42, 1.25, 0.0, {"z": 0.04})
+    put(2.70, 2.90, 350, 1800, 2700, 3700, 0.30, 1.3, 0.0, {"z": 0.025})
+    put(2.90, 2.97, 350, 1800, 2700, 3700, 0.12, 1.3, 0.0, {"z": 0.008})
+
+    put(3.33, 3.39, 300, 1200, 2400, 3400, 0.35, 1.5, 0.4)
+    put(3.39, 3.43, 500, 1300, 2500, 3500, 0.3, 1.3, 0.0, {"g": 0.06, "asp": 0.012})
+    put(3.43, 5.25, 600, 950, 2600, 3500, 1.0, 0.9, 0.0)
+    put(5.25, 5.63, 280, 1400, 2500, 3400, 0.6, 1.6, 1.0)
+
+    F1 = smooth(F1, 7)
+    F2 = smooth(F2, 7)
+    F3 = smooth(F3, 7)
+    F4 = smooth(F4, 7)
+    voice = smooth(voice, 3)
+    tilt = smooth(tilt, 5)
+    nasal = smooth(nasal, 5)
+    for name in noise:
+        noise[name] = smooth(noise[name], 3)
+
+    def lor(f, fc, bw):
+        return 1.0 / np.sqrt(1.0 + ((f - fc) / bw) ** 2)
+
+    mag = np.zeros((513, T))
+    trem = 1.0 + 0.04 * np.sin(2.0 * np.pi * 5.5 * t + 0.7)
+    for h in range(1, 29):
+        fh = h * f0
+        upper = 1.0 - 0.75 * nasal
+        env = 0.12 + lor(fh, F1, 90.0)
+        env += upper * (
+            0.75 * lor(fh, F2, 130.0)
+            + 0.50 * lor(fh, F3, 180.0)
+            + 0.30 * lor(fh, F4, 250.0)
+        )
+        source = h ** (-tilt)
+        amp = 0.14 * voice * act * trem * source * env
+        amp *= 1.0 + 0.06 * np.sin(2.0 * np.pi * (1.1 + 0.17 * h) * t + 0.9 * h)
+        amp[fh > 7900.0] = 0.0
+        sigma = 0.9 + 0.035 * h
+        line = np.exp(-0.5 * ((freqs[:, None] - fh[None, :]) / sigma) ** 2)
+        mag += line * amp[None, :]
+
+    def band(f, center, width):
+        return np.exp(-0.5 * ((f - center) / width) ** 2)
+
+    f = freqs[:, None]
+    kk = np.arange(513, dtype=float)[:, None]
+    tt = np.arange(T, dtype=float)[None, :]
+    tex = 0.35 + 0.65 * np.abs(np.sin(kk * 12.9898 + tt * 78.233))
+    tex *= 0.6 + 0.4 * np.abs(np.sin(kk * 4.123 + tt * 37.719 + 1.7))
+
+    breath = noise["asp"] + 0.0025 * voice * act
+    spec = noise["z"][None, :] * (0.9 * band(f, 5500, 1400) + 0.45 * band(f, 3800, 600))
+    spec += noise["v"][None, :] * (0.6 * band(f, 3500, 1800) + 0.1)
+    spec += noise["d"][None, :] * (0.6 * band(f, 3000, 1500) + 0.1)
+    spec += noise["g"][None, :] * (band(f, 1800, 500) + 0.5 * band(f, 3200, 900))
+    spec += noise["k"][None, :] * (band(f, 2800, 700) + 0.6 * band(f, 4500, 1200))
+    spec += breath[None, :] * (0.3 + 0.7 * band(f, 2500, 1800))
+    mag += spec * tex
+
+    mag[:, t < 0.04] = 0.0
+    mag[:, t > 5.67] = 0.0
+    db = 20.0 * np.log10(np.maximum(mag, 1e-12))
+    return np.clip(db, -80.0, 0.0).astype(float)

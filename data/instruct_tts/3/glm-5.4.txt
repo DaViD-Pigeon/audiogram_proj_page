@@ -1,0 +1,104 @@
+def draw():
+    dt = 64.0 / 16000.0
+    T = 1055
+    freqs = np.arange(513) * 15.625
+    spec = np.zeros((513, T))
+
+    def form(f):
+        return (0.5
+                + 1.2 * np.exp(-(((f - 600.0) / 350.0) ** 2))
+                + 0.8 * np.exp(-(((f - 1800.0) / 600.0) ** 2))
+                + 0.5 * np.exp(-(((f - 3200.0) / 800.0) ** 2)))
+
+    groups = [
+        [(0.20, 3, 1, 1.0), (0.15, 3, 4, 0.9), (0.20, 1, 3, 1.0), (0.20, 2, 3, 0.95),
+         (0.12, 5, 1, 0.7), (0.22, 4, 0, 1.0), (0.12, 5, 0, 0.7)],
+        [(0.15, 3, 4, 0.9), (0.20, 4, 3, 0.95), (0.20, 1, 3, 0.95), (0.18, 1, 2, 0.9),
+         (0.20, 4, 0, 0.95), (0.18, 1, 3, 0.9), (0.18, 4, 0, 0.9), (0.20, 2, 2, 0.95)],
+        [(0.15, 3, 4, 0.9), (0.22, 2, 4, 0.95), (0.20, 2, 1, 0.95), (0.25, 6, 4, 1.0)]
+    ]
+    pauses = [0.08, 0.10]
+    pos = 0.25
+    syls = []
+    for gi in range(3):
+        for item in groups[gi]:
+            syls.append((pos, item[0], item[1], item[2], item[3]))
+            pos += item[0]
+        if gi < 2:
+            pos += pauses[gi]
+
+    for si in range(len(syls)):
+        start = syls[si][0]
+        dur = syls[si][1]
+        tone = syls[si][2]
+        cons = syls[si][3]
+        amp = syls[si][4]
+        i0 = int(round(start / dt))
+        i1 = int(round((start + dur) / dt))
+        if i1 <= i0:
+            continue
+        n = i1 - i0
+        u = np.linspace(0.0, 1.0, n)
+        env = amp * (np.sin(np.pi * u) ** 0.6)
+        base = 130.0 - 22.0 * (start / 3.7)
+        if tone == 1:
+            sh = 1.0 + 0.0 * u
+        elif tone == 2:
+            sh = 0.85 + 0.35 * u
+        elif tone == 3:
+            sh = 1.0 - 0.35 * np.sin(np.pi * u)
+        elif tone == 4:
+            sh = 1.25 - 0.5 * u
+        elif tone == 5:
+            sh = 0.9 + 0.0 * u
+        else:
+            sh = 0.9 + 0.75 * u
+        tl = np.arange(n) * dt
+        f0 = base * sh * (1.0 + 0.012 * np.sin(2.0 * np.pi * 5.0 * tl + start))
+        scale = 26.0
+        for h in range(1, 61):
+            fh = f0 * h
+            m = (fh < 7900.0)
+            if np.sum(m) == 0:
+                break
+            a = scale * env * (1.0 / (h ** 0.9)) * form(fh) * m
+            spec[:, i0:i1] += a[np.newaxis, :] * np.exp(-(((freqs[:, np.newaxis] - fh[np.newaxis, :]) / 38.0) ** 2))
+        if cons == 4:
+            nc = min(n, int(round(0.06 / dt)))
+            if nc > 0:
+                dec = np.exp(-np.arange(nc) / (0.3 * nc + 1.0))
+                spec[:, i0:i0 + nc] += (18.0 * dec)[np.newaxis, :] * np.exp(-(((freqs[:, np.newaxis] - 260.0) / 160.0) ** 2))
+        if cons == 1 or cons == 2 or cons == 3:
+            if cons == 1:
+                cd = 0.035
+                lvl = 12.0
+                cen = 1500.0
+            elif cons == 2:
+                cd = 0.09
+                lvl = 10.0
+                cen = 2500.0
+            else:
+                cd = 0.10
+                lvl = 15.0
+                cen = 4500.0
+            nc = int(round(cd / dt))
+            if nc > 0:
+                uc = np.linspace(0.0, 1.0, nc)
+                if cons == 1:
+                    ec = np.exp(-3.0 * uc)
+                else:
+                    ec = np.sin(np.pi * uc) ** 0.5
+                idx = np.arange(i0, i0 + nc)
+                v = 1.0 + 0.35 * np.sin(0.37 * idx) + 0.25 * np.sin(0.83 * idx + 1.0)
+                band = np.exp(-(((freqs - cen) / 1800.0) ** 2))
+                spec[:, i0:i0 + nc] += (lvl * ec * v)[np.newaxis, :] * band[:, np.newaxis]
+
+    ib0 = int(round(0.25 / dt))
+    ib1 = int(round(3.95 / dt))
+    fl = 0.15 * np.exp(-(((freqs - 1200.0) / 2800.0) ** 2))
+    spec[:, ib0:ib1] += fl[:, np.newaxis]
+
+    spec = np.maximum(spec, 1e-12)
+    db = 20.0 * np.log10(spec / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)

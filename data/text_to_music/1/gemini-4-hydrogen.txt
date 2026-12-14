@@ -1,0 +1,320 @@
+```python
+def draw():
+    N_BINS = 513
+    N_FRAMES = 2501
+    SR = 16000.0
+    N_FFT = 1024.0
+    DF = SR / N_FFT  # 15.625 Hz per bin
+
+    M = np.zeros((N_BINS, N_FRAMES), dtype=np.float64)
+
+    bins_all = np.arange(N_BINS, dtype=np.float64)
+    freqs_all = bins_all * DF
+
+    # Deterministic multi-scale texture for unpitched percussion (no random state)
+    kk = bins_all[:, None]
+    tt = np.arange(N_FRAMES, dtype=np.float64)[None, :]
+    n1 = np.sin(kk * 2.71828 + tt * 3.14159 + 1.7 * np.sin(kk * 0.73 - tt * 1.91))
+    n2 = np.cos(kk * 4.66920 - tt * 2.30258 + 1.3 * np.cos(kk * 1.37 + tt * 0.89))
+    noise_grid = 0.18 + 0.82 * (np.abs(n1 * n2) ** 0.75)
+
+    def add_tone_sweep(t0, dur, f_start, f_end, f_tau, amp, harm_ratios=(1.0,),
+                       attack=1.2, decay_tau=10.0, sigma=1.4):
+        t_s = max(0, int(np.floor(t0)))
+        t_e = min(N_FRAMES, int(np.ceil(t0 + dur)))
+        if t_e <= t_s:
+            return
+        dt = (np.arange(t_s, t_e, dtype=np.float64) - t0)[None, :]
+        dt_pos = np.maximum(0.0, dt)
+        env = (1.0 - np.exp(-dt_pos / attack)) * np.exp(-dt_pos / decay_tau)
+        # Smooth release at end of window
+        rel = np.minimum(1.0, (t0 + dur - (t_s + np.arange(t_e - t_s))) / 3.0)
+        env *= np.clip(rel, 0.0, 1.0)[None, :]
+
+        f_base = f_end + (f_start - f_end) * np.exp(-dt_pos / f_tau)
+        for h_idx, h_amp in enumerate(harm_ratios, start=1):
+            fh = f_base * h_idx
+            if np.min(fh) >= 7800.0:
+                continue
+            kh = fh / DF
+            k0 = max(1, int(np.floor(np.min(kh) - 5.5)))
+            k1 = min(N_BINS, int(np.ceil(np.max(kh) + 6.5)))
+            if k1 <= k0:
+                continue
+            b_loc = bins_all[k0:k1, None]
+            spec = np.exp(-0.5 * ((b_loc - kh) / sigma) ** 2)
+            M[k0:k1, t_s:t_e] += (amp * h_amp) * env * spec
+
+    def add_bass_note(t0, dur, f0, amp, res_f0, res_f1, sigma=1.35):
+        t_s = max(0, int(np.floor(t0)))
+        t_e = min(N_FRAMES, int(np.ceil(t0 + dur + 6.0)))
+        if t_e <= t_s:
+            return
+        dt = (np.arange(t_s, t_e, dtype=np.float64) - t0)[None, :]
+        dt_pos = np.maximum(0.0, dt)
+        gate = np.where(dt <= dur, 1.0, np.exp(-(dt - dur) / 2.2))
+        env = (1.0 - np.exp(-dt_pos / 1.0)) * np.exp(-dt_pos / 16.0) * gate
+
+        # Resonant filter sweep across the note
+        f_res = res_f1 + (res_f0 - res_f1) * np.exp(-dt_pos / 6.5)
+
+        for h in range(1, 15):
+            fh = f0 * h
+            if fh >= 7600.0:
+                break
+            kh = fh / DF
+            k0 = max(1, int(np.floor(kh - 5.0)))
+            k1 = min(N_BINS, int(np.ceil(kh + 6.0)))
+            if k1 <= k0:
+                continue
+            base_h = 1.0 / (h ** 0.85)
+            # Acid-electro formant peak
+            filt = 0.55 + 1.15 * np.exp(-0.5 * ((fh - f_res) / (0.38 * f_res + 90.0)) ** 2)
+            b_loc = bins_all[k0:k1, None]
+            spec = np.exp(-0.5 * ((b_loc - kh) / sigma) ** 2)
+            M[k0:k1, t_s:t_e] += (amp * base_h) * filt * env * spec
+
+    def add_fm_arp(t0, dur, f0, amp, mod_ratio=1.5, sigma=1.35):
+        t_s = max(0, int(np.floor(t0)))
+        t_e = min(N_FRAMES, int(np.ceil(t0 + dur + 12.0)))
+        if t_e <= t_s:
+            return
+        dt = (np.arange(t_s, t_e, dtype=np.float64) - t0)[None, :]
+        dt_pos = np.maximum(0.0, dt)
+        env = (1.0 - np.exp(-dt_pos / 0.8)) * np.exp(-dt_pos / 11.0)
+        fm_env = (1.0 - np.exp(-dt_pos / 0.6)) * np.exp(-dt_pos / 4.5)
+
+        # Carrier + harmonics
+        for h, h_amp in ((1, 1.0), (2, 0.32), (3, 0.50), (4, 0.14), (5, 0.22)):
+            fh = f0 * h
+            if fh >= 7700.0:
+                continue
+            kh = fh / DF
+            k0 = max(1, int(np.floor(kh - 5.0)))
+            k1 = min(N_BINS, int(np.ceil(kh + 6.0)))
+            if k1 <= k0:
+                continue
+            b_loc = bins_all[k0:k1, None]
+            M[k0:k1, t_s:t_e] += (amp * h_amp) * env * np.exp(-0.5 * ((b_loc - kh) / sigma) ** 2)
+
+        # Inharmonic FM sidebands for experimental electro character
+        f_mod = f0 * mod_ratio
+        for m, m_amp in ((-1, 0.28), (1, 0.42), (2, 0.20)):
+            fs = f0 + m * f_mod
+            if fs <= 50.0 or fs >= 7700.0:
+                continue
+            ks = fs / DF
+            k0 = max(1, int(np.floor(ks - 5.0)))
+            k1 = min(N_BINS, int(np.ceil(ks + 6.0)))
+            if k1 <= k0:
+                continue
+            b_loc = bins_all[k0:k1, None]
+            M[k0:k1, t_s:t_e] += (amp * m_amp) * fm_env * np.exp(-0.5 * ((b_loc - ks) / sigma) ** 2)
+
+    def add_pad_voice(t0, dur, f0, amp, lfo_period=30.0, vib_hz=3.2, sigma=1.45):
+        t_s = max(0, int(np.floor(t0)))
+        t_e = min(N_FRAMES, int(np.ceil(t0 + dur)))
+        if t_e <= t_s:
+            return
+        dt = (np.arange(t_s, t_e, dtype=np.float64) - t0)[None, :]
+        # Smooth fade-in and fade-out
+        att = np.clip(dt / 22.0, 0.0, 1.0)
+        rel = np.clip((dur - dt) / 22.0, 0.0, 1.0)
+        # Rhythmic gated LFO pulse locked to 16th/8th grid
+        lfo = 0.42 + 0.58 * (0.5 + 0.5 * np.sin(2.0 * np.pi * dt / lfo_period - 0.5 * np.pi))
+        env = att * rel * lfo
+
+        # Subtle analog pitch wobble
+        f_wob = f0 + vib_hz * np.sin(2.0 * np.pi * dt / 75.0)
+        for h, h_amp in ((1, 1.0), (2, 0.42), (3, 0.20), (4, 0.10)):
+            fh = f_wob * h
+            if np.min(fh) >= 7700.0:
+                continue
+            kh = fh / DF
+            k0 = max(1, int(np.floor(np.min(kh) - 5.5)))
+            k1 = min(N_BINS, int(np.ceil(np.max(kh) + 6.5)))
+            if k1 <= k0:
+                continue
+            b_loc = bins_all[k0:k1, None]
+            M[k0:k1, t_s:t_e] += (amp * h_amp) * env * np.exp(-0.5 * ((b_loc - kh) / sigma) ** 2)
+
+    def add_handclap(t0, amp=13.5, tail_tau=9.5):
+        t_s = max(0, int(np.floor(t0)))
+        t_e = min(N_FRAMES, int(np.ceil(t0 + 48.0)))
+        if t_e <= t_s:
+            return
+        dt = (np.arange(t_s, t_e, dtype=np.float64) - t0)[None, :]
+        # Classic 808-style multi-burst slap (3 micro-transients ~10 ms apart + tail)
+        bursts = (
+            0.85 * np.exp(-((dt - 0.4) / 0.75) ** 2)
+            + 0.92 * np.exp(-((dt - 2.9) / 0.75) ** 2)
+            + 0.98 * np.exp(-((dt - 5.4) / 0.75) ** 2)
+        )
+        tail = np.where(
+            dt >= 7.2,
+            np.exp(-(dt - 7.2) / tail_tau),
+            0.75 * np.exp(-((dt - 7.2) / 0.9) ** 2),
+        )
+        env = np.maximum(bursts, tail)
+
+        # Bandpass spectral shape centered ~1350 Hz and ~2750 Hz
+        clap_spec = (
+            1.00 * np.exp(-0.5 * ((freqs_all - 1350.0) / 420.0) ** 2)
+            + 0.68 * np.exp(-0.5 * ((freqs_all - 2750.0) / 680.0) ** 2)
+            + 0.24 * np.exp(-0.5 * ((freqs_all - 4600.0) / 1000.0) ** 2)
+        )
+        clap_spec *= 1.0 / (1.0 + (480.0 / np.maximum(freqs_all, 1.0)) ** 4)
+        clap_spec[0] = 0.0
+
+        k0, k1 = 16, 460
+        M[k0:k1, t_s:t_e] += amp * clap_spec[k0:k1, None] * env * noise_grid[k0:k1, t_s:t_e]
+
+    def add_kick(t0, amp=42.0):
+        add_tone_sweep(t0, 26.0, 165.0, 48.0, 3.8, amp, harm_ratios=(1.0, 0.22),
+                       attack=0.7, decay_tau=9.5, sigma=1.35)
+        # Brief low-mid click transient
+        t_s = max(1, int(np.floor(t0)))
+        t_e = min(N_FRAMES, t_s + 4)
+        if t_e > t_s:
+            dt = (np.arange(t_s, t_e, dtype=np.float64) - t0)[None, :]
+            click_env = np.exp(-(dt / 1.1) ** 2)
+            click_spec = np.exp(-0.5 * ((freqs_all[12:90] - 650.0) / 380.0) ** 2)[:, None]
+            M[12:90, t_s:t_e] += (amp * 0.14) * click_spec * click_env * noise_grid[12:90, t_s:t_e]
+
+    def add_hihat(t0, amp=5.0, decay_tau=3.5):
+        t_s = max(0, int(np.floor(t0)))
+        t_e = min(N_FRAMES, int(np.ceil(t0 + decay_tau * 5.0 + 3.0)))
+        if t_e <= t_s:
+            return
+        dt = np.maximum(0.0, (np.arange(t_s, t_e, dtype=np.float64) - t0)[None, :])
+        env = (1.0 - np.exp(-dt / 0.5)) * np.exp(-dt / decay_tau)
+        k0, k1 = 260, 505
+        hat_spec = (
+            0.85 * np.exp(-0.5 * ((freqs_all[k0:k1] - 5800.0) / 950.0) ** 2)
+            + 0.55 * np.exp(-0.5 * ((freqs_all[k0:k1] - 7100.0) / 700.0) ** 2)
+        )[:, None]
+        M[k0:k1, t_s:t_e] += amp * hat_spec * env * noise_grid[k0:k1, t_s:t_e]
+
+    # --- Musical Structure: 125 BPM (30 frames/16th, 120 frames/beat, 480 frames/bar) ---
+    # Leading silence: frames 0..49 (0.20 s)
+    # Active passage: frames 50..2450 (5 bars = 9.60 s)
+    # Trailing silence: frames 2450..2500 (0.20 s)
+    START = 50.0
+    STEP = 30.0       # 16th note
+    BAR = 480.0       # 16 sixteenth-notes
+
+    # Frequencies (C minor / experimental electro palette)
+    C2, Eb2, F2, Gb2, G2, Bb2, C3 = 65.41, 77.78, 87.31, 92.50, 98.00, 116.54, 130.81
+    C4, Eb4, Gb4, G4, Bb4, B4, D5 = 261.63, 311.13, 369.99, 392.00, 466.16, 493.88, 587.33
+
+    # Loop 1: Repetitive acid-electro bassline ostinato (step, freq, dur_frames)
+    bass_pattern = [
+        (0, C2, 22.0),
+        (2, C2, 15.0),
+        (3, Eb2, 22.0),
+        (6, C2, 20.0),
+        (8, Gb2, 18.0),
+        (10, G2, 20.0),
+        (11, Bb2, 18.0),
+        (14, G2, 22.0),
+    ]
+    # Filter sweep targets per bar
+    bar_res = [
+        (850.0, 380.0),
+        (1350.0, 520.0),
+        (1850.0, 680.0),
+        (2350.0, 820.0),
+        (2100.0, 620.0),
+    ]
+
+    for b in range(5):
+        bar_t = START + b * BAR
+        rf0, rf1 = bar_res[b]
+        # Dynamics ramp across bars
+        b_gain = [0.80, 0.95, 1.00, 1.05, 0.95][b]
+
+        # 1. Electro Kick (syncopated break-electro groove: 1, "and" of 2, "and" of 3)
+        if b == 0:
+            kick_steps = (0, 10)
+        elif b == 4:
+            # Brief breakdown in first half of final bar, then slam back on beat 3
+            kick_steps = (8, 10, 14)
+        else:
+            kick_steps = (0, 6, 10, 14) if b == 3 else (0, 6, 10)
+        for st in kick_steps:
+            add_kick(bar_t + st * STEP, amp=40.0 * b_gain)
+
+        # 2. Handclaps (core rhythm on beats 2 & 4 + syncopated electro fills)
+        add_handclap(bar_t + 4 * STEP, amp=13.5 * b_gain)
+        add_handclap(bar_t + 12 * STEP, amp=14.5 * b_gain)
+        if b in (2, 3):
+            # Syncopated ghost/double claps
+            add_handclap(bar_t + 14 * STEP, amp=10.5, tail_tau=6.0)
+        if b == 3:
+            add_handclap(bar_t + 7 * STEP, amp=8.5, tail_tau=5.0)
+        if b == 4:
+            # Final accented handclap with crisp tail
+            add_handclap(bar_t + 12 * STEP, amp=15.5, tail_tau=11.0)
+
+        # 3. Crisp Electro Hi-Hats (enter Bar 1)
+        if b >= 1:
+            for st in range(16):
+                if b == 4 and st >= 14:
+                    continue
+                if st % 2 == 0:
+                    add_hihat(bar_t + st * STEP, amp=4.8 if st % 4 == 2 else 3.0, decay_tau=3.2)
+                elif b >= 2 and st in (3, 7, 11, 15):
+                    add_hihat(bar_t + st * STEP, amp=3.8, decay_tau=5.2 if st == 15 else 2.5)
+
+        # 4. Synth Loop 1: Bass ostinato (all 5 bars)
+        for st, f0, dur in bass_pattern:
+            if b == 4 and st < 8:
+                continue
+            if b == 4 and st == 14:
+                add_bass_note(bar_t + st * STEP, 28.0, C3, 21.0 * b_gain, rf0, rf1)
+            else:
+                add_bass_note(bar_t + st * STEP, dur, f0, 22.0 * b_gain, rf0, rf1)
+
+        # 5. Experimental electro laser-zap turnaround at end of Bars 1 and 3
+        if b in (1, 3):
+            add_tone_sweep(bar_t + 15 * STEP, 26.0, 2600.0, 260.0, 5.5, 16.0,
+                           harm_ratios=(1.0, 0.35), attack=0.8, decay_tau=8.0, sigma=1.35)
+
+    # Synth Loop 2: Experimental 5-note polymetric FM pluck/arp (every 3 sixteenth-notes, Bars 1..4)
+    arp_notes = [C4, G4, Eb4, B4, Gb4]
+    arp_start = START + 1 * BAR
+    arp_end = START + 4 * BAR + 13 * STEP
+    idx = 0
+    t_arp = arp_start
+    while t_arp < arp_end:
+        f_arp = arp_notes[idx % len(arp_notes)]
+        # Gradually increase presence through Bar 3, slight pullback at end
+        prog = (t_arp - arp_start) / (arp_end - arp_start)
+        amp_arp = 13.0 + 5.5 * np.sin(np.pi * prog)
+        add_fm_arp(t_arp, 24.0, f_arp, amp_arp, mod_ratio=1.5 if idx % 2 == 0 else 1.414)
+        t_arp += 3 * STEP
+        idx += 1
+
+    # Synth Loop 3: Modulated LFO Pad / Counter-Loop (Bars 2..4)
+    for b in (2, 3, 4):
+        bar_t = START + b * BAR
+        pad_gain = 1.0 if b < 4 else 0.85
+        # First half of bar: C4 + Gb4 + Bb4 (experimental tension)
+        for fp in (C4, Gb4, Bb4):
+            add_pad_voice(bar_t, 235.0, fp, 6.2 * pad_gain, lfo_period=30.0, vib_hz=2.8)
+        # Second half of bar: C4 + G4 + D5 (resolves slightly)
+        dur_second = 235.0 if b < 4 else 210.0
+        for fp in (C4, G4, D5):
+            add_pad_voice(bar_t + 240.0, dur_second, fp, 6.8 * pad_gain, lfo_period=30.0, vib_hz=3.2)
+
+    # Smooth fade-out at the end of Bar 4 (frames 2425..2450) and enforce leading/trailing silence
+    fade = np.linspace(1.0, 0.0, 25)
+    M[:, 2425:2450] *= fade[None, :]
+    M[:, :50] = 0.0
+    M[:, 2450:] = 0.0
+    M[0, :] = 0.0
+
+    # Convert unnormalized STFT magnitude to dB in [-80, 0]
+    db = 20.0 * np.log10(np.maximum(M, 1e-4) / 100.0)
+    return np.clip(db, -80.0, 0.0)
+```

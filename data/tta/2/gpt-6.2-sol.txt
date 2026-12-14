@@ -1,0 +1,114 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+    power = np.zeros_like(grid)
+    frames = np.arange(1451, dtype=np.float64)
+    bins = np.arange(513, dtype=np.float64)
+    f = 15.625 * bins
+    lf = np.log2(f + 110.0)
+    seconds = frames * 0.004
+
+    def grain(x):
+        v = np.sin(x) * 43758.5453123
+        return v - np.floor(v)
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def cloud(x):
+        for axis in (0, 1):
+            x = (x + 0.69 * (np.roll(x, 1, axis=axis) +
+                              np.roll(x, -1, axis=axis)) +
+                 0.23 * (np.roll(x, 2, axis=axis) +
+                         np.roll(x, -2, axis=axis)))
+        return x
+
+    a = bins[:, np.newaxis]
+    b = frames[np.newaxis, :]
+    n1 = cloud(grain(0.31 + 13.127 * a + 79.231 * b) - 0.5)
+    n2 = cloud(grain(15.41 + 47.637 * a + 19.193 * b) - 0.5)
+    texture = 0.18 + 1.22 * (n1 * n1 + n2 * n2)
+    coarse = (1.0 + 0.19 * np.sin(lf[:, np.newaxis] * 5.3 +
+                                  seconds[np.newaxis, :] * 5.9) *
+              np.sin(lf[:, np.newaxis] * 3.8 -
+                     seconds[np.newaxis, :] * 9.7))
+
+    low_cut = f / (f + 115.0)
+    bed = low_cut * (
+        0.39 * (0.45 + 0.55 * f / (f + 460.0)) /
+        np.power(1.0 + (f / 4400.0) ** 2, 0.88) +
+        0.094 * np.exp(-0.5 * ((lf - np.log2(810.0)) / 0.68) ** 2) +
+        0.052 * np.exp(-0.5 * ((lf - np.log2(3370.0)) / 0.55) ** 2)
+    )
+    drift = (0.94 + 0.075 * np.sin(2.6 * seconds - 1.9) +
+             0.045 * np.sin(6.2 * seconds + 0.7))
+    power[:] = (bed[:, np.newaxis] * drift[np.newaxis, :]) ** 2 * coarse
+
+    def band(center, width):
+        return np.exp(-0.5 * ((lf - np.log2(center + 110.0)) / width) ** 2)
+
+    def splash(j, group):
+        u = grain(5.137 + j * 31.173 + 4.119 * np.arange(12))
+        center = 30.0 + 1382.0 * u[0]
+        size = u[1]
+        if group == 0:
+            strength = 0.08 + 0.44 * size ** 1.5
+            bright = 1250.0 + 5000.0 * u[2]
+            body = 570.0 + 2250.0 * u[3]
+        elif group == 1:
+            strength = 0.23 + 0.88 * size ** 1.6
+            bright = 1550.0 + 4200.0 * u[2]
+            body = 480.0 + 2100.0 * u[3]
+        else:
+            strength = 0.69 + 1.95 * size ** 1.8
+            bright = 1450.0 + 4300.0 * u[2]
+            body = 410.0 + 1760.0 * u[3]
+
+        attack = 0.78 + 0.59 * u[4]
+        decay = 0.83 + 1.36 * u[5] + 0.42 * group
+        tail = 2.4 + 3.7 * u[6] + 0.60 * group
+        left = int(np.maximum(0, np.floor(center - 4.2 * attack)))
+        right = int(np.minimum(1451, np.ceil(center + 5.3 * tail + 8.0)))
+        dt = frames[left:right] - center
+        post = np.maximum(0.0, dt)
+        pre = np.minimum(0.0, dt)
+        strike = np.exp(-0.5 * (pre / attack) ** 2 - post / decay)
+        soft_dt = dt - (0.8 + 1.9 * u[7])
+        soft = np.exp(-0.5 * (np.minimum(0.0, soft_dt) / 1.55) ** 2 -
+                      np.maximum(0.0, soft_dt) / tail)
+
+        top = ((0.76 - 0.26 * u[8]) * band(bright, 0.62 + 0.38 * u[7]) +
+               (0.24 + 0.37 * u[8]) * band(body, 0.56 + 0.31 * u[6]))
+        bottom = ((0.27 + 0.28 * u[9]) * band(body, 0.40 + 0.41 * u[4]) +
+                  0.16 * band(bright * 0.73, 0.88))
+        hit = (low_cut[:, np.newaxis] *
+               (top[:, np.newaxis] * strike[np.newaxis, :] +
+                bottom[:, np.newaxis] * soft[np.newaxis, :]))
+        power[:, left:right] += (strength * hit) ** 2
+
+        if group > 0 and u[10] < 0.41:
+            d = dt - (1.6 + 2.0 * u[8])
+            p = np.maximum(d, 0.0)
+            pitch = 780.0 + 2520.0 * u[11]
+            middle = pitch * (1.0 + (0.16 * u[7] - 0.07) *
+                              (1.0 - np.exp(-p / 3.6)))
+            width = 52.0 + 140.0 * u[9] + 0.022 * pitch
+            ring = np.exp(-0.5 * ((f[:, np.newaxis] -
+                                   middle[np.newaxis, :]) / width) ** 2)
+            life = np.exp(-0.5 * (np.minimum(d, 0.0) / 1.25) ** 2 -
+                          p / (2.1 + 3.6 * u[5]))
+            power[:, left:right] += (strength * (0.23 + 0.32 * u[4]) *
+                                     ring * life[np.newaxis, :]) ** 2
+
+    for j in range(690):
+        splash(j, 0)
+    for j in range(690, 833):
+        splash(j, 1)
+    for j in range(833, 871):
+        splash(j, 2)
+
+    envelope = smooth((frames - 27.0) / 44.0) * smooth((1417.0 - frames) / 53.0)
+    magnitude = np.sqrt(power * texture) * envelope[np.newaxis, :]
+    grid[:] = np.clip(20.0 * np.log10(np.maximum(0.01, magnitude) / 100.0),
+                      -80.0, 0.0)
+    return grid

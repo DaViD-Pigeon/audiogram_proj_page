@@ -1,0 +1,436 @@
+```python
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    n_bins = 513
+    n_frames = 2501
+    hop_s = 0.004
+    df = sr / n_fft
+    win_ratio = 400.0 / 1024.0
+
+    spec_sq = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    def hann_kernel(u):
+        return np.abs(np.sinc(u) + 0.5 * np.sinc(u - 1.0) + 0.5 * np.sinc(u + 1.0))
+
+    kk = np.arange(n_bins, dtype=np.float64)[:, None]
+    tt = np.arange(n_frames, dtype=np.float64)[None, :]
+    zr = np.zeros((n_bins, n_frames), dtype=np.float64)
+    zi = np.zeros((n_bins, n_frames), dtype=np.float64)
+    tex_modes = [
+        (0.31,  0.23, 0.40, 1.90),
+        (0.47, -0.37, 1.15, 3.10),
+        (0.68,  0.51, 2.30, 0.75),
+        (0.89, -0.63, 3.70, 5.20),
+        (0.24, -0.79, 4.55, 2.40),
+        (1.03,  0.29, 5.80, 4.15),
+        (0.56,  0.71, 0.95, 5.90),
+        (0.77, -0.19, 2.85, 1.30),
+        (0.39, -0.53, 4.95, 3.65),
+        (0.94, -0.44, 1.75, 0.25),
+        (0.62,  0.34, 3.35, 4.85),
+        (0.83,  0.66, 5.40, 2.05),
+    ]
+    for ak, bt, p1, p2 in tex_modes:
+        ck1 = np.cos(ak * kk + p1)
+        sk1 = np.sin(ak * kk + p1)
+        ct = np.cos(bt * tt)
+        st = np.sin(bt * tt)
+        zr += ck1 * ct - sk1 * st
+        ck2 = np.cos(ak * kk + p2)
+        sk2 = np.sin(ak * kk + p2)
+        zi += ck2 * ct - sk2 * st
+    tex = np.sqrt((zr * zr + zi * zi) / 12.0)
+
+    def add_bass_drum(t0, vel, kind='main', timp_midi=None):
+        pre = 0.012
+        if kind == 'tight':
+            post = 0.26
+        elif kind == 'final':
+            post = 0.68
+        else:
+            post = 0.42
+        f_start = max(0, int(np.floor((t0 - pre) / hop_s)))
+        f_end = min(n_frames, int(np.ceil((t0 + post) / hop_s)))
+        if f_end <= f_start:
+            return
+        dt = np.arange(f_start, f_end, dtype=np.float64) * hop_s - t0
+        dt_pos = np.maximum(dt, 0.0)
+        onset = np.where(
+            dt < -0.012,
+            0.0,
+            np.where(
+                dt < 0.004,
+                0.5 * (1.0 - np.cos(np.pi * (dt + 0.012) / 0.016)),
+                1.0,
+            ),
+        )
+
+        if kind == 'tight':
+            f_base, f_drop, tau_p = 63.0, 48.0, 0.020
+            modes_cfg = [
+                (1.00, 26.0, 0.095),
+                (1.59, 17.5, 0.068),
+                (2.14, 12.0, 0.048),
+                (2.66, 8.6, 0.035),
+                (3.20, 6.0, 0.026),
+            ]
+        else:
+            f_base, f_drop, tau_p = 52.5, 54.0, 0.025
+            tau1 = 0.210 if kind == 'final' else 0.170
+            modes_cfg = [
+                (1.00, 32.5, tau1),
+                (1.58, 21.5, 0.115),
+                (2.13, 14.5, 0.075),
+                (2.65, 10.2, 0.052),
+                (3.18, 7.2, 0.038),
+            ]
+
+        f_fund = f_base + f_drop * np.exp(-dt_pos / tau_p)
+        w_scale = 1.0 + 0.40 * np.exp(-dt_pos / 0.022)
+        for ratio, amp0, tau_m in modes_cfg:
+            f_m = ratio * f_fund
+            k0 = f_m / df
+            k_lo = max(0, int(np.floor(k0.min())) - 7)
+            k_hi = min(n_bins - 1, int(np.ceil(k0.max())) + 7)
+            if k_hi < k_lo:
+                continue
+            ks = np.arange(k_lo, k_hi + 1, dtype=np.float64)[:, None]
+            u_pos = (ks - k0[None, :]) * win_ratio / w_scale[None, :]
+            w_sq = hann_kernel(u_pos) ** 2
+            if k0.min() < 7.0:
+                u_neg = (ks + k0[None, :]) * win_ratio / w_scale[None, :]
+                w_sq = w_sq + hann_kernel(u_neg) ** 2
+            env_m = (amp0 * vel) * onset * np.exp(-dt_pos / tau_m)
+            dc_taper = np.where(ks < 0.5, 0.04, np.where(ks < 1.5, 0.45, 1.0))
+            spec_sq[k_lo:k_hi + 1, f_start:f_end] += (dc_taper * (env_m[None, :] ** 2)) * w_sq
+
+        if timp_midi is not None:
+            f_timp = 440.0 * (2.0 ** ((timp_midi - 69.0) / 12.0))
+            f_t_curve = f_timp * (1.0 + 0.042 * np.exp(-dt_pos / 0.022))
+            timp_modes = [
+                (1.00, 11.0, 0.140),
+                (1.50, 8.5, 0.110),
+                (1.99, 5.8, 0.082),
+                (2.48, 3.8, 0.058),
+                (2.97, 2.3, 0.042),
+            ]
+            for ratio, amp0, tau_m in timp_modes:
+                f_m = ratio * f_t_curve
+                k0 = f_m / df
+                k_lo = max(1, int(np.floor(k0.min())) - 6)
+                k_hi = min(n_bins - 1, int(np.ceil(k0.max())) + 6)
+                if k_hi < k_lo:
+                    continue
+                ks = np.arange(k_lo, k_hi + 1, dtype=np.float64)[:, None]
+                u_pos = (ks - k0[None, :]) * win_ratio
+                w_sq = hann_kernel(u_pos) ** 2
+                env_m = (amp0 * vel) * onset * np.exp(-dt_pos / tau_m)
+                spec_sq[k_lo:k_hi + 1, f_start:f_end] += (env_m[None, :] ** 2) * w_sq
+
+        k_b_hi = 260
+        ks_b = np.arange(2, k_b_hi, dtype=np.float64)[:, None]
+        freqs_b = ks_b * df
+        imp_env = np.exp(-0.5 * (dt / 0.0065) ** 2)[None, :]
+        imp_spec = (6.2 * vel) * np.exp(-freqs_b / 1150.0) * (1.0 - np.exp(-freqs_b / 85.0))
+        thud_env = (onset * np.exp(-dt_pos / 0.028))[None, :]
+        thud_spec = (7.5 * vel) * np.exp(-0.5 * ((freqs_b - 185.0) / 85.0) ** 2)
+        air_env = (onset * np.exp(-dt_pos / 0.020))[None, :]
+        air_spec = (2.4 * vel) * np.exp(-freqs_b / 950.0) * (1.0 - np.exp(-freqs_b / 150.0))
+        tex_sub = tex[2:k_b_hi, f_start:f_end]
+        spec_sq[2:k_b_hi, f_start:f_end] += (imp_spec * imp_env) ** 2 + (
+            (thud_spec * thud_env + air_spec * air_env) * tex_sub
+        ) ** 2
+
+    def add_brass_voice(t0, dur, midi_note, vel, inst='horn', style='stab', voice_seed=0.0):
+        pre = 0.010
+        post = 0.070
+        f_start = max(0, int(np.floor((t0 - pre) / hop_s)))
+        f_end = min(n_frames, int(np.ceil((t0 + dur + post) / hop_s)))
+        if f_end <= f_start:
+            return
+        t_abs = np.arange(f_start, f_end, dtype=np.float64) * hop_s
+        dt = t_abs - t0
+        dt_pos = np.maximum(dt, 0.0)
+
+        att_map = {
+            'trp': 0.017,
+            'trb': 0.021,
+            'horn': 0.026,
+            'btrb': 0.023,
+            'tuba': 0.028,
+            'synth_brass': 0.015,
+            'low_str': 0.020,
+        }
+        t_att = att_map.get(inst, 0.022)
+        if style == 'staccato':
+            t_att *= 0.80
+
+        att = np.where(
+            dt < -0.008,
+            0.0,
+            np.where(
+                dt < t_att,
+                0.5 * (1.0 - np.cos(np.pi * (dt + 0.008) / (t_att + 0.008))),
+                1.0,
+            ),
+        )
+
+        u_prog = np.clip(dt_pos / max(dur, 0.05), 0.0, 1.0)
+        if style == 'staccato':
+            phr = 1.0 - 0.12 * u_prog
+            b_curve = 0.35 + 0.78 * (np.sin(np.pi * u_prog) ** 0.7)
+        elif style in ('swell', 'final'):
+            phr = 0.78 + 0.22 * np.exp(-np.maximum(dt_pos - t_att, 0.0) / 0.055) + 0.36 * (u_prog ** 1.7)
+            b_curve = 0.36 + 0.44 * np.exp(-((dt_pos - 0.035) / 0.030) ** 2) + 0.68 * (u_prog ** 1.45)
+        else:
+            phr = 0.85 + 0.23 * np.exp(-np.maximum(dt_pos - t_att, 0.0) / 0.070)
+            b_curve = 0.32 + 0.50 * (1.0 - np.exp(-dt_pos / 0.022)) + 0.32 * np.exp(-((dt_pos - 0.036) / 0.032) ** 2)
+
+        over = np.maximum(dt - dur, 0.0)
+        rel = np.exp(-over / 0.015) / (1.0 + (over / 0.022) ** 3)
+        rel_b = np.exp(-over / 0.010)
+
+        f0 = 440.0 * (2.0 ** ((midi_note - 69.0) / 12.0))
+        scoop = -0.0065 * np.exp(-dt_pos / 0.015)
+        if dur > 0.22:
+            vib_gate = np.clip((dt_pos - 0.13) / 0.12, 0.0, 1.0)
+            vib = 0.0030 * vib_gate * np.sin(2.0 * np.pi * (5.2 + 0.25 * np.sin(voice_seed)) * t_abs + voice_seed)
+        else:
+            vib = 0.0
+        f_t = f0 * (1.0 + scoop + vib)
+
+        n_harm = min(34, int(7100.0 / f0))
+        if n_harm < 1:
+            return
+        h = np.arange(1, n_harm + 1, dtype=np.float64)[:, None]
+        f_h0 = h * f0
+        f_ht = h * f_t[None, :]
+
+        if inst == 'tuba':
+            gain, alpha, fc_base, fc_mod = 8.2, 0.75, 820.0, 950.0
+            form = (
+                1.0
+                + 1.15 * np.exp(-0.5 * ((f_h0 - 220.0) / 150.0) ** 2)
+                + 0.65 * np.exp(-0.5 * ((f_h0 - 540.0) / 240.0) ** 2)
+            )
+        elif inst == 'btrb':
+            gain, alpha, fc_base, fc_mod = 7.2, 0.64, 1150.0, 1650.0
+            form = (
+                0.85
+                + 1.25 * np.exp(-0.5 * ((f_h0 - 380.0) / 210.0) ** 2)
+                + 0.90 * np.exp(-0.5 * ((f_h0 - 980.0) / 420.0) ** 2)
+            )
+        elif inst == 'horn':
+            gain, alpha, fc_base, fc_mod = 6.9, 0.68, 1250.0, 1750.0
+            form = (
+                0.78
+                + 1.45 * np.exp(-0.5 * ((f_h0 - 480.0) / 240.0) ** 2)
+                + 0.75 * np.exp(-0.5 * ((f_h0 - 1100.0) / 450.0) ** 2)
+            )
+        elif inst == 'trb':
+            gain, alpha, fc_base, fc_mod = 6.6, 0.56, 1550.0, 2550.0
+            form = (
+                0.72
+                + 1.30 * np.exp(-0.5 * ((f_h0 - 650.0) / 300.0) ** 2)
+                + 1.15 * np.exp(-0.5 * ((f_h0 - 1520.0) / 550.0) ** 2)
+                + 0.55 * np.exp(-0.5 * ((f_h0 - 2650.0) / 700.0) ** 2)
+            )
+        elif inst == 'trp':
+            gain, alpha, fc_base, fc_mod = 6.2, 0.55, 1950.0, 3150.0
+            form = (
+                0.74
+                + 1.35 * np.exp(-0.5 * ((f_h0 - 1180.0) / 480.0) ** 2)
+                + 1.10 * np.exp(-0.5 * ((f_h0 - 2420.0) / 750.0) ** 2)
+            )
+        elif inst == 'synth_brass':
+            gain, alpha, fc_base, fc_mod = 5.4, 0.58, 650.0, 2650.0
+            form = np.ones_like(f_h0)
+        else:
+            gain, alpha, fc_base, fc_mod = 4.2, 0.82, 900.0, 1100.0
+            form = (
+                1.0
+                + 0.90 * np.exp(-0.5 * ((f_h0 - 260.0) / 160.0) ** 2)
+                + 0.60 * np.exp(-0.5 * ((f_h0 - 750.0) / 300.0) ** 2)
+            )
+
+        fc_t = np.maximum((fc_base + fc_mod * vel * b_curve[None, :]) * rel_b[None, :], 80.0)
+        if inst == 'synth_brass':
+            res_q = 1.0 + 0.95 * np.exp(-0.5 * ((f_ht - fc_t) / (0.28 * fc_t)) ** 2)
+        else:
+            res_q = 1.0
+
+        lp = 1.0 / np.sqrt(1.0 + (f_ht / fc_t) ** 4)
+        hf_taper = np.exp(-np.maximum(f_ht - 4800.0, 0.0) / 1400.0)
+
+        h_eff = np.minimum(h, 10.0)
+        det_rate = (0.38 + 0.09 * np.cos(voice_seed * 1.7)) * h_eff
+        ens = np.sqrt(0.68 + 0.32 * np.cos(2.0 * np.pi * det_rate * t_abs[None, :] + voice_seed * h * 0.73))
+
+        env_tot = (att * phr * rel)[None, :]
+        m_ht = (gain * vel) * (1.0 / (h ** alpha)) * form * res_q * lp * hf_taper * ens * env_tot
+        m_ht_sq = m_ht * m_ht
+
+        k0_ht = f_ht / df
+        k_base = np.round(f_h0[:, 0] / df).astype(np.int32)
+        for dk in range(-8, 9):
+            k_idx = k_base + dk
+            valid = (k_idx >= 1) & (k_idx < n_bins)
+            if not np.any(valid):
+                continue
+            kv = k_idx[valid]
+            u = (kv[:, None].astype(np.float64) - k0_ht[valid, :]) * win_ratio
+            w_sq = hann_kernel(u) ** 2
+            spec_sq[kv, f_start:f_end] += m_ht_sq[valid, :] * w_sq
+
+        if inst != 'low_str':
+            ks_c = np.arange(32, 220, dtype=np.float64)[:, None]
+            freqs_c = ks_c * df
+            onset_c = np.where(
+                dt < -0.006,
+                0.0,
+                np.where(
+                    dt < 0.006,
+                    0.5 * (1.0 - np.cos(np.pi * (dt + 0.006) / 0.012)),
+                    1.0,
+                ),
+            )
+            chiff_env = (onset_c * np.exp(-dt_pos / 0.014))[None, :]
+            chiff_spec = (0.95 * vel) * np.exp(-0.5 * ((freqs_c - 1450.0) / 850.0) ** 2)
+            spec_sq[32:220, f_start:f_end] += (chiff_spec * chiff_env * tex[32:220, f_start:f_end]) ** 2
+
+    t_origin = 0.720
+    step_s = 0.120
+    chord_counter = [0]
+
+    def add_brass_chord(step, dur_steps, notes_spec, vel, style='stab'):
+        t0 = t_origin + step * step_s
+        dur = dur_steps * step_s
+        c_idx = chord_counter[0]
+        chord_counter[0] += 1
+        for v_idx, (midi_n, inst_name) in enumerate(notes_spec):
+            seed = 0.618 * c_idx + 1.371 * v_idx
+            add_brass_voice(t0, dur, midi_n, vel, inst=inst_name, style=style, voice_seed=seed)
+        bass_midi = notes_spec[0][0]
+        add_brass_voice(t0, dur, bass_midi, vel * 0.76, inst='synth_brass', style=style, voice_seed=2.11 + c_idx)
+        add_brass_voice(t0, dur, bass_midi, vel * 0.62, inst='low_str', style=style, voice_seed=4.07 + c_idx)
+        if len(notes_spec) >= 4:
+            mid1 = notes_spec[2][0]
+            mid2 = notes_spec[3][0]
+            add_brass_voice(t0, dur, mid1, vel * 0.68, inst='synth_brass', style=style, voice_seed=3.19 + c_idx)
+            add_brass_voice(t0, dur, mid2, vel * 0.66, inst='synth_brass', style=style, voice_seed=5.23 + c_idx)
+
+    drum_events = [
+        (-2.0, 0.62, 'tight', None),
+        (-1.0, 0.84, 'tight', None),
+        # Bar 1
+        (0.0,  1.02, 'main',  38),
+        (3.0,  0.78, 'tight', None),
+        (4.0,  0.92, 'main',  None),
+        (7.0,  0.76, 'tight', None),
+        (8.0,  1.04, 'main',  38),
+        (10.0, 0.72, 'tight', None),
+        (11.0, 0.86, 'tight', None),
+        (12.0, 0.96, 'main',  39),
+        (14.0, 0.80, 'tight', None),
+        # Bar 2
+        (16.0, 1.04, 'main',  34),
+        (19.0, 0.80, 'tight', None),
+        (20.0, 0.96, 'main',  43),
+        (22.0, 0.74, 'tight', None),
+        (23.0, 0.84, 'tight', None),
+        (24.0, 1.02, 'main',  None),
+        (26.0, 0.94, 'main',  33),
+        (28.0, 0.98, 'main',  33),
+        (29.0, 0.76, 'tight', None),
+        (30.0, 0.86, 'tight', None),
+        (31.0, 0.98, 'tight', None),
+        # Bar 3
+        (32.0, 1.12, 'main',  38),
+        (34.0, 0.94, 'main',  None),
+        (35.0, 0.82, 'tight', None),
+        (36.0, 1.08, 'main',  41),
+        (39.0, 0.88, 'tight', None),
+        (40.0, 1.10, 'main',  32),
+        (42.0, 0.94, 'main',  None),
+        (43.0, 0.84, 'tight', None),
+        (44.0, 1.06, 'main',  None),
+        (46.0, 0.88, 'tight', None),
+        (47.0, 1.02, 'tight', None),
+        # Bar 4
+        (48.0, 1.14, 'main',  33),
+        (51.0, 0.88, 'tight', None),
+        (52.0, 1.08, 'main',  34),
+        (54.0, 0.82, 'tight', None),
+        (55.0, 0.94, 'tight', None),
+        (56.0, 1.12, 'main',  39),
+        (58.0, 1.10, 'main',  None),
+        (60.0, 1.14, 'main',  33),
+        (62.0, 1.14, 'main',  33),
+        (63.0, 1.00, 'tight', None),
+        # Bar 5 Climax
+        (64.0, 1.22, 'final', 38),
+        (64.0, 0.65, 'tight', 33),
+    ]
+
+    for st_d, v_d, k_d, tm_d in drum_events:
+        add_bass_drum(t_origin + st_d * step_s, v_d, kind=k_d, timp_midi=tm_d)
+
+    # Bar 1: D minor martial launch -> C/D -> Dm -> Eb major (Phrygian bII)
+    add_brass_chord(0.0,  1.90, [(38, 'tuba'), (45, 'btrb'), (50, 'horn'), (53, 'horn'), (57, 'trb'), (62, 'trp')], 0.94, 'stab')
+    add_brass_chord(3.0,  0.72, [(38, 'tuba'), (45, 'btrb'), (50, 'horn'), (53, 'horn'), (57, 'trb'), (62, 'trp')], 0.82, 'staccato')
+    add_brass_chord(4.0,  2.20, [(38, 'tuba'), (43, 'btrb'), (48, 'horn'), (52, 'horn'), (55, 'trb'), (64, 'trp')], 0.92, 'stab')
+    add_brass_chord(8.0,  2.00, [(38, 'tuba'), (45, 'btrb'), (50, 'horn'), (53, 'horn'), (57, 'trb'), (65, 'trp')], 0.98, 'stab')
+    add_brass_chord(12.0, 3.20, [(39, 'tuba'), (46, 'btrb'), (51, 'horn'), (55, 'horn'), (58, 'trb')], 1.02, 'swell')
+    add_brass_voice(t_origin + 12.0 * step_s, 1.85 * step_s, 67, 1.02, inst='trp', style='stab', voice_seed=1.5)
+    add_brass_voice(t_origin + 14.0 * step_s, 1.20 * step_s, 65, 1.04, inst='trp', style='stab', voice_seed=2.5)
+
+    # Bar 2: Bb major -> G minor -> Em7b5 -> A7sus4 -> A major fanfare
+    add_brass_chord(16.0, 1.90, [(34, 'tuba'), (41, 'btrb'), (46, 'horn'), (50, 'horn'), (53, 'trb'), (58, 'trb'), (65, 'trp')], 0.98, 'stab')
+    add_brass_chord(19.0, 0.72, [(34, 'tuba'), (41, 'btrb'), (46, 'horn'), (50, 'horn'), (58, 'trb'), (65, 'trp')], 0.84, 'staccato')
+    add_brass_chord(20.0, 2.20, [(43, 'tuba'), (50, 'btrb'), (55, 'horn'), (58, 'horn'), (62, 'trb'), (67, 'trp')], 1.00, 'stab')
+    add_brass_chord(24.0, 1.55, [(40, 'tuba'), (46, 'btrb'), (50, 'horn'), (55, 'horn'), (58, 'trb'), (64, 'trp')], 0.98, 'stab')
+    add_brass_chord(26.0, 1.55, [(33, 'tuba'), (40, 'btrb'), (45, 'horn'), (50, 'horn'), (57, 'trb'), (62, 'trp')], 1.02, 'stab')
+    add_brass_chord(28.0, 3.20, [(33, 'tuba'), (40, 'btrb'), (45, 'horn'), (49, 'horn'), (52, 'trb'), (57, 'trb')], 1.06, 'swell')
+    add_brass_voice(t_origin + 28.0 * step_s, 1.85 * step_s, 61, 1.05, inst='trp', style='stab', voice_seed=3.5)
+    add_brass_voice(t_origin + 30.0 * step_s, 1.20 * step_s, 64, 1.08, inst='trp', style='stab', voice_seed=4.5)
+
+    # Bar 3: Chromatic mediant battle surge (Dm -> F minor -> Ab major -> G#dim7)
+    add_brass_chord(32.0, 1.45, [(38, 'tuba'), (45, 'btrb'), (50, 'horn'), (53, 'horn'), (57, 'trb'), (62, 'trb'), (69, 'trp')], 1.08, 'stab')
+    add_brass_chord(35.0, 0.72, [(38, 'tuba'), (45, 'btrb'), (50, 'horn'), (53, 'horn'), (57, 'trb'), (65, 'trp')], 0.90, 'staccato')
+    add_brass_chord(36.0, 2.45, [(41, 'tuba'), (48, 'btrb'), (53, 'horn'), (56, 'horn'), (60, 'trb'), (65, 'trb')], 1.08, 'stab')
+    add_brass_voice(t_origin + 36.0 * step_s, 1.30 * step_s, 68, 1.08, inst='trp', style='stab', voice_seed=5.5)
+    add_brass_voice(t_origin + 37.4 * step_s, 1.05 * step_s, 67, 1.04, inst='trp', style='stab', voice_seed=6.5)
+    add_brass_chord(40.0, 1.45, [(32, 'tuba'), (39, 'btrb'), (44, 'horn'), (48, 'horn'), (51, 'trb'), (56, 'trb'), (68, 'trp')], 1.06, 'stab')
+    add_brass_chord(43.0, 0.72, [(32, 'tuba'), (39, 'btrb'), (44, 'horn'), (48, 'horn'), (56, 'trb'), (63, 'trp')], 0.92, 'staccato')
+    add_brass_chord(44.0, 3.20, [(44, 'tuba'), (47, 'btrb'), (50, 'horn'), (53, 'horn'), (59, 'trb'), (62, 'trb')], 1.10, 'swell')
+    add_brass_voice(t_origin + 44.0 * step_s, 1.85 * step_s, 65, 1.08, inst='trp', style='stab', voice_seed=7.5)
+    add_brass_voice(t_origin + 46.0 * step_s, 1.20 * step_s, 68, 1.12, inst='trp', style='stab', voice_seed=8.5)
+
+    # Bar 4: Heroic-dark climax & hammerstroke cadence
+    add_brass_chord(48.0, 2.25, [(33, 'tuba'), (38, 'btrb'), (45, 'horn'), (50, 'horn'), (53, 'trb'), (62, 'trb'), (69, 'trp')], 1.12, 'stab')
+    add_brass_chord(52.0, 3.20, [(34, 'tuba'), (41, 'btrb'), (46, 'horn'), (50, 'horn'), (53, 'trb'), (58, 'trb')], 1.12, 'swell')
+    add_brass_voice(t_origin + 52.0 * step_s, 1.85 * step_s, 70, 1.12, inst='trp', style='stab', voice_seed=9.5)
+    add_brass_voice(t_origin + 54.0 * step_s, 1.20 * step_s, 69, 1.10, inst='trp', style='stab', voice_seed=10.5)
+    add_brass_chord(56.0, 1.50, [(39, 'tuba'), (46, 'btrb'), (51, 'horn'), (55, 'horn'), (58, 'trb'), (63, 'trb'), (67, 'trp')], 1.10, 'stab')
+    add_brass_chord(58.0, 1.50, [(43, 'tuba'), (49, 'btrb'), (52, 'horn'), (58, 'horn'), (61, 'trb'), (67, 'trp')], 1.10, 'stab')
+    add_brass_chord(60.0, 1.48, [(33, 'tuba'), (40, 'btrb'), (45, 'horn'), (50, 'horn'), (57, 'trb'), (62, 'trb'), (69, 'trp')], 1.14, 'stab')
+    add_brass_chord(62.0, 1.48, [(33, 'tuba'), (40, 'btrb'), (45, 'horn'), (49, 'horn'), (55, 'trb'), (61, 'trb'), (67, 'trp')], 1.15, 'stab')
+
+    # Bar 5: Final D minor sforzando battle slam & crisp dry cutoff
+    add_brass_chord(64.0, 2.85, [(38, 'tuba'), (45, 'btrb'), (50, 'horn'), (53, 'horn'), (57, 'trb'), (62, 'trb'), (65, 'trp'), (69, 'trp')], 1.18, 'final')
+    add_brass_voice(t_origin + 64.0 * step_s, 2.85 * step_s, 74, 0.85, inst='trp', style='final', voice_seed=11.5)
+
+    # Enforce clean leading and trailing silence
+    spec_sq[:, :116] = 0.0
+    fade_len = 50
+    fade_curve = 0.5 * (1.0 + np.cos(np.pi * np.arange(fade_len, dtype=np.float64) / fade_len))
+    spec_sq[:, 2240:2290] *= fade_curve[None, :] ** 2
+    spec_sq[:, 2290:] = 0.0
+
+    mag = np.sqrt(spec_sq)
+    db = 20.0 * np.log10(np.maximum(mag, 1e-6) / 100.0)
+    db = np.nan_to_num(db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db
+```

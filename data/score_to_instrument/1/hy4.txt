@@ -1,0 +1,133 @@
+def draw():
+    sr = 16000.0
+    n_fft = 1024.0
+    win = 400.0
+    hop = 64.0
+    T = 1225
+    n_bins = 513
+    dft_hz = sr / n_fft
+    dt = hop / sr
+    half = win / (2.0 * sr)
+    B = sr / win
+    pi = np.pi
+
+    k_all = np.arange(n_bins, dtype=float)
+    f_all = k_all * dft_hz
+    t_all = np.arange(T, dtype=float) * dt
+    P = np.zeros((n_bins, T), dtype=float)
+
+    notes = [
+        (66, 0.025, 0.313, "saxophone"),
+        (67, 0.313, 0.443, "saxophone"),
+        (69, 0.448, 0.611, "saxophone"),
+        (71, 0.617, 0.867, "saxophone"),
+        (67, 0.936, 1.168, "saxophone"),
+        (66, 1.256, 1.493, "saxophone"),
+        (62, 1.569, 1.888, "saxophone"),
+        (62, 1.887, 2.457, "saxophone"),
+        (66, 2.532, 2.758, "saxophone"),
+        (69, 2.805, 3.066, "saxophone"),
+        (62, 3.113, 3.434, "saxophone"),
+        (62, 3.434, 3.554, "saxophone"),
+        (67, 3.583, 3.727, "saxophone"),
+        (66, 3.727, 4.054, "saxophone"),
+        (66, 4.054, 4.188, "saxophone"),
+        (67, 4.188, 4.321, "saxophone"),
+        (69, 4.326, 4.61, "saxophone"),
+        (66, 4.640, 4.872, "saxophone"),
+    ]
+
+    def hann_cum(z):
+        z = np.clip(z, 0.0, 1.0)
+        c = z - np.sin(2.0 * pi * z) / (2.0 * pi)
+        return np.clip(c, 0.0, 1.0)
+
+    def sqrt_cum(z):
+        return np.sqrt(hann_cum(z))
+
+    def hann_kernel(off):
+        x = off / B
+        den = 1.0 - x * x
+        small = np.abs(den) < 1.0e-6
+        safe = np.where(small, 1.0, den)
+        val = np.sinc(x) / safe
+        val = np.where(small, 0.5, val)
+        return np.abs(val)
+
+    def sax_coeff(h, f):
+        roll = np.power(float(h), -0.92)
+        se = (
+            0.80
+            + 0.70 * np.exp(-((f - 900.0) / 500.0) ** 2)
+            + 0.35 * np.exp(-((f - 2200.0) / 900.0) ** 2)
+            + 0.18 * np.exp(-((f - 3600.0) / 1200.0) ** 2)
+        )
+        reed = 1.0 + (0.10 if (h % 2) else -0.08) + 0.045 * np.cos(0.83 * h + 0.4)
+        a = roll * se * reed
+        return min(1.55, max(0.0, float(a)))
+
+    high_shape = (0.08 + 0.92 * (1.0 - np.exp(-f_all / 1800.0))) * (
+        0.58 + 0.42 * np.exp(-f_all / 6500.0)
+    )
+    base_mag = 61.0
+    span = 18.0
+
+    for idx, (pitch, onset, offset, _inst) in enumerate(notes):
+        f0 = 440.0 * np.power(2.0, (pitch - 69.0) / 12.0)
+        fr0 = max(0, int(np.floor((onset - half) / dt)) - 4)
+        fr1 = min(T, int(np.ceil((offset + half) / dt)) + 5)
+        t = t_all[fr0:fr1]
+        u = t - onset
+
+        ramp_in = sqrt_cum((t - (onset - half)) / (2.0 * half))
+        ramp_out = sqrt_cum(((offset + half) - t) / (2.0 * half))
+        decay = 0.96 + 0.04 * np.exp(-np.maximum(u, 0.0) / 0.22)
+        trem = 1.0 + 0.016 * np.sin(2.0 * pi * 4.8 * t + 0.2) * hann_cum(u / 0.12)
+        intensity = 0.98 + 0.02 * np.sin(1.37 * idx + 0.4)
+        env = np.clip(ramp_in * ramp_out * decay * trem * intensity, 0.0, 1.05)
+
+        depth = (0.0018 + 0.0005 * np.sin(1.11 * idx)) * hann_cum(u / 0.11)
+        vib = depth * np.sin(2.0 * pi * 5.15 * t + 0.45)
+        mult = 1.0 + vib
+
+        fi = np.arange(fr0, fr1, dtype=float)[None, :]
+        kk = k_all[:, None]
+        q1 = np.sin(0.271 * kk + 0.937 * fi + 0.61 * idx)
+        q2 = np.cos(0.113 * kk - 0.451 * fi + 1.37 * idx)
+        texture = 0.55 + 0.45 * np.abs(q1 * q2)
+        attack_boost = 1.0 + 1.7 * np.exp(-np.maximum(u, 0.0) / 0.030)
+        noise = 1.15 * high_shape[:, None] * texture * (attack_boost * env)[None, :]
+        P[:, fr0:fr1] += noise * noise
+
+        H = int(7800.0 / f0)
+        for h in range(1, H + 1):
+            f_nom = h * f0
+            if f_nom > 7800.0:
+                break
+            a = sax_coeff(h, f_nom)
+            if a < 0.004:
+                continue
+            fc = f_nom * mult
+            cbin = fc / dft_hz
+            k0 = int(np.floor(np.min(cbin) - span))
+            k1 = int(np.ceil(np.max(cbin) + span)) + 1
+            k0 = max(0, k0)
+            k1 = min(n_bins, k1)
+            if k0 >= k1:
+                continue
+            kk = np.arange(k0, k1, dtype=float)
+            ker = hann_kernel(kk[:, None] * dft_hz - fc[None, :])
+            bright = 1.0 + (0.08 + 0.20 * min(h, 12) / 12.0) * np.exp(
+                -np.maximum(u, 0.0) / 0.045
+            )
+            amp = (base_mag * a) * (env * bright)[None, :]
+            templ = amp * ker
+            P[k0:k1, fr0:fr1] += templ * templ
+
+    M = np.sqrt(P)
+    db = np.full((n_bins, T), -80.0, dtype=float)
+    mask = M > 0.01
+    db[mask] = 20.0 * np.log10(M[mask] / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[~np.isfinite(db)] = -80.0
+    return db

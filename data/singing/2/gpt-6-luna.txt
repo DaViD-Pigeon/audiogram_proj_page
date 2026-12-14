@@ -1,0 +1,68 @@
+def draw():
+    grid = np.full((513, 1433), -80.0)
+    mag = np.zeros_like(grid)
+    times = np.arange(1433) * 0.004
+    freqs = np.arange(513) * 15.625
+    segments = [
+        (69, 0.06, 0.762, 0),
+        (67, 0.762, 1.25, 1),
+        (67, 1.25, 1.51, 2),
+        (64, 1.51, 1.76, 3),
+        (65, 1.76, 2.249, 4),
+        (64, 2.249, 2.97, 5),
+        (62, 3.33, 3.844, 6),
+        (65, 3.844, 4.254, 6),
+        (67, 4.254, 4.644, 6),
+        (69, 4.644, 4.905, 6),
+        (62, 4.905, 5.63, 6),
+    ]
+    vowel_formants = [
+        (360.0, 2550.0, 3300.0),
+        (600.0, 1750.0, 2800.0),
+        (500.0, 1450.0, 2500.0),
+        (400.0, 1900.0, 2800.0),
+        (370.0, 2200.0, 3100.0),
+        (450.0, 1600.0, 2700.0),
+        (750.0, 1250.0, 2550.0),
+    ]
+    for pitch, start, end, vowel in segments:
+        active = np.flatnonzero((times >= start) & (times < end))
+        f1, f2, f3 = vowel_formants[vowel]
+        for frame in active:
+            t = times[frame]
+            phase = (t - start) / (end - start)
+            attack = np.clip((t - start) / 0.035, 0.0, 1.0)
+            release = np.clip((end - t) / 0.045, 0.0, 1.0)
+            env = (0.68 + 0.32 * np.sin(np.pi * phase) ** 0.5) * attack * release
+            vibrato = 1.0 + 0.006 * np.sin(2.0 * np.pi * 5.2 * (t - start))
+            f0 = 440.0 * 2.0 ** ((pitch - 69) / 12.0) * vibrato
+            harmonics = np.arange(1, 24)
+            harmonic_freqs = harmonics * f0
+            formant = (
+                0.35
+                + 1.2 * np.exp(-0.5 * ((harmonic_freqs - f1) / 170.0) ** 2)
+                + 1.0 * np.exp(-0.5 * ((harmonic_freqs - f2) / 330.0) ** 2)
+                + 0.65 * np.exp(-0.5 * ((harmonic_freqs - f3) / 450.0) ** 2)
+            )
+            harmonic_amp = 46.0 * env * formant / (harmonics ** 0.72)
+            for j in range(harmonics.size):
+                center = harmonic_freqs[j]
+                if center < 7900.0:
+                    line = np.exp(-0.5 * ((freqs - center) / 20.0) ** 2)
+                    mag[:, frame] = mag[:, frame] + harmonic_amp[j] * line
+    noises = [
+        (0.055, 0.115, 3.0, 1200.0),
+        (0.43, 0.49, 2.0, 900.0),
+        (0.755, 0.80, 3.5, 1800.0),
+        (1.235, 1.29, 3.0, 2200.0),
+        (1.49, 1.56, 4.0, 1100.0),
+        (2.68, 2.82, 4.0, 3200.0),
+        (3.31, 3.39, 3.0, 800.0),
+    ]
+    for start, end, level, center in noises:
+        active = np.flatnonzero((times >= start) & (times < end))
+        profile = level * (0.25 + 0.75 * np.exp(-0.5 * ((freqs - center) / 1500.0) ** 2))
+        for frame in active:
+            mag[:, frame] = mag[:, frame] + profile
+    grid = np.clip(20.0 * np.log10(np.maximum(mag, 1e-4) / 100.0), -80.0, 0.0)
+    return grid

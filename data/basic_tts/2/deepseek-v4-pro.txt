@@ -1,0 +1,195 @@
+def draw():
+    SR = 16000
+    NFFT = 1024
+    HOP = 64
+    T = 620
+    NBINS = 513
+    FREQS = np.arange(NBINS) * (SR / NFFT)
+    TIMES = np.arange(T) * (HOP / SR)
+    floor = 10.0 ** (-80.0 / 20.0)
+    mag = np.full((NBINS, T), floor, dtype=np.float64)
+
+    def env_adsr(t, start, end, attack=0.012, release=0.025):
+        if t < start or t > end:
+            return 0.0
+        dur = end - start
+        if dur <= 1e-8:
+            return 0.0
+        attack = min(attack, dur * 0.5)
+        release = min(release, dur * 0.5)
+        if t < start + attack:
+            return (t - start) / attack
+        if t > end - release:
+            return max(0.0, (end - t) / release)
+        return 1.0
+
+    def add_harmonics(frame, f0, amp, formants):
+        if f0 <= 0 or amp <= 1e-5:
+            return
+        n_max = int(8000.0 // f0)
+        if n_max < 1:
+            return
+        n = np.arange(1, n_max + 1, dtype=np.float64)
+        hf = n * f0
+        env = np.full_like(hf, 0.02)
+        for F, A, B in formants:
+            env += A * np.exp(-0.5 * ((hf - F) / B) ** 2)
+        roll = 1.0 / (n ** 0.85)
+        h_amp = amp * env * roll
+        freq_res = SR / NFFT
+        for ih, h in enumerate(hf):
+            val = h_amp[ih]
+            if val <= 1e-8:
+                continue
+            kc = int(np.floor(h / freq_res + 0.5))
+            for dk in range(-4, 5):
+                kk = kc + dk
+                if 0 <= kk < NBINS:
+                    mag[kk, frame] += val * np.exp(-0.5 * (dk / 1.8) ** 2)
+
+    def add_voiced(start, end, formants, f0_points, amp=1.8, attack=0.02, release=0.025):
+        fpts = np.array(f0_points, dtype=np.float64)
+        for i, t in enumerate(TIMES):
+            if t < start or t > end:
+                continue
+            f0 = float(np.interp(t, fpts[:, 0], fpts[:, 1]))
+            env = env_adsr(t, start, end, attack, release)
+            if env > 0.005 and f0 > 20:
+                add_harmonics(i, f0, amp * env, formants)
+
+    def add_voiced_move(start, end, f0_points, formant_points, amp=1.8, attack=0.02, release=0.025):
+        fpts = np.array(f0_points, dtype=np.float64)
+        ftimes = np.array([p[0] for p in formant_points], dtype=np.float64)
+        n_form = len(formant_points[0][1])
+        arrays = []
+        for idx in range(n_form):
+            Fs = np.array([p[1][idx][0] for p in formant_points], dtype=np.float64)
+            As = np.array([p[1][idx][1] for p in formant_points], dtype=np.float64)
+            Bs = np.array([p[1][idx][2] for p in formant_points], dtype=np.float64)
+            arrays.append((Fs, As, Bs))
+        for i, t in enumerate(TIMES):
+            if t < start or t > end:
+                continue
+            f0 = float(np.interp(t, fpts[:, 0], fpts[:, 1]))
+            env = env_adsr(t, start, end, attack, release)
+            if env <= 0.005 or f0 <= 20:
+                continue
+            forms = []
+            for Fs, As, Bs in arrays:
+                F = float(np.interp(t, ftimes, Fs))
+                A = float(np.interp(t, ftimes, As))
+                B = float(np.interp(t, ftimes, Bs))
+                forms.append((F, A, B))
+            add_harmonics(i, f0, amp * env, forms)
+
+    def add_noise(start, end, center=3000.0, bw=1500.0, amp=0.3, low_cut=0.0, high_cut=8000.0, attack=0.008, release=0.02):
+        shape = np.exp(-0.5 * ((FREQS - center) / bw) ** 2)
+        if low_cut > 0:
+            shape = shape * (1.0 / (1.0 + np.exp(-(FREQS - low_cut) / 120.0)))
+        if high_cut < 8000:
+            shape = shape * (1.0 / (1.0 + np.exp((FREQS - high_cut) / 120.0)))
+        for i, t in enumerate(TIMES):
+            if t < start or t > end:
+                continue
+            env = env_adsr(t, start, end, attack, release)
+            if env > 0.001:
+                mag[:, i] += env * amp * shape
+
+    def VOWEL(F1, F2, F3=2600.0, F4=3500.0):
+        return [(F1, 1.0, 80.0), (F2, 0.5, 120.0), (F3, 0.3, 180.0), (F4, 0.2, 300.0)]
+
+    def NASAL_N():
+        return [(250.0, 0.9, 100.0), (1400.0, 0.4, 180.0), (2400.0, 0.25, 300.0), (3200.0, 0.1, 300.0)]
+
+    def NASAL_NG():
+        return [(250.0, 0.9, 100.0), (1100.0, 0.4, 180.0), (2200.0, 0.25, 300.0), (3200.0, 0.1, 300.0)]
+
+    # ta
+    add_noise(0.14, 0.24, center=3500.0, bw=1800.0, amp=0.30, low_cut=1500.0)
+    add_voiced(0.21, 0.34, VOWEL(700.0, 1200.0, 2600.0, 3500.0),
+               [(0.21, 165.0), (0.27, 170.0), (0.34, 158.0)], amp=1.8)
+
+    # de
+    add_voiced(0.34, 0.38, VOWEL(400.0, 1400.0, 2500.0, 3400.0),
+               [(0.34, 135.0), (0.38, 130.0)], amp=0.7)
+    add_noise(0.37, 0.39, center=2500.0, bw=1200.0, amp=0.20, low_cut=800.0)
+    add_voiced(0.38, 0.48, VOWEL(500.0, 950.0, 2550.0, 3400.0),
+               [(0.38, 140.0), (0.43, 140.0), (0.48, 130.0)], amp=1.4)
+
+    # xing
+    add_noise(0.48, 0.58, center=3200.0, bw=1800.0, amp=0.30, low_cut=1800.0)
+    add_voiced(0.54, 0.65, VOWEL(300.0, 2200.0, 2900.0, 3400.0),
+               [(0.54, 170.0), (0.60, 155.0), (0.65, 135.0)], amp=1.2)
+    add_voiced(0.63, 0.72, NASAL_NG(),
+               [(0.63, 130.0), (0.68, 112.0), (0.72, 105.0)], amp=0.9)
+
+    # ge
+    add_noise(0.72, 0.76, center=2400.0, bw=1200.0, amp=0.40, low_cut=700.0)
+    add_voiced(0.76, 0.85, VOWEL(500.0, 950.0, 2550.0, 3400.0),
+               [(0.76, 125.0), (0.80, 140.0), (0.85, 152.0)], amp=1.7)
+
+    # he
+    add_noise(0.85, 0.91, center=2600.0, bw=1600.0, amp=0.26, low_cut=1200.0)
+    add_voiced(0.89, 0.96, VOWEL(500.0, 950.0, 2550.0, 3400.0),
+               [(0.89, 125.0), (0.92, 145.0), (0.96, 155.0)], amp=1.5)
+
+    # wo
+    add_voiced_move(0.96, 1.11,
+                    [(0.96, 130.0), (1.00, 115.0), (1.05, 90.0), (1.10, 140.0)],
+                    [(0.96, VOWEL(350.0, 800.0, 2400.0, 3300.0)),
+                     (1.03, VOWEL(500.0, 800.0, 2500.0, 3400.0)),
+                     (1.11, VOWEL(500.0, 800.0, 2500.0, 3400.0))],
+                    amp=1.6)
+
+    # de
+    add_voiced(1.11, 1.15, VOWEL(400.0, 1400.0, 2500.0, 3400.0),
+               [(1.11, 125.0), (1.15, 120.0)], amp=0.7)
+    add_noise(1.14, 1.16, center=2500.0, bw=1200.0, amp=0.20, low_cut=800.0)
+    add_voiced(1.15, 1.22, VOWEL(500.0, 950.0, 2550.0, 3400.0),
+               [(1.15, 125.0), (1.19, 125.0), (1.22, 118.0)], amp=1.2)
+
+    # wan
+    add_voiced_move(1.22, 1.38,
+                    [(1.22, 120.0), (1.27, 135.0), (1.32, 152.0), (1.38, 160.0)],
+                    [(1.22, VOWEL(350.0, 1000.0, 2300.0, 3300.0)),
+                     (1.29, VOWEL(700.0, 1200.0, 2600.0, 3500.0)),
+                     (1.38, VOWEL(700.0, 1200.0, 2600.0, 3500.0))],
+                    amp=1.7)
+    add_voiced(1.36, 1.42, NASAL_N(),
+               [(1.36, 160.0), (1.42, 155.0)], amp=0.8)
+
+    # quan
+    add_noise(1.42, 1.51, center=3300.0, bw=1700.0, amp=0.32, low_cut=1800.0)
+    add_voiced_move(1.50, 1.62,
+                    [(1.50, 135.0), (1.54, 150.0), (1.58, 162.0), (1.62, 168.0)],
+                    [(1.50, VOWEL(300.0, 1900.0, 2500.0, 3400.0)),
+                     (1.56, VOWEL(450.0, 1500.0, 2500.0, 3400.0)),
+                     (1.62, VOWEL(500.0, 1500.0, 2500.0, 3400.0))],
+                    amp=1.2)
+    add_voiced(1.60, 1.65, NASAL_N(),
+               [(1.60, 168.0), (1.65, 160.0)], amp=0.8)
+
+    # xiang
+    add_noise(1.65, 1.72, center=3200.0, bw=1800.0, amp=0.28, low_cut=1800.0)
+    add_voiced_move(1.69, 1.82,
+                    [(1.69, 168.0), (1.73, 170.0), (1.77, 172.0), (1.82, 170.0)],
+                    [(1.69, VOWEL(300.0, 2200.0, 2900.0, 3400.0)),
+                     (1.75, VOWEL(450.0, 1700.0, 2700.0, 3400.0)),
+                     (1.82, VOWEL(700.0, 1200.0, 2600.0, 3500.0))],
+                    amp=1.4)
+    add_voiced(1.80, 1.88, NASAL_NG(),
+               [(1.80, 168.0), (1.84, 165.0), (1.88, 160.0)], amp=0.9)
+
+    # fan
+    add_noise(1.88, 1.98, center=3500.0, bw=1800.0, amp=0.28, low_cut=1600.0)
+    add_voiced_move(1.97, 2.15,
+                    [(1.97, 115.0), (2.02, 95.0), (2.06, 115.0), (2.10, 140.0), (2.15, 130.0)],
+                    [(1.97, VOWEL(700.0, 1200.0, 2600.0, 3500.0)),
+                     (2.04, VOWEL(680.0, 1250.0, 2550.0, 3400.0)),
+                     (2.10, VOWEL(500.0, 1300.0, 2400.0, 3300.0)),
+                     (2.15, NASAL_N())],
+                    amp=1.6)
+
+    db = 20.0 * np.log10(np.maximum(mag, floor))
+    db = np.clip(db, -80.0, 0.0)
+    return db

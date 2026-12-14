@@ -1,0 +1,113 @@
+def draw():
+    segs = []
+
+    def S(dur, F1, F2, F3, v=0.0, hf=1.0, na=0.0, nc=3000.0, nb=1000.0, asp=0.0, f0s=140.0, f0e=None):
+        if f0e is None:
+            f0e = f0s
+        segs.append((dur, F1, F2, F3, v, hf, na, nc, nb, asp, f0s, f0e))
+
+    # Wow,
+    S(300, 320, 700, 2200, f0s=165)
+    S(70, 320, 700, 2200, v=0.5, hf=0.5, f0s=165, f0e=185)
+    S(150, 750, 1150, 2450, v=1.0, f0s=185, f0e=225)
+    S(120, 430, 850, 2350, v=0.8, f0s=225, f0e=160)
+    S(180, 650, 1700, 2500, f0s=150)
+    # thank you.
+    S(90, 650, 1700, 2500, na=0.005, nc=5000, nb=3000, asp=0.003, f0s=150)
+    S(140, 720, 1700, 2450, v=1.0, f0s=150, f0e=140)
+    S(80, 300, 1900, 2500, v=0.45, hf=0.25, f0s=140, f0e=132)
+    S(50, 300, 2000, 2500, f0s=135)
+    S(30, 300, 2200, 2800, na=0.02, nc=2600, nb=800, asp=0.006, f0s=135)
+    S(60, 290, 2150, 2900, v=0.6, hf=0.8, f0s=135, f0e=128)
+    S(150, 330, 1100, 2300, v=0.9, f0s=128, f0e=105)
+    S(300, 520, 1850, 2500, f0s=140)
+    # Hey,
+    S(70, 520, 1850, 2500, asp=0.025, f0s=140)
+    S(100, 520, 1850, 2500, v=1.0, f0s=140, f0e=160)
+    S(130, 360, 2150, 2700, v=0.9, f0s=160, f0e=195)
+    S(200, 750, 1200, 2500, f0s=150)
+    # I'm sure he would like you too.
+    S(90, 750, 1200, 2500, v=1.0, f0s=150, f0e=155)
+    S(70, 450, 1800, 2550, v=0.9, f0s=155, f0e=150)
+    S(70, 260, 1100, 2200, v=0.45, hf=0.25, f0s=150, f0e=148)
+    S(120, 450, 1600, 2400, na=0.04, nc=2900, nb=1300, f0s=158)
+    S(70, 470, 1100, 2300, v=0.95, f0s=160, f0e=165)
+    S(60, 450, 1250, 1650, v=0.75, hf=0.7, f0s=165, f0e=155)
+    S(50, 300, 2200, 2900, asp=0.02, f0s=165)
+    S(80, 290, 2250, 2950, v=0.9, f0s=165, f0e=160)
+    S(50, 320, 750, 2200, v=0.55, hf=0.5, f0s=155, f0e=150)
+    S(60, 450, 1050, 2300, v=0.9, f0s=150, f0e=145)
+    S(40, 400, 1500, 2500, f0s=148)
+    S(15, 400, 1500, 2500, na=0.015, nc=4000, nb=1500, f0s=150)
+    S(60, 380, 950, 2600, v=0.6, hf=0.5, f0s=150, f0e=160)
+    S(70, 750, 1250, 2500, v=1.0, f0s=165, f0e=170)
+    S(60, 480, 1750, 2500, v=0.9, f0s=170, f0e=160)
+    S(50, 300, 2000, 2600, f0s=155)
+    S(30, 300, 2100, 2800, na=0.02, nc=2400, nb=800, asp=0.006, f0s=152)
+    S(50, 290, 2100, 2800, v=0.6, hf=0.8, f0s=150, f0e=145)
+    S(90, 330, 1300, 2300, v=0.85, f0s=150, f0e=140)
+    S(50, 330, 1300, 2300, f0s=140)
+    S(40, 330, 1300, 2300, na=0.02, nc=4500, nb=2000, asp=0.012, f0s=140)
+    S(220, 330, 1300, 2300, v=0.9, f0s=140, f0e=105)
+    S(350, 330, 1300, 2300, f0s=105)
+
+    cols = [[] for _ in range(10)]
+    for (dur, F1, F2, F3, v, hf, na, nc, nb, asp, f0s, f0e) in segs:
+        n = max(1, int(round(dur / 4.0)))
+        for i in range(n):
+            a = i / max(1, n - 1)
+            vals = [F1, F2, F3, v, hf, na, nc, nb, asp, f0s + (f0e - f0s) * a]
+            for c, val in zip(cols, vals):
+                c.append(val)
+    arr = [np.array(c, dtype=float) for c in cols]
+
+    def sm(x, w):
+        k = np.hanning(w + 2)[1:-1]
+        k = k / k.sum()
+        xp = np.concatenate([np.full(w, x[0]), x, np.full(w, x[-1])])
+        return np.convolve(xp, k, 'same')[w:-w]
+
+    F1 = sm(arr[0], 11); F2 = sm(arr[1], 11); F3 = sm(arr[2], 11)
+    V = sm(arr[3], 5); HF = sm(arr[4], 7)
+    NA = sm(arr[5], 3); NC = sm(arr[6], 3); NB = sm(arr[7], 3); AS = sm(arr[8], 3)
+    F0 = sm(arr[9], 7)
+    T = len(F0)
+
+    freqs = np.arange(513) * 15.625
+
+    def R(f, F, B):
+        return 1.0 / np.sqrt(1.0 + ((f - F) / (B / 2.0)) ** 2)
+
+    def env(f, a, b, c, hf):
+        return (0.1 / np.sqrt(1.0 + (f / 250.0) ** 2)
+                + 1.0 * R(f, a, 90.0)
+                + 0.7 * hf * R(f, b, 110.0)
+                + 0.45 * hf * R(f, c, 160.0)
+                + 0.25 * hf * R(f, 3400.0, 250.0)
+                + 0.15 * hf * R(f, 4300.0, 350.0)
+                + 0.004)
+
+    out = np.full((513, T), -80.0)
+    kk = np.arange(513, dtype=float)
+    for t in range(T):
+        vspec = np.zeros(513)
+        if V[t] > 0.01:
+            f0 = F0[t]
+            nh = int(7900.0 / f0)
+            h = np.arange(1, nh + 1, dtype=float)
+            hfq = f0 * h
+            amps = V[t] * env(hfq, F1[t], F2[t], F3[t], HF[t]) / h
+            lobe = np.exp(-0.5 * ((freqs[None, :] - hfq[:, None]) / 34.0) ** 2)
+            vspec = (amps[:, None] * lobe).sum(axis=0)
+        nspec = np.zeros(513)
+        if NA[t] > 1e-4 or AS[t] > 1e-4:
+            x = np.sin(kk * 12.9898 + t * 78.233) * 43758.5453
+            tex = 0.3 + 1.2 * (x - np.floor(x))
+            nspec = (NA[t] * np.exp(-0.5 * ((freqs - NC[t]) / NB[t]) ** 2)
+                     + AS[t] * env(freqs, F1[t], F2[t], F3[t], 1.0)) * tex
+        tot = np.sqrt(vspec ** 2 + nspec ** 2)
+        db = 20.0 * np.log10(np.maximum(tot, 1e-4))
+        out[:, t] = np.clip(db, -80.0, 0.0)
+
+    out = np.nan_to_num(out, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return out

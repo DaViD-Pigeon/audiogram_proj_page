@@ -1,0 +1,234 @@
+def draw():
+    spec = np.full((513, 2501), -80.0)
+    dt = 0.004
+    df = 15.625
+    nf = 2501
+
+    def draw_tone(start, dur, freq, amp, harmonics=12, attack=0.008,
+                  release=0.05, decay=0.0, width=1.15, detune=0.0):
+        n0 = max(0, int(start / dt))
+        n1 = min(nf, int((start + dur) / dt))
+        if n1 <= n0:
+            return
+        tt = np.arange(n0, n1) * dt - start
+        env = np.minimum(1.0, tt / max(attack, 0.001))
+        env *= np.minimum(1.0, np.maximum(0.0, (dur - tt) / max(release, 0.001)))
+        if decay > 0.0:
+            env *= np.exp(-tt / decay)
+        env = np.clip(env, 0.0, 1.0)
+        for h in range(1, harmonics + 1):
+            fh = freq * h * (1.0 + detune)
+            if fh > 7900.0:
+                break
+            center = fh / df
+            strength = amp - 20.0 * np.log10(float(h) ** 1.12)
+            for off in range(-3, 4):
+                b = int(np.rint(center)) + off
+                if b < 1 or b > 512:
+                    continue
+                shape = np.exp(-0.5 * (off / width) ** 2)
+                val = strength + 20.0 * np.log10(shape) + 20.0 * np.log10(np.maximum(env, 1e-10))
+                spec[b, n0:n1] = np.maximum(spec[b, n0:n1], val)
+
+    def noise_band(start, dur, f1, f2, amp, decay, step=2):
+        n0 = max(0, int(start / dt))
+        n1 = min(nf, int((start + dur) / dt))
+        if n1 <= n0:
+            return
+        tt = np.arange(n0, n1) * dt - start
+        env = np.exp(-tt / decay)
+        env *= np.minimum(1.0, tt / 0.0015)
+        env *= np.minimum(1.0, np.maximum(0.0, (dur - tt) / 0.02))
+        b0 = max(1, int(f1 / df))
+        b1 = min(512, int(f2 / df))
+        for b in range(b0, b1 + 1, step):
+            texture = 0.48 + 0.25 * np.sin(0.731 * b + 0.4)
+            texture += 0.18 * np.sin(1.913 * b + 11.0 * tt)
+            texture += 0.09 * np.sin(0.117 * b - 23.0 * tt)
+            texture = np.clip(texture, 0.04, 1.0)
+            val = amp + 20.0 * np.log10(env * texture)
+            spec[b, n0:n1] = np.maximum(spec[b, n0:n1], val)
+
+    def kick(start, amp=-14.0, dur=0.58):
+        n0 = max(0, int(start / dt))
+        n1 = min(nf, int((start + dur) / dt))
+        if n1 <= n0:
+            return
+        tt = np.arange(n0, n1) * dt - start
+        env = np.exp(-tt / 0.155)
+        env *= 1.0 - np.exp(-tt / 0.0025)
+        env *= np.minimum(1.0, np.maximum(0.0, (dur - tt) / 0.07))
+        center = (46.0 + 104.0 * np.exp(-tt / 0.047)) / df
+        for b in range(1, 14):
+            shape = np.exp(-0.5 * ((b - center) / 1.05) ** 2)
+            val = amp + 20.0 * np.log10(shape * env + 1e-10)
+            spec[b, n0:n1] = np.maximum(spec[b, n0:n1], val)
+        draw_tone(start, min(dur, 0.42), 92.0, amp - 8.0, harmonics=3,
+                  attack=0.002, release=0.05, decay=0.11, width=1.8)
+        noise_band(start, 0.075, 900.0, 6200.0, amp - 17.0, 0.017, step=2)
+
+    def snare(start, amp=-22.0, soft=False):
+        dur = 0.28 if not soft else 0.18
+        noise_band(start, dur, 750.0, 8200.0, amp, 0.105 if not soft else 0.065, step=2)
+        draw_tone(start, dur, 185.0, amp - 3.0, harmonics=4,
+                  attack=0.0015, release=0.035, decay=0.085, width=1.7)
+        draw_tone(start, dur, 327.0, amp - 8.0, harmonics=3,
+                  attack=0.0015, release=0.03, decay=0.06, width=1.5)
+
+    def tom(start, freq, amp=-20.0, dur=0.38):
+        draw_tone(start, dur, freq, amp, harmonics=5, attack=0.002,
+                  release=0.06, decay=0.17, width=1.4)
+        noise_band(start, 0.09, 250.0, 2400.0, amp - 12.0, 0.03, step=2)
+
+    def hat(start, amp=-35.0, open_hat=False):
+        dur = 0.24 if open_hat else 0.085
+        noise_band(start, dur, 5200.0, 10200.0, amp,
+                   0.075 if open_hat else 0.026, step=3)
+
+    def crash(start, amp=-28.0, dur=1.65):
+        n0 = max(0, int(start / dt))
+        n1 = min(nf, int((start + dur) / dt))
+        if n1 <= n0:
+            return
+        tt = np.arange(n0, n1) * dt - start
+        env = np.exp(-tt / (dur * 0.34))
+        env *= 1.0 - np.exp(-tt / 0.002)
+        env *= np.minimum(1.0, np.maximum(0.0, (dur - tt) / 0.18))
+        for p in range(100):
+            q = (p * 2654435761) % 1000003
+            frac = q / 1000003.0
+            f = 2100.0 + 6900.0 * frac
+            b = int(f / df)
+            if b < 2 or b > 511:
+                continue
+            shimmer = 0.35 + 0.65 * np.sin(tt * (5.0 + 9.0 * frac) + p * 1.73) ** 2
+            strength = amp - 7.0 * frac + 4.0 * np.sin(p * 2.31)
+            val = strength + 20.0 * np.log10(env * shimmer + 1e-10)
+            spec[b, n0:n1] = np.maximum(spec[b, n0:n1], val)
+            if p % 5 == 0 and b < 510:
+                spec[b + 1, n0:n1] = np.maximum(spec[b + 1, n0:n1], val - 5.0)
+        noise_band(start, 0.16, 2500.0, 10500.0, amp - 5.0, 0.045, step=3)
+
+    def riser(start, dur, amp=-37.0):
+        n0 = max(0, int(start / dt))
+        n1 = min(nf, int((start + dur) / dt))
+        if n1 <= n0:
+            return
+        tt = np.arange(n0, n1) * dt - start
+        for b in range(120, 510, 4):
+            arrival = dur * 0.82 * (b - 120) / 390.0
+            env = np.clip((tt - arrival) / 0.09, 0.0, 1.0)
+            env *= np.clip((dur - tt) / 0.07, 0.0, 1.0)
+            texture = 0.4 + 0.35 * np.sin(0.39 * b + 14.0 * tt) ** 2
+            texture += 0.25 * np.sin(1.27 * b - 19.0 * tt) ** 2
+            val = amp + 20.0 * np.log10(env * texture + 1e-10)
+            spec[b, n0:n1] = np.maximum(spec[b, n0:n1], val)
+
+    def brass_chord(start, dur, notes, amp):
+        noise_band(start, min(dur, 0.12), 1100.0, 5200.0,
+                   amp - 18.0, 0.026, step=2)
+        for f in notes:
+            draw_tone(start, dur, f, amp, harmonics=15,
+                      attack=0.009, release=0.055, width=1.05)
+            draw_tone(start, dur, f, amp - 5.0, harmonics=12,
+                      attack=0.011, release=0.06, width=0.95, detune=-0.0013)
+            draw_tone(start, dur, f, amp - 4.5, harmonics=12,
+                      attack=0.01, release=0.06, width=0.95, detune=0.0015)
+
+    # Low sustained string/tuba foundation, entering after the opening silence.
+    draw_tone(0.40, 14.95, 36.708, -39.0, harmonics=7,
+              attack=0.45, release=0.55, width=1.6)
+    draw_tone(0.55, 14.70, 73.416, -37.0, harmonics=6,
+              attack=0.35, release=0.60, width=1.8)
+
+    chords = [
+        [146.832, 220.000, 293.665, 349.228],
+        [116.541, 174.614, 233.082, 293.665],
+        [97.999, 146.832, 195.998, 233.082],
+        [110.000, 164.814, 220.000, 277.183],
+        [146.832, 220.000, 293.665, 349.228],
+        [130.813, 195.998, 261.626, 329.628],
+        [116.541, 174.614, 233.082, 293.665],
+        [110.000, 164.814, 220.000, 277.183, 440.000]
+    ]
+    roots = [73.416, 58.270, 49.000, 55.000, 73.416, 65.406, 58.270, 55.000]
+    dynamics = [-22.0, -20.5, -21.0, -19.0, -18.0, -19.0, -18.0, -16.0]
+
+    for bar in range(8):
+        ts = 0.5 + 2.0 * bar
+        notes = chords[bar]
+        amp = dynamics[bar]
+
+        if bar < 2:
+            hits = [(0.00, 0.48), (1.00, 0.28), (1.50, 0.34)]
+        elif bar < 6:
+            hits = [(0.00, 0.34), (0.50, 0.22), (0.75, 0.22),
+                    (1.25, 0.22), (1.50, 0.32)]
+        elif bar == 6:
+            hits = [(0.00, 0.28), (0.25, 0.20), (0.50, 0.20),
+                    (0.75, 0.20), (1.00, 0.20), (1.25, 0.20),
+                    (1.50, 0.20), (1.75, 0.20)]
+        else:
+            hits = [(0.00, 0.90)]
+
+        for off, length in hits:
+            brass_chord(ts + off, length, notes, amp)
+
+        # Pulsing low strings: root, fifth, octave, and return.
+        pattern = [1.0, 1.0, 1.5, 1.0, 2.0, 1.5, 1.0, 1.5]
+        for j, ratio in enumerate(pattern):
+            st = ts + 0.25 * j
+            if st < 14.45:
+                draw_tone(st, 0.20, roots[bar] * ratio, -27.0,
+                          harmonics=7, attack=0.006, release=0.045,
+                          decay=0.16, width=1.35)
+
+        # Four-square bass-drum march with extra off-beat punches.
+        kick(ts, -12.5 if bar >= 4 else -14.0)
+        kick(ts + 0.50, -14.5)
+        kick(ts + 1.00, -13.5 if bar >= 4 else -15.0)
+        kick(ts + 1.50, -15.0)
+        if 2 <= bar <= 6:
+            kick(ts + 0.25, -18.5, 0.42)
+            kick(ts + 1.25, -18.0, 0.42)
+
+        # Dry military snare on beats two and four.
+        if bar > 0:
+            snare(ts + 0.50, -21.5)
+            snare(ts + 1.50, -22.0)
+
+        # Closed and open hi-hat eighths.
+        if 1 <= bar <= 6:
+            for j in range(8):
+                hat(ts + 0.25 * j, -36.0 if j % 2 == 0 else -33.5,
+                    open_hat=(j == 7))
+
+    # Section crashes and low cinematic impacts.
+    for st in [0.5, 4.5, 8.5, 12.5]:
+        crash(st, -28.0, 1.8)
+        kick(st, -10.5, 0.85)
+        draw_tone(st, 0.95, 36.708, -25.0, harmonics=5,
+                  attack=0.003, release=0.15, decay=0.31, width=2.0)
+
+    # Snare rolls and descending tom fills at phrase boundaries.
+    for base in [3.75, 7.75, 11.75]:
+        for j in range(8):
+            snare(base + 0.0625 * j, -30.0 + 0.65 * j, soft=True)
+
+    for base in [4.0, 8.0, 12.0]:
+        pitches = [196.0, 164.0, 138.0, 110.0]
+        for j, f in enumerate(pitches):
+            tom(base + 0.125 * j, f, -20.5 + j * 0.5, 0.30)
+
+    riser(7.40, 1.05, -36.0)
+    riser(13.35, 1.10, -34.5)
+
+    # Final unison attack and ringing cymbal, then approximately half a second of silence.
+    brass_chord(14.50, 0.88, chords[7], -15.5)
+    draw_tone(14.50, 0.92, 55.0, -23.0, harmonics=8,
+              attack=0.004, release=0.14, decay=0.34, width=1.8)
+    kick(14.50, -10.0, 0.90)
+    crash(14.50, -26.0, 1.05)
+    tom(14.50, 92.5, -21.0, 0.55)
+
+    return np.clip(spec, -80.0, 0.0)

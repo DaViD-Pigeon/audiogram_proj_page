@@ -1,0 +1,138 @@
+def draw():
+    n_bins = 513
+    n_frames = 1021
+    grid = np.full((513, 1021), -80.0)
+    mag = np.zeros_like(grid)
+
+    params = dict()
+    params["bin_hz"] = 16000.0 / 1024.0
+    params["start_frame"] = 12.0
+    params["end_frame"] = 1008.0
+    params["total_time"] = 4.08
+    params["base_amp"] = 70.0
+
+    freqs = np.arange(n_bins) * params["bin_hz"]
+
+    pitches = [58, 60, 62, 63, 62, 63, 64, 63, 63, 58, 58, 60, 63]
+    onsets = [0.0, 0.22, 0.46, 0.78, 0.98, 1.23, 1.49, 1.76, 2.02, 2.259, 2.65, 3.004, 3.77]
+    offsets = [0.22, 0.46, 0.78, 0.98, 1.23, 1.49, 1.76, 2.02, 2.259, 2.65, 3.004, 3.48, 4.08]
+
+    forms = [
+        [(320.0, 110.0, 1.0), (760.0, 170.0, 0.75), (2400.0, 350.0, 0.30)],
+        [(500.0, 130.0, 0.95), (920.0, 180.0, 0.70), (2500.0, 350.0, 0.30)],
+        [(480.0, 140.0, 0.90), (1450.0, 250.0, 0.65), (2500.0, 350.0, 0.28)],
+        [(500.0, 150.0, 0.90), (1500.0, 250.0, 0.60), (2500.0, 350.0, 0.25)],
+        [(300.0, 110.0, 1.0), (2200.0, 300.0, 0.55), (3000.0, 400.0, 0.22)],
+        [(330.0, 120.0, 0.95), (2300.0, 300.0, 0.55), (3000.0, 400.0, 0.22)],
+        [(400.0, 130.0, 0.95), (820.0, 180.0, 0.70), (2400.0, 350.0, 0.30)],
+        [(520.0, 150.0, 0.90), (900.0, 180.0, 0.65), (2500.0, 350.0, 0.30)],
+        [(500.0, 150.0, 0.90), (1500.0, 250.0, 0.60), (2500.0, 350.0, 0.25)],
+        [(520.0, 150.0, 0.90), (820.0, 180.0, 0.65), (2500.0, 350.0, 0.30)],
+        [(500.0, 140.0, 0.90), (1450.0, 250.0, 0.60), (2500.0, 350.0, 0.28)],
+        [(500.0, 140.0, 0.90), (1450.0, 250.0, 0.60), (2500.0, 350.0, 0.28)],
+        [(680.0, 160.0, 0.85), (1200.0, 220.0, 0.65), (2600.0, 350.0, 0.30)]
+    ]
+
+    def formant_gain(f, form):
+        g = 0.03
+        for c, bw, a in form:
+            g = g + a * np.exp(-0.5 * ((f - c) / bw) ** 2)
+        return g
+
+    def env_at(t, dur):
+        att = 0.018
+        rel = 0.035
+        if dur < 0.14:
+            att = dur * 0.18
+            rel = dur * 0.28
+        if att < 0.002:
+            att = 0.002
+        if rel < 0.002:
+            rel = 0.002
+        if t < 0.0:
+            t = 0.0
+        if t > dur:
+            t = dur
+        val = 1.0
+        if t < att:
+            val = 0.5 - 0.5 * np.cos(np.pi * t / att)
+        if t > dur - rel:
+            r = (dur - t) / rel
+            if r < 0.0:
+                r = 0.0
+            if r > 1.0:
+                r = 1.0
+            val = val * (0.5 - 0.5 * np.cos(np.pi * r))
+        val = val * (0.82 + 0.18 * np.exp(-t / 0.25))
+        return val
+
+    frame_scale = (params["end_frame"] - params["start_frame"]) / params["total_time"]
+
+    for i in range(len(pitches)):
+        pitch = pitches[i]
+        onset = onsets[i]
+        offset = offsets[i]
+        dur = offset - onset
+        f0 = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+        fs = params["start_frame"] + onset * frame_scale
+        fe = params["start_frame"] + offset * frame_scale
+        first = int(np.floor(fs))
+        last = int(np.ceil(fe))
+        if first < 0:
+            first = 0
+        if last > n_frames - 1:
+            last = n_frames - 1
+
+        for frame in range(first, last + 1):
+            t = (frame - fs) / frame_scale
+            if t < 0.0:
+                t = 0.0
+            if t > dur:
+                t = dur
+            env = env_at(t, dur)
+            if env <= 0.0001:
+                continue
+
+            vib = 1.0 + 0.0045 * np.sin(2.0 * np.pi * 5.2 * t + 0.7 * i)
+            vib = vib + 0.0015 * np.sin(2.0 * np.pi * 0.9 * t + 1.3 * i)
+            f0v = f0 * vib
+
+            h = 1
+            while True:
+                fh = h * f0v
+                if fh > 7600.0:
+                    break
+                if fh < 50.0:
+                    h += 1
+                    continue
+                fg = formant_gain(fh, forms[i])
+                amp = params["base_amp"] * env * fg / (h ** 0.85)
+                if h == 1:
+                    amp = amp * 1.35
+                if amp > 170.0:
+                    amp = 170.0
+                center = fh / params["bin_hz"]
+                sigma = 1.05 + 0.8 / (1.0 + 0.25 * h)
+                b0 = int(np.floor(center - 3.0 * sigma))
+                b1 = int(np.ceil(center + 3.0 * sigma))
+                if b0 < 0:
+                    b0 = 0
+                if b1 > n_bins - 1:
+                    b1 = n_bins - 1
+                for b in range(b0, b1 + 1):
+                    w = np.exp(-0.5 * ((b - center) / sigma) ** 2)
+                    mag[b, frame] = mag[b, frame] + amp * w
+                h += 1
+
+            if t < 0.055:
+                nenv = np.exp(-((t / 0.018) ** 2)) * 0.7
+                for b in range(60, 260):
+                    nval = 0.5 + 0.5 * np.sin(13.17 * b + 7.31 * frame + 2.1 * i)
+                    shape = np.exp(-0.5 * ((freqs[b] - 2400.0) / 1300.0) ** 2)
+                    mag[b, frame] = mag[b, frame] + nenv * nval * shape * 3.0
+
+    mag = np.maximum(mag, 0.01)
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    grid[:, :] = db
+    return grid.astype(np.float32)

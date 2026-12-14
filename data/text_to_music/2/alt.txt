@@ -1,0 +1,306 @@
+import mido
+import math
+
+def draw():
+    mid = mido.MidiFile(type=1, ticks_per_beat=1000)
+    tempo = 500000
+
+    def tick(seconds):
+        return round(mido.second2tick(seconds, 1000, 500000))
+
+    end = tick(10.0)
+    conductor = mido.MidiTrack()
+    mid.tracks.append(conductor)
+    conductor.append(mido.MetaMessage("set_tempo", tempo=tempo, time=0))
+    conductor.append(mido.MetaMessage("end_of_track", time=end))
+
+    events = {}
+    for ch in [0, 1, 2, 3, 4, 9]:
+        events[ch] = []
+
+    def add(ch, sec, priority, msg):
+        events[ch].append((max(0, min(end, tick(sec))), priority, msg))
+
+    def control(ch, cc, value, sec=0.0):
+        add(ch, sec, 1, mido.Message("control_change", channel=ch,
+                                     control=cc, value=value))
+
+    def setup(ch, program, volume, pan, reverb):
+        if ch != 9:
+            add(ch, 0, 0, mido.Message("program_change", channel=ch,
+                                        program=program))
+        control(ch, 7, volume)
+        control(ch, 10, pan)
+        control(ch, 91, reverb)
+        control(ch, 93, 0)
+        control(ch, 11, 120)
+
+    setup(0, 24, 111, 61, 31)
+    setup(1, 24, 104, 35, 22)
+    setup(2, 25, 79, 93, 23)
+    setup(3, 32, 94, 65, 12)
+    setup(4, 24, 108, 68, 30)
+    setup(9, 0, 91, 64, 19)
+
+    def note(ch, pitch, start, length, vel):
+        start = max(0.0, start)
+        stop = min(9.995, start + length)
+        if stop <= start:
+            return
+        vel = max(1, min(127, round(vel)))
+        add(ch, start, 4, mido.Message("note_on", channel=ch,
+                                       note=pitch, velocity=vel))
+        add(ch, stop, 2, mido.Message("note_off", channel=ch,
+                                      note=pitch, velocity=0))
+
+    def bend(ch, sec, value):
+        add(ch, sec, 3, mido.Message("pitchwheel", channel=ch,
+                                     pitch=max(-8192, min(8191, round(value)))))
+
+    u = 0.14
+    origin = 0.025
+
+    def at(pos):
+        return origin + pos * u
+
+    chords = [
+        [45, 52, 57, 60, 64],
+        [43, 47, 50, 55, 59, 67],
+        [41, 48, 53, 57, 60, 65],
+        [40, 47, 50, 56, 59, 64],
+        [45, 52, 57, 60, 64],
+        [43, 50, 55, 59, 62, 67],
+        [41, 48, 53, 57, 60, 65],
+        [40, 47, 52, 56, 62, 64],
+        [45, 52, 57, 60, 64]
+    ]
+    upper = [
+        [52, 57, 60, 64, 69],
+        [50, 55, 59, 62, 67],
+        [53, 60, 65, 69],
+        [52, 59, 62, 68],
+        [52, 57, 60, 64, 69],
+        [55, 59, 62, 67, 71],
+        [53, 60, 65, 69],
+        [52, 59, 62, 68],
+        [52, 57, 60, 64, 69]
+    ]
+
+    def strum(ch, pitches, pos, duration, velocity, up=False,
+              spread=0.032, delay=0.0):
+        strings = list(reversed(pitches)) if up else list(pitches)
+        n = len(strings)
+        t = at(pos) + delay
+        for i, p in enumerate(strings):
+            f = i / max(1, n - 1)
+            offset = spread * (0.82 * f + 0.18 * f * f)
+            accent = [2, -4, 1, -3, 3, -1][i % 6]
+            if up:
+                accent += 4 - 2 * i
+            elif i == 0:
+                accent += 5
+            length = max(0.025, duration * u - offset + 0.003 * (i % 3))
+            note(ch, p, t + offset, length, velocity + accent)
+
+    for bar in range(8):
+        b = bar * 8
+        c = chords[bar]
+        h = upper[bar]
+        energy = [0, -3, 1, 3, 4, 1, 5, 6][bar]
+        push = [0.0, -0.004, 0.002, -0.003, 0.001, -0.005, 0.0, -0.003][bar]
+        strum(1, c, b, 1.74, 83 + energy, False, 0.040, push)
+
+        if bar in [1, 5]:
+            strum(1, c[-3:], b + 1.55, 0.38, 51 + energy, True, 0.014, 0.003)
+            strum(1, c[-4:], b + 2, 0.67, 70 + energy, False, 0.024, -0.003)
+            strum(1, c[-4:], b + 3, 0.82, 79 + energy, True, 0.021, -0.008)
+        else:
+            strum(1, c[-3:], b + 2, 0.65, 65 + energy, True, 0.018, 0.004)
+            strum(1, c[1:], b + 3, 0.80, 83 + energy, False, 0.029, -0.006)
+
+        if bar != 7:
+            strum(1, c[1:4], b + 4, 0.32, 48 + energy, False, 0.014, 0.008)
+
+        if bar == 3:
+            strum(1, c[-4:], b + 5, 0.58, 69, True, 0.019, 0.004)
+            strum(1, c[1:], b + 6, 0.42, 78, False, 0.024, -0.006)
+            strum(1, c[-4:], b + 6.50, 0.40, 70, True, 0.016, -0.003)
+            strum(1, c[1:], b + 7, 0.69, 87, False, 0.028, -0.007)
+        elif bar == 7:
+            strum(1, c, b + 4, 0.88, 92, False, 0.042, -0.007)
+        else:
+            strum(1, c[-3:], b + 5, 0.71, 68 + energy, True, 0.018, 0.006)
+            if bar in [0, 2, 4, 6]:
+                strum(1, c[1:], b + 6, 0.78, 76 + energy, False, 0.030, -0.004)
+                strum(1, c[-3:], b + 7, 0.63, 60 + energy, True, 0.017, 0.003)
+            else:
+                strum(1, c[1:], b + 6, 1.53, 77 + energy, False, 0.029, -0.006)
+
+        if bar in [0, 2, 4, 6]:
+            strum(2, h, b, 1.38, 65 + energy, False, 0.036, 0.013)
+        if bar != 7:
+            strum(2, h[-3:], b + 2, 0.63, 61 + energy, True, 0.019, 0.012)
+            strum(2, h, b + 3, 0.85, 70 + energy, False, 0.030, 0.008)
+            strum(2, h[-3:], b + 5, 0.64, 58 + energy, True, 0.019, 0.011)
+            strum(2, h[-4:], b + 6, 1.35, 68 + energy, False, 0.027, 0.009)
+        else:
+            strum(2, h, b + 3, 0.76, 76, True, 0.022, 0.007)
+            strum(2, h, b + 4, 0.82, 79, False, 0.033, 0.010)
+
+    bass_patterns = [
+        [(0, 33, 2.55, 90), (3, 40, 0.80, 72), (4, 45, 1.48, 79), (6, 40, 1.47, 78)],
+        [(0, 31, 2.68, 87), (3, 38, 0.78, 71), (4, 43, 1.37, 79), (6, 38, 1.38, 76)],
+        [(0, 29, 2.64, 90), (3, 36, 0.76, 74), (4, 41, 1.49, 81), (6, 36, 0.78, 76), (7, 35, 0.75, 69)],
+        [(0, 28, 2.60, 92), (3, 35, 0.76, 75), (4, 40, 1.48, 82), (6, 35, 0.78, 75), (7, 32, 0.76, 77)],
+        [(0, 33, 2.53, 92), (3, 40, 0.79, 74), (4, 45, 1.45, 82), (6, 40, 1.45, 78)],
+        [(0, 31, 2.55, 89), (3, 38, 0.80, 74), (4, 43, 1.39, 83), (6, 38, 0.78, 76), (7, 31, 0.69, 69)],
+        [(0, 29, 2.64, 92), (3, 36, 0.76, 76), (4, 41, 1.47, 83), (6, 36, 1.47, 81)],
+        [(0, 28, 2.61, 95), (3, 35, 0.75, 79), (4, 40, 1.09, 87)]
+    ]
+    for bar, pattern in enumerate(bass_patterns):
+        for pos, p, dur, v in pattern:
+            note(3, p, at(bar * 8 + pos) + 0.004, dur * u, v)
+
+    def solo(ch, pos, pitch, dur, vel, slip=0.0, vibrato=0, scoop=0):
+        start = at(pos) + slip
+        length = dur * u
+        if scoop:
+            bend(ch, start - 0.001, -scoop)
+            bend(ch, start + 0.019, -scoop * 0.36)
+            bend(ch, start + 0.043, 0)
+        else:
+            bend(ch, start, 0)
+        note(ch, pitch, start, length, vel)
+        if vibrato and length > 0.17:
+            steps = int((length - 0.085) / 0.015)
+            for k in range(steps):
+                x = 0.085 + 0.015 * k
+                amount = vibrato * min(1.0, (x - 0.085) / 0.065)
+                bend(ch, start + x, amount * math.sin(38.0 * (x - 0.085)))
+        bend(ch, start + length + 0.001, 0)
+
+    melody = [
+        (4, 0.00, 74, 0.34, 80, 0.012, 0, 0),
+        (0, 0.34, 76, 2.31, 111, 0.006, 270, 230),
+        (4, 3.00, 72, 0.84, 98, -0.006, 0, 0),
+        (0, 4.00, 69, 1.66, 104, 0.004, 190, 0),
+        (4, 6.00, 71, 0.83, 87, 0.003, 0, 0),
+        (0, 7.00, 72, 0.88, 96, -0.004, 0, 0),
+
+        (4, 8.00, 74, 2.61, 108, -0.004, 240, 310),
+        (0, 11.00, 71, 0.82, 97, -0.009, 0, 0),
+        (4, 12.00, 67, 1.65, 102, 0.004, 175, 0),
+        (0, 14.00, 69, 0.85, 87, 0.007, 0, 0),
+        (4, 15.00, 71, 0.87, 94, 0.001, 0, 0),
+
+        (0, 16.00, 72, 1.62, 109, -0.002, 205, 180),
+        (4, 17.85, 74, 0.43, 86, 0.000, 0, 0),
+        (0, 18.32, 72, 0.58, 92, 0.000, 0, 0),
+        (4, 19.00, 69, 0.87, 98, -0.005, 0, 0),
+        (0, 20.00, 65, 0.83, 94, 0.003, 0, 0),
+        (4, 21.00, 69, 0.82, 90, 0.005, 0, 0),
+        (0, 22.00, 72, 0.85, 97, 0.000, 0, 0),
+        (4, 23.00, 77, 0.84, 106, -0.006, 0, 0),
+
+        (0, 24.00, 76, 2.75, 111, -0.004, 310, 0),
+        (4, 27.60, 64, 0.61, 81, 0.000, 0, 0),
+        (0, 28.40, 68, 0.65, 91, -0.003, 0, 0),
+        (4, 29.25, 71, 0.68, 96, 0.003, 0, 0),
+        (0, 30.12, 74, 0.70, 99, 0.000, 0, 0),
+        (4, 31.00, 71, 0.82, 90, -0.004, 0, 0),
+
+        (0, 32.00, 72, 0.91, 104, 0.000, 0, 0),
+        (4, 33.00, 76, 0.91, 98, 0.003, 0, 0),
+        (0, 34.00, 81, 1.79, 114, -0.005, 290, 300),
+        (4, 35.94, 83, 0.40, 89, 0.000, 0, 0),
+        (0, 36.39, 81, 0.52, 99, 0.001, 0, 0),
+        (4, 37.00, 76, 0.84, 97, -0.003, 0, 0),
+        (0, 38.00, 72, 0.84, 91, 0.007, 0, 0),
+        (4, 39.00, 76, 0.84, 98, 0.000, 0, 0),
+
+        (0, 40.00, 71, 0.89, 100, -0.003, 0, 0),
+        (4, 41.00, 74, 0.87, 97, 0.002, 0, 0),
+        (0, 42.00, 79, 1.75, 112, -0.005, 280, 260),
+        (4, 43.93, 81, 0.42, 88, 0.000, 0, 0),
+        (0, 44.39, 79, 0.53, 98, 0.000, 0, 0),
+        (4, 45.00, 74, 0.82, 96, -0.002, 0, 0),
+        (0, 46.00, 71, 0.84, 89, 0.005, 0, 0),
+        (4, 47.00, 74, 0.86, 98, -0.003, 0, 0),
+
+        (0, 48.00, 77, 2.56, 113, -0.005, 315, 250),
+        (4, 51.00, 76, 0.84, 100, -0.005, 0, 0),
+        (0, 52.00, 74, 0.87, 102, 0.001, 0, 0),
+        (4, 53.00, 72, 0.84, 97, 0.002, 0, 0),
+        (0, 54.00, 71, 0.86, 93, 0.005, 0, 0),
+        (4, 55.00, 69, 0.85, 97, -0.003, 0, 0),
+
+        (0, 56.00, 68, 0.87, 108, -0.004, 0, 190),
+        (4, 57.00, 71, 0.85, 96, 0.004, 0, 0),
+        (0, 58.00, 74, 0.87, 100, 0.002, 0, 0),
+        (4, 59.00, 77, 0.87, 107, -0.005, 0, 0),
+        (0, 60.00, 76, 0.87, 111, -0.003, 0, 0),
+        (4, 61.00, 74, 0.55, 96, 0.000, 0, 0),
+        (0, 61.67, 72, 0.55, 93, 0.000, 0, 0),
+        (4, 62.33, 71, 0.55, 95, 0.000, 0, 0),
+        (0, 63.00, 68, 0.82, 101, -0.003, 0, 0)
+    ]
+    for ch, pos, p, dur, v, slip, vib, scoop in melody:
+        solo(ch, pos, p, dur, v, slip, vib, scoop)
+
+    def drum(p, pos, v, length=0.075, shift=0.0):
+        note(9, p, at(pos) + shift, length, v)
+
+    for bar in range(8):
+        b = bar * 8
+        lift = [0, -3, 1, 2, 4, 0, 4, 5][bar]
+        drum(35, b, 80 + lift, 0.11, -0.003)
+        drum(64, b, 63 + lift, 0.13, 0.007)
+        if bar != 7:
+            drum(35, b + 6, 61 + lift, 0.09, 0.001)
+        drum(39, b + 4, 66 + lift, 0.10, 0.009)
+        drum(37, b + 4, 52 + lift, 0.06, -0.002)
+        drum(62, b + 3, 58 + lift, 0.06, -0.007)
+        if bar != 7:
+            drum(63, b + 6, 62 + lift, 0.10, 0.009)
+            drum(62, b + 7, 48 + lift, 0.05, 0.005)
+        if bar in [1, 3, 5, 6]:
+            drum(60, b + 1.50, 45 + lift, 0.06, 0.003)
+        if bar in [2, 4, 6]:
+            drum(39, b + 3, 46 + lift, 0.075, 0.012)
+        if bar in [3, 7]:
+            drum(61, b + 2, 62 + lift, 0.08, 0.006)
+        if bar == 3:
+            drum(60, b + 6.5, 62, 0.07, 0.002)
+            drum(61, b + 7.5, 68, 0.075, -0.002)
+
+        shake_vel = [43, 32, 56, 35, 46, 34, 59, 37]
+        shake_time = [0.003, 0.008, -0.004, 0.006, 0.002, 0.009, -0.003, 0.007]
+        for j in range(8):
+            if bar == 7 and j > 4:
+                continue
+            drum(70, b + j, shake_vel[j] + lift, 0.043, shake_time[j])
+        if bar in [1, 3, 5, 6]:
+            drum(54, b + 4, 42 + lift, 0.09, 0.014)
+
+    strum(1, chords[8], 64, 5.72, 95, False, 0.054, -0.011)
+    strum(2, upper[8], 64, 5.45, 78, False, 0.049, 0.013)
+    note(3, 33, at(64), 0.78, 97)
+    drum(35, 64, 90, 0.15, -0.005)
+    drum(64, 64, 78, 0.17, 0.004)
+    drum(39, 64, 66, 0.10, 0.011)
+    drum(54, 64, 51, 0.14, 0.013)
+    solo(0, 64, 69, 1.37, 110, 0.000, 0, 0)
+    solo(4, 64.55, 72, 1.33, 94, 0.000, 0, 0)
+    solo(0, 65.43, 76, 3.96, 103, 0.000, 170, 0)
+    solo(4, 66.00, 81, 3.83, 111, 0.000, 275, 180)
+
+    for ch in [0, 1, 2, 3, 4, 9]:
+        track = mido.MidiTrack()
+        mid.tracks.append(track)
+        previous = 0
+        for absolute, priority, msg in sorted(events[ch], key=lambda e: (e[0], e[1])):
+            track.append(msg.copy(time=absolute - previous))
+            previous = absolute
+        track.append(mido.MetaMessage("end_of_track", time=end - previous))
+
+    return mid

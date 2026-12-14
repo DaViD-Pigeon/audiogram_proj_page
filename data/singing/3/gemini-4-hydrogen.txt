@@ -1,0 +1,207 @@
+```python
+def draw():
+    T = 1171
+    K = 513
+    sr = 16000.0
+    n_fft = 1024.0
+    win_len = 400.0
+    hop = 64.0
+
+    t = np.arange(T, dtype=np.float64) * (hop / sr)
+    k = np.arange(K, dtype=np.float64)
+    f_bins = k * (sr / n_fft)
+
+    def smoothstep(x, x0, x1):
+        u = np.clip((x - x0) / (x1 - x0), 0.0, 1.0)
+        return u * u * (3.0 - 2.0 * u)
+
+    def bump(x, center, width):
+        return np.exp(-0.5 * ((x - center) / width) ** 2)
+
+    def resonator(f, F, B):
+        return (F * F + 0.25 * B * B) / np.sqrt((F * F - f * f) ** 2 + (f * B) ** 2 + 1e-6)
+
+    # Base pitch contour (MIDI) aligned to score
+    midi = np.full(T, 66.0, dtype=np.float64)
+    # Note 1 onset scoop & slight phrase-end relaxation
+    midi -= 0.35 * (1.0 - smoothstep(t, 0.120, 0.220))
+    midi -= 0.12 * smoothstep(t, 1.340, 1.435) * (1.0 - smoothstep(t, 1.450, 1.550))
+
+    # Transition during rest to Note 2 (MIDI 59) with slight onset scoop
+    w2 = smoothstep(t, 1.500, 1.720)
+    midi = midi * (1.0 - w2) + 59.0 * w2
+    midi -= 0.28 * smoothstep(t, 1.750, 1.800) * (1.0 - smoothstep(t, 1.805, 1.900))
+
+    # Note 3 (MIDI 71)
+    w3 = smoothstep(t, 2.745, 2.825)
+    midi = midi * (1.0 - w3) + 71.0 * w3
+
+    # Note 4 (MIDI 69)
+    w4 = smoothstep(t, 3.390, 3.445)
+    midi = midi * (1.0 - w4) + 69.0 * w4
+
+    # Note 5 (MIDI 68)
+    w5 = smoothstep(t, 4.060, 4.115)
+    midi = midi * (1.0 - w5) + 68.0 * w5
+
+    # Note 6 (MIDI 68) subtle re-articulation dip for "you" & end relaxation
+    midi -= 0.18 * bump(t, 4.345, 0.020)
+    midi -= 0.15 * smoothstep(t, 4.560, 4.645)
+
+    # Expressive vibrato on sustained notes
+    vib_env = (
+        0.40 * smoothstep(t, 0.300, 0.550) * (1.0 - smoothstep(t, 1.280, 1.420))
+        + 0.38 * smoothstep(t, 2.000, 2.250) * (1.0 - smoothstep(t, 2.650, 2.760))
+        + 0.42 * smoothstep(t, 2.950, 3.120) * (1.0 - smoothstep(t, 3.340, 3.410))
+        + 0.40 * smoothstep(t, 3.550, 3.720) * (1.0 - smoothstep(t, 3.940, 4.030))
+        + 0.25 * smoothstep(t, 4.460, 4.550) * (1.0 - smoothstep(t, 4.600, 4.660))
+    )
+    vib_phase = 2.0 * np.pi * 5.45 * t + 0.35 * np.sin(2.0 * np.pi * 0.7 * t)
+    midi += vib_env * np.sin(vib_phase)
+
+    f0 = 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
+
+    # Female vocal tract formants (F1..F4, B1..B4)
+    # Start with "far": /a/ -> /r/
+    w_r1 = smoothstep(t, 1.150, 1.380)
+    F1 = 780.0 * (1.0 - w_r1) + 520.0 * w_r1
+    F2 = 1220.0 * (1.0 - w_r1) + 1400.0 * w_r1
+    F3 = 2750.0 * (1.0 - w_r1) + 1850.0 * w_r1
+    F4 = 3750.0 * (1.0 - w_r1) + 3600.0 * w_r1
+    B1 = np.full(T, 105.0, dtype=np.float64)
+    B2 = np.full(T, 115.0, dtype=np.float64)
+    B3 = np.full(T, 165.0, dtype=np.float64)
+    B4 = np.full(T, 220.0, dtype=np.float64)
+
+    # "wherever": /w/ -> /eh/
+    w_seg2 = smoothstep(t, 1.650, 1.780)
+    w_w_to_eh = smoothstep(t, 1.850, 1.980)
+    F1_2 = 340.0 * (1.0 - w_w_to_eh) + 600.0 * w_w_to_eh
+    F2_2 = 720.0 * (1.0 - w_w_to_eh) + 1950.0 * w_w_to_eh
+    F3_2 = 2450.0 * (1.0 - w_w_to_eh) + 2850.0 * w_w_to_eh
+    F4_2 = 3650.0 * (1.0 - w_w_to_eh) + 3800.0 * w_w_to_eh
+    B1_2 = 75.0 * (1.0 - w_w_to_eh) + 95.0 * w_w_to_eh
+    B2_2 = 100.0 * (1.0 - w_w_to_eh) + 120.0 * w_w_to_eh
+
+    F1 = F1 * (1.0 - w_seg2) + F1_2 * w_seg2
+    F2 = F2 * (1.0 - w_seg2) + F2_2 * w_seg2
+    F3 = F3 * (1.0 - w_seg2) + F3_2 * w_seg2
+    F4 = F4 * (1.0 - w_seg2) + F4_2 * w_seg2
+    B1 = B1 * (1.0 - w_seg2) + B1_2 * w_seg2
+    B2 = B2 * (1.0 - w_seg2) + B2_2 * w_seg2
+
+    # Slight F1 tuning for high B4/A4
+    w_hi = smoothstep(t, 2.760, 2.840) * (1.0 - smoothstep(t, 4.000, 4.080))
+    F1 += 60.0 * w_hi
+
+    # Subtle /r/ articulation between "where" and "ever" around 2.74s
+    g_r2 = bump(t, 2.740, 0.032)
+    F1 = F1 * (1.0 - g_r2) + 490.0 * g_r2
+    F2 = F2 * (1.0 - g_r2) + 1420.0 * g_r2
+    F3 = F3 * (1.0 - g_r2) + 1900.0 * g_r2
+
+    # "-er" of "wherever": /eh/ -> /schwa/ with r-coloration
+    w_er = smoothstep(t, 4.060, 4.140)
+    F1 = F1 * (1.0 - w_er) + 540.0 * w_er
+    F2 = F2 * (1.0 - w_er) + 1550.0 * w_er
+    F3 = F3 * (1.0 - w_er) + 2050.0 * w_er
+    F4 = F4 * (1.0 - w_er) + 3680.0 * w_er
+
+    # /v/ constriction dip around 4.045s
+    g_v = bump(t, 4.045, 0.026)
+    F1 = F1 * (1.0 - g_v) + 340.0 * g_v
+    F2 = F2 * (1.0 - g_v) + 1300.0 * g_v
+    F3 = F3 * (1.0 - g_v) + 2550.0 * g_v
+
+    # "you": /j/ -> /u/
+    w_u = smoothstep(t, 4.370, 4.500)
+    F1 = F1 * (1.0 - w_u) + 420.0 * w_u
+    F2 = F2 * (1.0 - w_u) + 920.0 * w_u
+    F3 = F3 * (1.0 - w_u) + 2550.0 * w_u
+    F4 = F4 * (1.0 - w_u) + 3600.0 * w_u
+    B1 = B1 * (1.0 - w_u) + 85.0 * w_u
+    B2 = B2 * (1.0 - w_u) + 100.0 * w_u
+
+    # Palatal /j/ sweep peaking around 4.365s
+    g_j = bump(t, 4.365, 0.032)
+    F1 = F1 * (1.0 - g_j) + 330.0 * g_j
+    F2 = F2 * (1.0 - g_j) + 2450.0 * g_j
+    F3 = F3 * (1.0 - g_j) + 3100.0 * g_j
+
+    # Voicing amplitude envelope
+    amp1 = smoothstep(t, 0.120, 0.200) * (1.0 - smoothstep(t, 1.320, 1.435))
+    arch1 = 0.86 + 0.14 * np.sin(np.pi * np.clip((t - 0.120) / 1.315, 0.0, 1.0))
+    amp1 *= arch1
+
+    amp2 = smoothstep(t, 1.795, 1.880) * (1.0 - smoothstep(t, 4.555, 4.645))
+    # Gentle swell out of /w/, boost on high B4, slight release fade
+    phr2 = 0.75 + 0.20 * smoothstep(t, 1.850, 2.000) + 0.12 * smoothstep(t, 2.770, 2.900) - 0.10 * smoothstep(t, 3.800, 4.250)
+    amp2 *= phr2
+
+    # Consonant and syllable boundary amplitude dips
+    amp2 *= 1.0 - 0.30 * bump(t, 2.745, 0.028)
+    amp2 *= 1.0 - 0.72 * bump(t, 4.045, 0.026)
+    amp2 *= 1.0 - 0.32 * bump(t, 4.340, 0.022)
+
+    amp_v = amp1 + amp2
+
+    # Synthesize harmonic magnitudes with exact 400-sample Hann window kernel
+    P_total = np.zeros((K, T), dtype=np.float64)
+    bin_scale = win_len / n_fft
+    bin_hz = sr / n_fft
+
+    for h in range(1, 36):
+        f_h = h * f0
+        if np.all(f_h >= 7980.0):
+            break
+        vt = (
+            resonator(f_h, F1, B1)
+            * resonator(f_h, F2, B2)
+            * resonator(f_h, F3, B3)
+            * resonator(f_h, F4, B4)
+            * resonator(f_h, 4750.0, 320.0)
+            * resonator(f_h, 5800.0, 400.0)
+        )
+        tilt = 1.0 / ((1.0 + (f_h / 450.0) ** 2) ** 0.32)
+        h_boost = 2.0 if h == 1 else (1.15 if h == 2 else 1.0)
+        nyq_fade = 1.0 - smoothstep(f_h, 7400.0, 7980.0)
+        A_h = 0.022 * amp_v * vt * tilt * h_boost * nyq_fade
+
+        k_h = f_h / bin_hz
+        d = k[:, None] - k_h[None, :]
+        mask = np.abs(d) < 9.0
+        if np.any(mask):
+            dm = d[mask]
+            xm = dm * bin_scale
+            wm = np.abs(np.sinc(xm) + 0.5 * np.sinc(xm - 1.0) + 0.5 * np.sinc(xm + 1.0))
+            wm *= 1.0 - smoothstep(np.abs(dm), 7.0, 9.0)
+            A_h_2d = np.broadcast_to(A_h[None, :], (K, T))
+            P_total[mask] += (A_h_2d[mask] * wm) ** 2
+
+    # Aspiration noise and unvoiced/voiced frication (/f/, /v/)
+    f_2d = f_bins[:, None]
+    vt_2d = (
+        resonator(f_2d, F1[None, :], B1[None, :])
+        * resonator(f_2d, F2[None, :], B2[None, :])
+        * resonator(f_2d, F3[None, :], B3[None, :])
+        * resonator(f_2d, F4[None, :], B4[None, :])
+    )
+    asp_hp = smoothstep(f_2d, 1200.0, 3000.0) * (1.0 - smoothstep(f_2d, 6800.0, 7950.0))
+    asp_env = amp_v * (0.6 + 0.6 * bump(t, 0.160, 0.045) + 0.8 * bump(t, 1.380, 0.045) + 0.8 * bump(t, 4.590, 0.045))
+    A_asp = 0.00025 * asp_env[None, :] * vt_2d * asp_hp
+
+    # /f/ in "far"
+    env_f = smoothstep(t, 0.025, 0.055) * (1.0 - smoothstep(t, 0.115, 0.160))
+    spec_f = smoothstep(f_bins, 1100.0, 2900.0) * (1.0 - 0.45 * smoothstep(f_bins, 6200.0, 7900.0))
+    A_f = 0.0036 * spec_f[:, None] * env_f[None, :]
+
+    # /v/ frication in "wherever"
+    env_v = bump(t, 4.045, 0.025)
+    spec_v = smoothstep(f_bins, 1300.0, 2600.0) * (1.0 - 0.50 * smoothstep(f_bins, 5800.0, 7800.0))
+    A_v_fric = 0.0028 * spec_v[:, None] * env_v[None, :]
+
+    P_noise = A_asp ** 2 + A_f ** 2 + A_v_fric ** 2
+    mag_norm = np.sqrt(P_total + P_noise)
+    db = 20.0 * np.log10(np.maximum(mag_norm, 1e-4))
+    return np.clip(db, -80.0, 0.0).astype(np.float32)
+```

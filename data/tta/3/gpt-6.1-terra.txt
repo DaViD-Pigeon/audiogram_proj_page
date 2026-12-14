@@ -1,0 +1,42 @@
+def draw():
+    grid = np.full((513, 1210), -80.0)
+    f = np.arange(513, dtype=np.float64)[:, np.newaxis] * 15.625
+    t = np.arange(1210, dtype=np.float64)[np.newaxis, :] * 0.004
+
+    a = np.sin(f * 0.173 + t * 317.7 + np.sin(f * 0.013 + t * 19.1) * 5.3)
+    b = np.sin(f * 0.071 - t * 137.3 + np.sin(f * 0.021 - t * 9.7) * 4.1)
+    c = np.sin(f * 0.037 + t * 83.1 + np.sin(f * 0.006 + t * 5.8) * 6.7)
+    texture = 2.7 * a + 2.0 * b + 1.4 * c
+
+    spectrum = -46.0 - 7.0 * np.log10(1.0 + f / 1800.0)
+    spectrum = spectrum + 7.0 * np.exp(-((f - 850.0) / 850.0) ** 2)
+    spectrum = spectrum + 3.5 * np.exp(-((f - 2900.0) / 1500.0) ** 2)
+    spectrum = spectrum - 13.0 * np.exp(-(f / 110.0) ** 2)
+
+    flow = 1.5 * np.sin(t * 11.3) + 1.0 * np.sin(t * 23.7 + 0.7)
+    flow = flow + 0.8 * np.sin(t * 4.1 + 1.3)
+    level = spectrum + texture + flow
+
+    for i in range(86):
+        center = 0.46 + i * 0.044 + 0.013 * np.sin(i * 4.73)
+        duration = 0.009 + 0.008 * (0.5 + 0.5 * np.sin(i * 7.17))
+        freq = 450.0 + 4200.0 * (0.5 + 0.5 * np.sin(i * 3.91))
+        width = 350.0 + 650.0 * (0.5 + 0.5 * np.sin(i * 2.31))
+        pulse = np.exp(-((t - center) / duration) ** 2)
+        band = np.exp(-((f - freq) / width) ** 2)
+        level = level + (2.0 + 2.5 * (0.5 + 0.5 * np.sin(i * 5.23))) * band * pulse
+
+    for i in range(19):
+        center = 0.55 + i * 0.19 + 0.04 * np.sin(i * 2.1)
+        freq = 350.0 + 1400.0 * (0.5 + 0.5 * np.sin(i * 4.3))
+        pulse = np.exp(-np.maximum(t - center, 0.0) / 0.045)
+        pulse = pulse * (t >= center) * (t < center + 0.22)
+        band = np.exp(-((f - freq) / 110.0) ** 2)
+        level = level + 4.0 * pulse * band
+
+    envelope = np.minimum((t - 0.30) / 0.18, (4.48 - t) / 0.14)
+    envelope = np.clip(envelope, 0.0, 1.0)
+    envelope = envelope * envelope * (3.0 - 2.0 * envelope)
+    level = level + 20.0 * np.log10(np.maximum(envelope, 0.0001))
+    grid = np.maximum(grid, level)
+    return np.clip(grid, -80.0, 0.0)

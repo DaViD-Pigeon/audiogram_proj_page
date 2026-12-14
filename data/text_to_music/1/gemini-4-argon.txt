@@ -1,0 +1,462 @@
+```python
+def draw():
+    n_bins = 513
+    n_frames = 2501
+    df = 16000.0 / 1024.0
+    dt = 64.0 / 16000.0
+    freqs = np.arange(n_bins, dtype=np.float64) * df
+
+    # Deterministic Rayleigh-like STFT speckle texture (no random state used)
+    K = np.arange(n_bins, dtype=np.float64)[:, None]
+    T = np.arange(n_frames, dtype=np.float64)[None, :]
+    r1 = np.sin(K * 12.9898 + T * 78.233) * 43758.5453
+    u1 = (r1 - np.floor(r1)) - 0.5
+    r2 = np.sin(K * 93.9898 + T * 67.345) * 24634.6345
+    u2 = (r2 - np.floor(r2)) - 0.5
+
+    def smooth_stft_noise(arr):
+        p0 = np.pad(arr, ((2, 2), (0, 0)), mode="reflect")
+        s0 = (
+            0.25 * p0[:-4, :]
+            + 0.65 * p0[1:-3, :]
+            + 1.00 * p0[2:-2, :]
+            + 0.65 * p0[3:-1, :]
+            + 0.25 * p0[4:, :]
+        )
+        p1 = np.pad(s0, ((0, 0), (2, 2)), mode="reflect")
+        s1 = (
+            0.25 * p1[:, :-4]
+            + 0.70 * p1[:, 1:-3]
+            + 1.00 * p1[:, 2:-2]
+            + 0.70 * p1[:, 3:-1]
+            + 0.25 * p1[:, 4:]
+        )
+        return s1
+
+    zr = smooth_stft_noise(u1)
+    zi = smooth_stft_noise(u2)
+    speckle = np.sqrt(zr * zr + zi * zi)
+    speckle /= np.mean(speckle) + 1e-12
+
+    perc_canvas = np.zeros((n_bins, n_frames), dtype=np.float64)
+    clap_canvas = np.zeros((n_bins, n_frames), dtype=np.float64)
+    synth_canvas = np.zeros((n_bins, n_frames), dtype=np.float64)
+    bleep_canvas = np.zeros((n_bins, n_frames), dtype=np.float64)
+    duck_env = np.zeros(n_frames, dtype=np.float64)
+
+    # Helper to draw a windowed harmonic or FM tone with optional resonant filter
+    def add_tone(
+        canvas,
+        t_start,
+        f_traj,
+        amp_traj,
+        partials,
+        f_cut=None,
+        res_q=0.0,
+    ):
+        L = len(f_traj)
+        if t_start >= n_frames or t_start + L <= 0:
+            return
+        t0 = max(0, int(t_start))
+        t1 = min(n_frames, int(t_start + L))
+        s0 = t0 - int(t_start)
+        s1 = s0 + (t1 - t0)
+        f_seg = f_traj[s0:s1]
+        a_seg = amp_traj[s0:s1]
+        c_seg = f_cut[s0:s1] if f_cut is not None else None
+
+        for mult, weight in partials:
+            fh = f_seg * mult
+            k0 = fh / df
+            k_min = max(1, int(np.min(k0)) - 5)
+            k_max = min(n_bins - 1, int(np.max(k0)) + 6)
+            if k_min >= k_max:
+                continue
+            k_vec = np.arange(k_min, k_max, dtype=np.float64)[:, None]
+            x = (k_vec - k0[None, :]) * (400.0 / 1024.0)
+            lobe = np.where(
+                np.abs(x) < 2.0,
+                0.5 * (1.0 + np.cos(0.5 * np.pi * np.clip(x, -2.0, 2.0))),
+                0.0,
+            )
+            gain = a_seg * weight
+            if c_seg is not None:
+                lp = 1.0 / (1.0 + (fh / np.maximum(c_seg, 40.0)) ** 3.5)
+                if res_q > 0.0:
+                    res = 1.0 + res_q * np.exp(
+                        -0.5 * ((fh - c_seg) / (0.20 * c_seg)) ** 2
+                    )
+                    lp = lp * res
+                gain = gain * lp
+            canvas[k_min:k_max, t0:t1] += lobe * gain[None, :]
+
+    # Helper to draw realistic multi-burst TR-808 / electro handclaps
+    hp_clap = 1.0 / (1.0 + (500.0 / np.maximum(freqs, 20.0)) ** 3.0)
+    res_palm = 1.10 * np.exp(-0.5 * ((freqs - 1120.0) / 330.0) ** 2)
+    res_slap = 1.00 * np.exp(-0.5 * ((freqs - 2450.0) / 680.0) ** 2)
+    res_snap = 0.62 * np.exp(-0.5 * ((freqs - 4400.0) / 1300.0) ** 2)
+    clap_spec_mid = hp_clap * (res_palm + 0.55 * res_slap)
+    clap_spec_hi = hp_clap * (0.50 * res_slap + res_snap)
+
+    def add_handclap(t_hit, vel=1.0, tight=False):
+        L = 44 if tight else 56
+        if t_hit >= n_frames:
+            return
+        t0 = max(0, int(t_hit))
+        t1 = min(n_frames, int(t_hit + L))
+        dt_f = np.arange(t1 - t0, dtype=np.float64)
+
+        # 4 rapid micro-bursts (flam) spaced ~10.5 ms apart + reverberant tail
+        b1 = 0.82 * np.exp(-0.5 * ((dt_f - 1.2) / 1.10) ** 2)
+        b2 = 0.90 * np.exp(-0.5 * ((dt_f - 3.8) / 1.10) ** 2)
+        b3 = 1.00 * np.exp(-0.5 * ((dt_f - 6.4) / 1.15) ** 2)
+        b4 = 0.94 * np.exp(-0.5 * ((dt_f - 9.0) / 1.25) ** 2)
+        bursts = b1 + b2 + b3 + b4
+
+        tail_gate = 1.0 / (1.0 + np.exp(-(dt_f - 7.5) / 1.0))
+        d_mid = 9.5 if tight else 14.5
+        d_hi = 5.5 if tight else 8.0
+        tail_mid = 0.54 * tail_gate * np.exp(-np.maximum(0.0, dt_f - 8.5) / d_mid)
+        tail_hi = 0.40 * tail_gate * np.exp(-np.maximum(0.0, dt_f - 8.5) / d_hi)
+
+        env_2d = (
+            clap_spec_mid[:, None] * (bursts + tail_mid)[None, :]
+            + clap_spec_hi[:, None] * (0.90 * bursts + tail_hi)[None, :]
+        )
+        clap_canvas[:, t0:t1] += (
+            env_2d * speckle[:, t0:t1] * (38.0 * vel)
+        )
+        duck_env[t0:t1] = np.maximum(
+            duck_env[t0:t1],
+            0.35 * vel * np.exp(-np.maximum(0.0, dt_f - 4.0) / 8.0),
+        )
+
+    # Helper to draw punchy electro kick drum
+    def add_kick(t_hit, vel=1.0):
+        L = 40
+        if t_hit >= n_frames:
+            return
+        t0 = max(0, int(t_hit))
+        t1 = min(n_frames, int(t_hit + L))
+        dt_f = np.arange(t1 - t0, dtype=np.float64)
+
+        f_traj = 53.5 + 118.0 * np.exp(-dt_f / 2.8)
+        amp_traj = (
+            35.0
+            * vel
+            * (1.0 - np.exp(-(dt_f + 0.6) / 1.1))
+            * np.exp(-dt_f / 11.5)
+        )
+        add_tone(
+            perc_canvas,
+            t0,
+            f_traj,
+            amp_traj,
+            [(1.0, 1.0), (2.0, 0.28), (3.0, 0.10)],
+        )
+        # Subtle click transient
+        click_env = np.exp(-0.5 * ((dt_f - 1.0) / 1.1) ** 2)
+        click_spec = np.exp(-0.5 * ((freqs - 1400.0) / 700.0) ** 2)
+        perc_canvas[:, t0:t1] += (
+            click_spec[:, None]
+            * click_env[None, :]
+            * speckle[:, t0:t1]
+            * (8.5 * vel)
+        )
+        duck_env[t0:t1] = np.maximum(
+            duck_env[t0:t1], 0.30 * vel * np.exp(-dt_f / 7.5)
+        )
+
+    # Helper to draw crisp metallic electro hi-hats
+    hh_spec = (1.0 / (1.0 + (3800.0 / np.maximum(freqs, 20.0)) ** 5.0)) * (
+        0.75 * np.exp(-0.5 * ((freqs - 5200.0) / 1100.0) ** 2)
+        + 0.65 * np.exp(-0.5 * ((freqs - 6800.0) / 850.0) ** 2)
+    )
+
+    def add_hihat(t_hit, vel=1.0, open_hh=False):
+        L = 20 if open_hh else 9
+        if t_hit >= n_frames:
+            return
+        t0 = max(0, int(t_hit))
+        t1 = min(n_frames, int(t_hit + L))
+        dt_f = np.arange(t1 - t0, dtype=np.float64)
+        decay = 6.2 if open_hh else 2.1
+        env = (1.0 - np.exp(-(dt_f + 0.8) / 0.8)) * np.exp(-dt_f / decay)
+        perc_canvas[:, t0:t1] += (
+            hh_spec[:, None] * env[None, :] * speckle[:, t0:t1] * (16.5 * vel)
+        )
+
+    # Musical grid: 16th note = 28 frames (112 ms, ~133.9 BPM), 5 bars = 80 steps
+    step_len = 28
+    t_origin = 116
+    total_steps = 80
+
+    # --- SYNTH LOOP 1: Repetitive Analog Electro Bassline (8-step ostinato) ---
+    bass_notes = [87.31, 87.31, 130.81, 103.83, 87.31, 92.50, 155.56, 130.81]
+    bass_gates = [23, 17, 24, 19, 23, 22, 25, 18]
+    bass_vels = [1.00, 0.78, 0.94, 0.84, 0.96, 0.90, 1.00, 0.82]
+    bass_cuts = [980.0, 620.0, 1150.0, 780.0, 920.0, 860.0, 1350.0, 740.0]
+    bass_partials = [
+        (1.0, 1.00),
+        (2.0, 0.68),
+        (3.0, 0.45),
+        (4.0, 0.30),
+        (5.0, 0.20),
+        (6.0, 0.14),
+        (7.0, 0.09),
+        (8.0, 0.06),
+    ]
+
+    for s in range(total_steps + 1):
+        t_s = t_origin + s * step_len
+        idx = s % 8
+        L = 32 if s == total_steps else bass_gates[idx]
+        dt_f = np.arange(L, dtype=np.float64)
+        f0 = bass_notes[idx]
+        if idx == 5 and s < total_steps:
+            # Subtle Phrygian glide toward step 6
+            f_traj = f0 + (116.54 - f0) * np.clip((dt_f - 12.0) / 10.0, 0.0, 1.0)
+        else:
+            f_traj = np.full(L, f0, dtype=np.float64)
+
+        att = 1.0 - np.exp(-(dt_f + 0.7) / 1.2)
+        dec = np.exp(-dt_f / (18.0 if s == total_steps else 13.5))
+        rel = 1.0 / (1.0 + np.exp((dt_f - (L - 3.0)) / 1.0))
+        amp_traj = 23.5 * bass_vels[idx] * att * dec * rel
+        f_cut = 240.0 + (bass_cuts[idx] - 240.0) * np.exp(-dt_f / 6.0)
+        add_tone(
+            synth_canvas,
+            t_s,
+            f_traj,
+            amp_traj,
+            bass_partials,
+            f_cut=f_cut,
+            res_q=1.55,
+        )
+
+    # --- SYNTH LOOP 2: Percolating Resonant Pluck / Acid Loop (8-step cycle) ---
+    pluck_notes = [523.25, 415.30, 349.23, 369.99, 523.25, 554.37, 415.30, 622.25]
+    pluck_vels = [0.95, 0.80, 0.88, 0.85, 0.92, 0.98, 0.82, 1.00]
+    pluck_partials = [
+        (1.0, 1.00),
+        (2.0, 0.72),
+        (3.0, 0.50),
+        (4.0, 0.34),
+        (5.0, 0.22),
+        (6.0, 0.14),
+    ]
+
+    for s in range(total_steps):
+        # Progressive loop layering: enters at step 4, full from step 8 onward
+        if s < 4:
+            continue
+        layer_gain = 0.55 if s < 8 else (0.85 if s < 16 else 1.0)
+        t_s = t_origin + s * step_len
+        idx = s % 8
+        L = 22
+        dt_f = np.arange(L, dtype=np.float64)
+        f_traj = np.full(L, pluck_notes[idx], dtype=np.float64)
+        att = 1.0 - np.exp(-(dt_f + 0.8) / 1.0)
+        dec = np.exp(-dt_f / 8.5)
+        amp_traj = 16.5 * layer_gain * pluck_vels[idx] * att * dec
+        # Slowly sweeping resonant filter across the 16-step bar
+        lfo_cut = 1450.0 + 750.0 * np.sin(2.0 * np.pi * (s / 16.0))
+        f_cut = 520.0 + (lfo_cut - 520.0) * np.exp(-dt_f / 5.5)
+        add_tone(
+            synth_canvas,
+            t_s,
+            f_traj,
+            amp_traj,
+            pluck_partials,
+            f_cut=f_cut,
+            res_q=1.80,
+        )
+
+    # --- SYNTH LOOP 3: Experimental Modular / FM Pitch-Gliding Bleep Loop ---
+    # 16-step repetitive experimental electro pattern
+    fm_partials_a = [(1.0, 1.0), (1.414, 0.58), (2.414, 0.36), (3.0, 0.20)]
+    fm_partials_b = [(1.0, 1.0), (1.732, 0.52), (2.732, 0.30)]
+    odd_partials = [(1.0, 1.0), (3.0, 0.48), (5.0, 0.24)]
+
+    for s in range(total_steps):
+        if s < 8:
+            continue
+        layer_gain = 0.65 if s < 16 else 1.0
+        s_bar = s % 16
+        t_s = t_origin + s * step_len
+
+        if s_bar == 1:
+            # Upward modular pitch-chirp bleep
+            L = 20
+            dt_f = np.arange(L, dtype=np.float64)
+            f_traj = 783.99 + (1046.50 - 783.99) * (dt_f / L) ** 1.4
+            amp_traj = (
+                13.5
+                * layer_gain
+                * np.sin(np.pi * (dt_f + 0.5) / L) ** 0.7
+            )
+            add_tone(bleep_canvas, t_s, f_traj, amp_traj, fm_partials_a)
+        elif s_bar == 3:
+            # Glassy FM bell-ping with fast vibrato
+            L = 22
+            dt_f = np.arange(L, dtype=np.float64)
+            f_traj = 1108.73 + 22.0 * np.sin(2.0 * np.pi * 24.0 * dt_f * dt)
+            amp_traj = (
+                13.0
+                * layer_gain
+                * (1.0 - np.exp(-(dt_f + 0.8) / 1.0))
+                * np.exp(-dt_f / 8.0)
+            )
+            add_tone(bleep_canvas, t_s, f_traj, amp_traj, fm_partials_b)
+        elif s_bar == 6:
+            # Downward resonant modular pitch-bend
+            L = 22
+            dt_f = np.arange(L, dtype=np.float64)
+            f_traj = 830.61 + (1396.91 - 830.61) * np.exp(-dt_f / 6.5)
+            amp_traj = (
+                14.0
+                * layer_gain
+                * (1.0 - np.exp(-(dt_f + 0.8) / 1.0))
+                * np.exp(-dt_f / 9.5)
+            )
+            add_tone(bleep_canvas, t_s, f_traj, amp_traj, odd_partials)
+        elif s_bar == 9:
+            # Rapid experimental double-bleep
+            for sub in range(2):
+                L = 12
+                dt_f = np.arange(L, dtype=np.float64)
+                f_val = 1046.50 if sub == 0 else 1244.51
+                f_traj = np.full(L, f_val, dtype=np.float64)
+                amp_traj = (
+                    12.5
+                    * layer_gain
+                    * np.sin(np.pi * (dt_f + 0.5) / L)
+                )
+                add_tone(
+                    bleep_canvas,
+                    t_s + sub * 14,
+                    f_traj,
+                    amp_traj,
+                    fm_partials_a,
+                )
+        elif s_bar == 11:
+            # Sinuous pitch-wobble FM synth tone
+            L = 24
+            dt_f = np.arange(L, dtype=np.float64)
+            f_traj = 932.33 + 48.0 * np.sin(2.0 * np.pi * 16.0 * dt_f * dt)
+            amp_traj = (
+                12.5
+                * layer_gain
+                * (1.0 - np.exp(-(dt_f + 0.8) / 1.2))
+                * np.exp(-dt_f / 9.0)
+            )
+            add_tone(bleep_canvas, t_s, f_traj, amp_traj, fm_partials_b)
+        elif s_bar == 14:
+            # Crystalline high downward bleep answering the beat-4 clap
+            L = 18
+            dt_f = np.arange(L, dtype=np.float64)
+            f_traj = 1567.98 - (1567.98 - 1174.66) * (dt_f / L)
+            amp_traj = (
+                13.0
+                * layer_gain
+                * (1.0 - np.exp(-(dt_f + 0.8) / 1.0))
+                * np.exp(-dt_f / 7.5)
+            )
+            add_tone(bleep_canvas, t_s, f_traj, amp_traj, odd_partials)
+
+    # --- SYNTH LOOP 4: Polyrhythmic 3-Step Detuned Chord Pulse Loop ---
+    # Enters at step 18 (fade-in) and locks in a 3-against-4 polyrhythmic pulse
+    chord_a = [349.23, 523.25, 622.25, 783.99]
+    chord_b = [369.99, 466.16, 554.37, 830.61]
+    chord_partials = [(1.0, 1.0), (2.0, 0.42), (3.0, 0.18)]
+
+    hit_idx = 0
+    for s in range(18, total_steps, 3):
+        layer_gain = 0.60 if s < 32 else 1.0
+        t_s = t_origin + s * step_len
+        L = 28
+        dt_f = np.arange(L, dtype=np.float64)
+        voicing = chord_a if (hit_idx % 2 == 0) else chord_b
+        hit_idx += 1
+
+        att = 1.0 - np.exp(-(dt_f + 0.5) / 2.8)
+        dec = np.exp(-dt_f / 14.0)
+        rel = 1.0 / (1.0 + np.exp((dt_f - (L - 3.5)) / 1.2))
+        for v_i, f_note in enumerate(voicing):
+            # Chorus/beating modulation per voice
+            chorus = 1.0 + 0.25 * np.sin(
+                2.0 * np.pi * (6.5 + 0.8 * v_i) * dt_f * dt + v_i * 1.1
+            )
+            f_traj = np.full(L, f_note, dtype=np.float64)
+            amp_traj = 6.2 * layer_gain * att * dec * rel * chorus
+            add_tone(synth_canvas, t_s, f_traj, amp_traj, chord_partials)
+
+    # --- HANDCLAPS & ELECTRO RHYTHM SECTION ---
+    for bar in range(5):
+        bar_step = bar * 16
+
+        # Prominent Handclaps on Beat 2 (step 4), Beat 4 (step 12), plus syncopations
+        add_handclap(t_origin + (bar_step + 4) * step_len, vel=1.00, tight=False)
+        add_handclap(t_origin + (bar_step + 7) * step_len, vel=0.72, tight=True)
+        add_handclap(t_origin + (bar_step + 12) * step_len, vel=1.05, tight=False)
+        add_handclap(t_origin + (bar_step + 15) * step_len, vel=0.82, tight=True)
+        if bar % 2 == 1:
+            add_handclap(
+                t_origin + (bar_step + 10) * step_len, vel=0.78, tight=True
+            )
+
+        # Syncopated Electro Kick Pattern
+        kick_steps = [(0, 1.00), (3, 0.82), (6, 0.92), (10, 0.95)]
+        if bar >= 1:
+            kick_steps.append((14, 0.80))
+        for k_s, k_v in kick_steps:
+            k_gain = 0.80 if bar == 0 else 1.00
+            add_kick(t_origin + (bar_step + k_s) * step_len, vel=k_v * k_gain)
+
+        # 16th-note Electro Hi-hat Pattern (enters at step 8)
+        for h_s in range(16):
+            abs_s = bar_step + h_s
+            if abs_s < 8:
+                continue
+            is_open = h_s in (2, 6, 10, 14)
+            h_vel = 0.88 if is_open else (0.65 if h_s % 2 == 0 else 0.48)
+            add_hihat(
+                t_origin + abs_s * step_len, vel=h_vel, open_hh=is_open
+            )
+
+    # Final downbeat kick & clap accent at step 80
+    add_kick(t_origin + total_steps * step_len, vel=0.95)
+    add_handclap(t_origin + total_steps * step_len, vel=0.90, tight=False)
+
+    # Dotted-16th slapback delay (42 frames = 168 ms) on handclaps and experimental bleeps
+    delay_frames = 42
+    clap_echo = np.zeros_like(clap_canvas)
+    clap_echo[:, delay_frames:] = 0.24 * clap_canvas[:, :-delay_frames]
+    bleep_echo = np.zeros_like(bleep_canvas)
+    bleep_echo[:, delay_frames:] = 0.30 * bleep_canvas[:, :-delay_frames]
+
+    total_perc = perc_canvas + clap_canvas + clap_echo
+    total_synth = (synth_canvas + bleep_canvas + bleep_echo) * (
+        1.0 - np.clip(duck_env, 0.0, 0.42)
+    )[None, :]
+
+    mag = total_perc + total_synth
+
+    # Smooth master envelope with clean leading and trailing silence
+    master_env = np.zeros(n_frames, dtype=np.float64)
+    t_in0, t_in1 = 108, 118
+    t_out0, t_out1 = 2405, 2442
+    master_env[t_in1:t_out0] = 1.0
+    master_env[t_in0:t_in1] = 0.5 * (
+        1.0 - np.cos(np.pi * np.arange(t_in1 - t_in0) / (t_in1 - t_in0))
+    )
+    master_env[t_out0:t_out1] = 0.5 * (
+        1.0 + np.cos(np.pi * np.arange(t_out1 - t_out0) / (t_out1 - t_out0))
+    )
+
+    mag *= master_env[None, :]
+    mag = 92.0 * np.tanh(mag / 92.0)
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-4) / 100.0)
+    return np.clip(db, -80.0, 0.0)
+```

@@ -1,0 +1,70 @@
+def draw():
+    T = 1210
+    n_f = 513
+    grid = np.full((513, T), -80.0)
+
+    f = np.arange(n_f, dtype=np.float64) * (16000.0 / 1024.0)
+    t = np.arange(T, dtype=np.float64)
+
+    shape = -20.0 - 14.0 * np.log10(1.0 + (f / 700.0) ** 2)
+
+    def bump(center, width, amp):
+        return amp * np.exp(-(((f - center) / width) ** 2))
+
+    shape = shape + bump(250.0, 70.0, 6.0)
+    shape = shape + bump(900.0, 160.0, 5.0)
+    shape = shape + bump(1800.0, 280.0, 4.5)
+    shape = shape + bump(3300.0, 450.0, 3.5)
+    shape = shape + bump(6500.0, 900.0, 2.0)
+
+    env = np.zeros(T)
+
+    a0 = 66.0
+    a1 = 92.0
+    m = (t >= a0) & (t <= a1)
+    x = (t[m] - a0) / (a1 - a0)
+    env[m] = x * x * (3.0 - 2.0 * x)
+    env[t > a1] = 1.0
+
+    d0 = 1040.0
+    d1 = 1105.0
+    m2 = (t >= d0) & (t <= d1)
+    xd = (t[m2] - d0) / (d1 - d0)
+    env[m2] = (1.0 - xd) ** 2
+    env[t > d1] = 0.0
+
+    env = env * (1.0 + 0.20 * np.sin(2.0 * np.pi * t / 145.0 + 0.7)
+                 + 0.12 * np.sin(2.0 * np.pi * t / 53.0 + 0.3))
+
+    burst_centers = [200, 355, 505, 660, 810, 945]
+    for c in burst_centers:
+        env = env + 0.35 * np.exp(-(((t - float(c)) / 20.0) ** 2))
+
+    env = env + 0.15 * np.exp(-(((t - 61.0) / 2.0) ** 2))
+
+    env = np.clip(env, 0.0, 1.35)
+
+    e = np.maximum(env, 1e-4)
+    env_db = 20.0 * np.log10(e)
+
+    base = shape[None, :] + env_db[:, None]
+
+    g = (np.sin(t[:, None] * 1.13 + f[None, :] * 0.05)
+         + 0.7 * np.sin(t[:, None] * 0.41 + f[None, :] * 0.17)
+         + 0.5 * np.sin(t[:, None] * 2.7 - f[None, :] * 0.031))
+    hf = 0.35 + 0.65 * (f / 8000.0)
+    grain_db = 5.0 * g * hf[None, :]
+
+    flow_mask = (env > 0.01).astype(np.float64)[:, None]
+    base = base + grain_db * flow_mask
+
+    c_line = 1250.0 + 70.0 * np.sin(2.0 * np.pi * t / 260.0 + 1.1)
+    line_db = 2.5 * np.exp(-(((f[None, :] - c_line[:, None]) / 22.0) ** 2))
+    base = base + line_db * flow_mask
+
+    thump_t = np.exp(-(((t - 1048.0) / 7.0) ** 2))
+    thump_f = np.exp(-(((f - 150.0) / 130.0) ** 2))
+    base = base + 10.0 * np.outer(thump_t, thump_f)
+
+    grid = np.clip(base, -80.0, 0.0).transpose()
+    return grid

@@ -1,0 +1,84 @@
+def draw():
+    grid = np.full((513, 1171), -80.0)
+    freq = np.arange(513) * 15.625
+    pi = np.pi
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x*x*(3.0-2.0*x)
+    def gate(t, a, b, c, d):
+        return smooth((t-a)/(b-a)) * (1.0-smooth((t-c)/(d-c)))
+    def curve(t, times, vals):
+        i = int(np.searchsorted(times, t))
+        if i == 0:
+            return vals[0]
+        if i >= len(times):
+            return vals[-1]
+        s = smooth((t-times[i-1])/(times[i]-times[i-1]))
+        return vals[i-1]*(1.0-s)+vals[i]*s
+    vowels = dict()
+    vowels["a"] = [850, 1320, 2870, 3880]
+    vowels["ar"] = [600, 1220, 1700, 3650]
+    vowels["w"] = [320, 740, 2330, 3650]
+    vowels["eh"] = [610, 2040, 2960, 3960]
+    vowels["ehr"] = [505, 1540, 1850, 3690]
+    vowels["E"] = [695, 2150, 3010, 3960]
+    vowels["v"] = [395, 1370, 2440, 3580]
+    vowels["er"] = [552, 1515, 1810, 3720]
+    vowels["y"] = [340, 2390, 3100, 3850]
+    vowels["u"] = [390, 935, 2460, 3540]
+    times = [0.0, 0.18, 0.79, 1.11, 1.365, 1.50, 1.80, 1.865, 2.01, 2.33, 2.61, 2.733, 2.838, 3.23, 3.355, 3.421, 3.52, 3.82, 4.22, 4.308, 4.365, 4.49, 4.68]
+    phones = ["a","a","a","a","ar","ar","w","w","eh","eh","ehr","ehr","E","E","v","v","er","er","er","er","y","u","u"]
+    fs = np.array([vowels[p] for p in phones])
+    off = np.arange(-11, 12)
+    for j in range(1171):
+        t = j*0.004
+        far = gate(t, 0.119, 0.211, 1.345, 1.458)
+        phrase = gate(t, 1.803, 1.919, 4.604, 4.665)
+        fr = gate(t, 0.023, 0.066, 0.128, 0.184)
+        v = gate(t, 3.293, 3.344, 3.405, 3.465)
+        if far+phrase+fr == 0:
+            continue
+        ntex = (1.0 + 0.34*np.sin(0.071*freq+0.44*j+2.4*np.sin(0.031*freq-0.17*j))
+                + 0.23*np.cos(0.089*freq-0.71*j+2.7*np.sin(0.012*freq+0.51*j)))
+        noise = (fr*(0.40*np.exp(-((freq-6020)/2340)**2)+0.28*np.exp(-((freq-3150)/1840)**2))
+                 + v*(0.42*np.exp(-((freq-3570)/1840)**2)+0.23*np.exp(-((freq-5800)/2300)**2)))
+        a = far+phrase
+        noise += a*(0.056*np.exp(-((freq-3030)/1170)**2)+0.023*np.exp(-((freq-5350)/1780)**2))
+        power = (noise*ntex)**2
+        if a > 0.0:
+            i = int(np.searchsorted(times, t))
+            i = max(1,min(i,len(times)-1))
+            s = smooth((t-times[i-1])/(times[i]-times[i-1]))
+            F = fs[i-1]*(1.0-s)+fs[i]*s
+            pitch = curve(t, [0.12,0.223,1.30,1.46,1.8,1.943,2.736,2.811,2.866,3.382,3.459,4.041,4.115,4.595,4.68],
+                          [65.52,66.0,66.0,65.86,58.58,59.0,59.0,70.88,71.0,71.0,69.0,69.0,68.0,68.0,67.86])
+            vib = (0.20*smooth((t-0.28)/0.38) if t<1.5 else 0.16*smooth((t-1.93)/0.35))
+            pitch += vib*np.sin(2*pi*(5.18*t+0.105*t*t)+0.4*np.sin(3.5*t))+0.027*np.sin(15.3*t)
+            f0 = 440.0*np.exp2((pitch-69.0)/12.0)
+            h = np.arange(1, int(8040.0/f0)+1)
+            f = h*f0
+            src = h**(-1.18) / np.sqrt(1.0+(f/4800.0)**2)
+            resp = np.ones_like(f)
+            for m in range(4):
+                ff = F[m]*(1.0+0.006*np.sin(6.8*t+0.4*m))
+                b = [135.0,175.0,220.0,310.0][m]
+                r = f/ff
+                res = 1.0/np.sqrt((1.0-r*r)**2 + (b*r/ff)**2)
+                resp *= (0.055+0.945*res)**[0.89,0.83,0.76,0.65][m]
+            weights = src*resp
+            weights += 0.07*h**(-0.93)*np.exp(-((f-3200.0)/1500.0)**2)
+            weights *= 1.0+0.047*np.sin(1.81*h+5.2*t)
+            weights /= np.sqrt(np.sum(weights**2)+0.03)
+            level = (far*(37.0+4.1*np.sin(pi*np.clip(t/1.45,0,1))) + phrase*curve(t,
+                     [1.81,1.97,2.25,2.695,2.82,3.04,3.29,3.37,3.48,3.74,4.08,4.29,4.36,4.49,4.68],
+                     [19,32,36,31,39,41,36,14,35,37,33,31,25,33,28]))
+            level *= (1+0.023*np.sin(33.5*t))
+            center = f/15.625
+            idx = np.floor(center).astype(np.int32)[:,None]+off[None,:]
+            x = (idx-center[:,None])*400.0/1024.0
+            kernel = np.abs(np.sinc(x)+0.5*np.sinc(x-1.0)+0.5*np.sinc(x+1.0))
+            vals = (level*weights[:,None]*kernel)**2
+            keep = (idx>=0) & (idx<513)
+            np.add.at(power,idx[keep],vals[keep])
+        grid[:,j] = np.clip(10.0*np.log10(np.maximum(power,0.0001)/10000.0),-80.0,0.0)
+    return grid

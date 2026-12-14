@@ -1,0 +1,388 @@
+def draw():
+    n_bins = 513
+    freq = np.arange(n_bins, dtype=np.float64) * (16000.0 / 1024.0)
+    bin_idx = np.arange(n_bins, dtype=np.float64)
+    floor_mag = 0.01
+    frames = []
+
+    def gaussian(x, center, width):
+        return np.exp(-((x - center) / width) ** 2)
+
+    def sigmoid(x):
+        return 1.0 / (1.0 + np.exp(-x))
+
+    def texture(t):
+        z = np.sin(bin_idx * 12.9898 + t * 78.233) * 43758.5453
+        z = z - np.floor(z)
+        return 0.45 + 0.55 * z
+
+    def noise_envelope(kind):
+        if kind == "s":
+            return sigmoid((freq - 3900.0) / 450.0) * (
+                0.72 + 0.38 * gaussian(freq, 6500.0, 2000.0)
+            )
+        if kind in ("x", "j"):
+            return sigmoid((freq - 2800.0) / 550.0) * (
+                0.70 + 0.45 * gaussian(freq, 5200.0, 2300.0)
+            )
+        if kind == "zh":
+            return (
+                sigmoid((freq - 1400.0) / 450.0)
+                * (0.75 + 0.40 * gaussian(freq, 3100.0, 1500.0))
+                * sigmoid((6800.0 - freq) / 700.0)
+            )
+        if kind == "f":
+            return sigmoid((freq - 1100.0) / 500.0) * (
+                0.60 + 0.30 * gaussian(freq, 4200.0, 2500.0)
+            )
+        if kind == "k":
+            return (
+                0.55 * gaussian(freq, 1500.0, 850.0)
+                + 0.40 * sigmoid((freq - 1700.0) / 700.0)
+                + 0.25 * gaussian(freq, 3600.0, 1800.0)
+            )
+        if kind == "d":
+            return (
+                0.75 * gaussian(freq, 1200.0, 700.0)
+                + 0.35 * gaussian(freq, 2800.0, 1000.0)
+                + 0.12 * sigmoid((freq - 2500.0) / 800.0)
+            )
+        if kind == "b":
+            return 0.90 * gaussian(freq, 650.0, 480.0) + 0.25 * gaussian(
+                freq, 1600.0, 700.0
+            )
+        return np.zeros_like(freq)
+
+    def add_silence(n):
+        for _ in range(int(n)):
+            frames.append(np.full(n_bins, floor_mag, dtype=np.float64))
+
+    def add_noise(kind, n, amp, profile):
+        n = int(n)
+        if n <= 0:
+            return
+        env = noise_envelope(kind)
+        for i in range(n):
+            if profile == "fric":
+                g = min(1.0, (i + 0.5) / 1.5)
+                g *= min(1.0, (n - i - 0.5) / 2.0)
+            elif profile == "asp":
+                if i == 0:
+                    g = 0.72
+                elif i == 1:
+                    g = 1.0
+                else:
+                    g = 0.95 - 0.70 * (i - 1) / max(1.0, n - 2)
+            elif profile == "burst":
+                g = 1.0 if i == 0 else (0.42 if i == 1 else 0.16)
+            else:
+                g = 1.0
+            mag = floor_mag + amp * g * env * texture(len(frames))
+            frames.append(np.clip(mag, floor_mag, 99.7))
+
+    vowel_tracks = {
+        "an": [
+            (0.0, 760, 1350, 2800, 0.0),
+            (0.42, 860, 1300, 2800, 0.0),
+            (0.70, 520, 1500, 2700, 0.25),
+            (1.0, 290, 1650, 2500, 1.0),
+        ],
+        "si": [
+            (0.0, 340, 1500, 2300, 0.0),
+            (1.0, 320, 1450, 2300, 0.0),
+        ],
+        "ei": [
+            (0.0, 520, 1950, 2700, 0.0),
+            (0.55, 430, 2200, 2900, 0.0),
+            (1.0, 300, 2350, 3000, 0.0),
+        ],
+        "ou": [
+            (0.0, 480, 950, 2600, 0.0),
+            (0.55, 390, 800, 2500, 0.0),
+            (1.0, 310, 700, 2400, 0.0),
+        ],
+        "ang": [
+            (0.0, 760, 1250, 2800, 0.0),
+            (0.38, 860, 1200, 2800, 0.0),
+            (0.72, 560, 1080, 2650, 0.35),
+            (1.0, 290, 1000, 2500, 1.0),
+        ],
+        "iang": [
+            (0.0, 310, 2300, 3000, 0.0),
+            (0.18, 430, 2000, 2900, 0.0),
+            (0.42, 820, 1350, 2800, 0.0),
+            (0.68, 720, 1200, 2750, 0.10),
+            (0.84, 430, 1080, 2650, 0.35),
+            (1.0, 290, 1000, 2550, 1.0),
+        ],
+        "e": [
+            (0.0, 500, 1500, 2500, 0.0),
+            (1.0, 430, 1400, 2450, 0.0),
+        ],
+        "ing": [
+            (0.0, 300, 2300, 3000, 0.0),
+            (0.50, 320, 2200, 2900, 0.0),
+            (0.74, 360, 2050, 2800, 0.25),
+            (1.0, 290, 2000, 2700, 1.0),
+        ],
+        "eng": [
+            (0.0, 470, 1500, 1900, 0.0),
+            (0.28, 520, 1500, 2500, 0.0),
+            (0.68, 500, 1450, 2500, 0.0),
+            (0.84, 390, 1350, 2450, 0.35),
+            (1.0, 290, 1300, 2400, 1.0),
+        ],
+        "u": [
+            (0.0, 350, 760, 2500, 0.0),
+            (1.0, 310, 700, 2400, 0.0),
+        ],
+        "uo": [
+            (0.0, 320, 700, 2400, 0.0),
+            (0.35, 420, 780, 2500, 0.0),
+            (1.0, 530, 920, 2600, 0.0),
+        ],
+        "vn": [
+            (0.0, 340, 1800, 2700, 0.0),
+            (0.55, 330, 1750, 2700, 0.0),
+            (0.80, 320, 1650, 2600, 0.20),
+            (1.0, 290, 1600, 2500, 1.0),
+        ],
+        "ian": [
+            (0.0, 310, 2300, 3000, 0.0),
+            (0.18, 430, 2050, 2900, 0.0),
+            (0.48, 730, 1750, 2800, 0.0),
+            (0.74, 480, 1680, 2700, 0.25),
+            (1.0, 290, 1600, 2600, 1.0),
+        ],
+        "ri": [
+            (0.0, 360, 1650, 1800, 0.0),
+            (0.40, 350, 1600, 1700, 0.0),
+            (1.0, 340, 1550, 1650, 0.0),
+        ],
+    }
+
+    def interp_track(points, n):
+        if n == 1:
+            p = points[0]
+            return (
+                np.array([p[1]]),
+                np.array([p[2]]),
+                np.array([p[3]]),
+                np.array([p[4]]),
+            )
+        positions = np.array([p[0] for p in points], dtype=np.float64)
+        f1 = np.zeros(n, dtype=np.float64)
+        f2 = np.zeros(n, dtype=np.float64)
+        f3 = np.zeros(n, dtype=np.float64)
+        nv = np.zeros(n, dtype=np.float64)
+        for i in range(n):
+            q = i / (n - 1)
+            j = int(np.searchsorted(positions, q, side="right")) - 1
+            j = min(max(j, 0), len(points) - 2)
+            u = (q - positions[j]) / (positions[j + 1] - positions[j])
+            u = 0.5 - 0.5 * np.cos(np.pi * u)
+            f1[i] = (1.0 - u) * points[j][1] + u * points[j + 1][1]
+            f2[i] = (1.0 - u) * points[j][2] + u * points[j + 1][2]
+            f3[i] = (1.0 - u) * points[j][3] + u * points[j + 1][3]
+            nv[i] = (1.0 - u) * points[j][4] + u * points[j + 1][4]
+        return f1, f2, f3, nv
+
+    def f0_track(tone, n, final=False):
+        p = np.linspace(0.0, 1.0, n)
+        if tone == 1:
+            return 150.0 - 5.0 * p
+        if tone == 2:
+            u = 0.5 - 0.5 * np.cos(np.pi * p)
+            return 108.0 + 42.0 * u
+        if tone == 3:
+            u1 = np.clip(p / 0.5, 0.0, 1.0)
+            u2 = np.clip((p - 0.5) / 0.5, 0.0, 1.0)
+            return 118.0 - 28.0 * u1 + 16.0 * u2
+        if tone == 4:
+            start = 148.0 if final else 160.0
+            fall = 64.0 if final else 63.0
+            return start - fall * p
+        return 100.0 - 8.0 * p
+
+    def voiced_envelope(x, f1, f2, f3, nasal):
+        nv = float(np.clip(nasal, 0.0, 1.0))
+        e = 0.035
+        e += (1.08 - 0.35 * nv) * gaussian(x, f1, 95.0 + 0.035 * f1)
+        e += (0.82 - 0.55 * nv) * gaussian(x, f2, 140.0 + 0.035 * f2)
+        e += (0.42 - 0.27 * nv) * gaussian(x, f3, 220.0)
+        e += 0.58 * nv * gaussian(x, 250.0, 125.0)
+        e *= 1.0 - 0.50 * nv * gaussian(x, 950.0, 240.0)
+        return max(0.0, e)
+
+    def voiced_frame(f0, f1, f2, f3, nasal, amp):
+        mag = np.full(n_bins, floor_mag, dtype=np.float64)
+        hmax = int(7600.0 / f0)
+        for h in range(1, hmax + 1):
+            fc = h * f0
+            if fc < 70.0:
+                continue
+            env = voiced_envelope(fc, f1, f2, f3, nasal)
+            harmonic_amp = amp * (h ** (-0.62)) * env
+            bw = 15.0 + 0.0018 * fc
+            mag += harmonic_amp * gaussian(freq, fc, bw)
+        return np.clip(mag, floor_mag, 99.7)
+
+    def add_voiced(f0s, f1s, f2s, f3s, nasals, amps):
+        for i in range(len(f0s)):
+            frames.append(
+                voiced_frame(
+                    float(f0s[i]),
+                    float(f1s[i]),
+                    float(f2s[i]),
+                    float(f3s[i]),
+                    float(nasals[i]),
+                    float(amps[i]),
+                )
+            )
+
+    def add_vowel(name, n, tone, amp, final=False):
+        f1, f2, f3, nasal = interp_track(vowel_tracks[name], n)
+        f0 = f0_track(tone, n, final)
+        gain = np.ones(n, dtype=np.float64)
+        fade_in = np.array([0.35, 0.68, 0.90, 1.0])
+        fade_out = np.array([0.20, 0.50, 0.82, 1.0])
+        for i in range(min(4, n)):
+            gain[i] *= fade_in[i]
+            gain[n - 1 - i] *= fade_out[i]
+        gain *= 1.0 - 0.32 * nasal
+        add_voiced(f0, f1, f2, f3, nasal, amp * gain)
+
+    def add_con(sym, n, vf0, vf, amp):
+        if sym in ("s", "x", "f", "j", "zh"):
+            factor = {
+                "s": 0.23,
+                "x": 0.19,
+                "f": 0.105,
+                "j": 0.19,
+                "zh": 0.20,
+            }[sym]
+            add_noise(sym, n, factor * amp, "fric")
+            return
+
+        if sym == "k":
+            add_silence(5)
+            add_noise("k", n - 5, 0.15 * amp, "asp")
+            return
+        if sym == "d":
+            add_silence(4)
+            add_noise("d", n - 4, 0.13 * amp, "burst")
+            return
+        if sym == "j":
+            add_silence(4)
+            add_noise("j", n - 4, 0.19 * amp, "fric")
+            return
+        if sym == "zh":
+            add_silence(4)
+            add_noise("zh", n - 4, 0.20 * amp, "fric")
+            return
+        if sym == "b":
+            add_silence(5)
+            add_noise("b", n - 5, 0.11 * amp, "burst")
+            return
+
+        f1s = np.zeros(n, dtype=np.float64)
+        f2s = np.zeros(n, dtype=np.float64)
+        f3s = np.zeros(n, dtype=np.float64)
+        nasals = np.zeros(n, dtype=np.float64)
+        con_gain = np.ones(n, dtype=np.float64)
+        con_gain[0] = 0.60
+        if n > 1:
+            con_gain[1] = 0.85
+
+        if sym == "m":
+            f1c, f2c, f3c = 250.0, max(1000.0, vf[1] * 0.65), max(2200.0, vf[2] - 300.0)
+            con_amp = 0.45 * amp
+            for i in range(n):
+                if i < n - 3:
+                    u = 0.0
+                    nas = 1.0
+                else:
+                    u = float(i - (n - 3)) / 2.0
+                    nas = 1.0 - 0.8 * u
+                f1s[i] = (1.0 - u) * f1c + u * vf[0]
+                f2s[i] = (1.0 - u) * f2c + u * vf[1]
+                f3s[i] = (1.0 - u) * f3c + u * vf[2]
+                nasals[i] = nas
+        elif sym == "y":
+            f1c, f2c, f3c = 280.0, 2200.0, 2900.0
+            con_amp = 0.52 * amp
+            for i in range(n):
+                if i < n - 3:
+                    u = 0.0
+                else:
+                    u = float(i - (n - 3)) / 2.0
+                f1s[i] = (1.0 - u) * f1c + u * vf[0]
+                f2s[i] = (1.0 - u) * f2c + u * vf[1]
+                f3s[i] = (1.0 - u) * f3c + u * vf[2]
+        else:
+            f1c, f2c, f3c = 360.0, 1600.0, 1750.0
+            con_amp = 0.62 * amp
+            for i in range(n):
+                if i < n - 3:
+                    u = 0.0
+                else:
+                    u = float(i - (n - 3)) / 2.0
+                f1s[i] = (1.0 - u) * f1c + u * vf[0]
+                f2s[i] = (1.0 - u) * f2c + u * vf[1]
+                f3s[i] = (1.0 - u) * f3c + u * vf[2]
+
+        add_voiced(
+            np.full(n, vf0),
+            f1s,
+            f2s,
+            f3s,
+            nasals,
+            np.full(n, con_amp) * con_gain,
+        )
+
+    syllables = [
+        ("k", "an", 4, 32, 150.0),
+        ("s", "si", 4, 24, 135.0),
+        ("m", "ei", 2, 32, 145.0),
+        ("y", "ou", 3, 34, 130.0),
+        ("f", "ang", 1, 36, 155.0),
+        ("x", "iang", 4, 40, 150.0),
+        ("d", "e", 0, 16, 85.0),
+        ("j", "ing", 4, 28, 155.0),
+        ("zh", "eng", 1, 34, 150.0),
+        ("f", "ang", 3, 36, 145.0),
+        ("f", "u", 2, 26, 140.0),
+        ("b", "uo", 1, 32, 140.0),
+        ("y", "vn", 2, 32, 145.0),
+        ("j", "ian", 4, 40, 155.0),
+        ("r", "ri", 4, 38, 135.0),
+    ]
+
+    con_duration = {
+        "k": 12,
+        "s": 10,
+        "m": 8,
+        "y": 5,
+        "f": 9,
+        "x": 9,
+        "d": 7,
+        "j": 9,
+        "zh": 10,
+        "b": 7,
+        "r": 8,
+    }
+
+    add_silence(30)
+    for idx, (con, vname, tone, nv, amp) in enumerate(syllables):
+        if idx == 9:
+            add_silence(18)
+        p0 = vowel_tracks[vname][0]
+        vf = (float(p0[1]), float(p0[2]), float(p0[3]))
+        final = idx == len(syllables) - 1
+        vf0 = float(f0_track(tone, 8, final)[0])
+        add_con(con, con_duration[con], vf0, vf, amp)
+        add_vowel(vname, nv, tone, amp, final)
+    add_silence(40)
+
+    magnitude = np.clip(np.stack(frames, axis=1), 0.01, 99.7)
+    return 20.0 * np.log10(magnitude / 100.0)

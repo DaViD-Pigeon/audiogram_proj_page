@@ -1,0 +1,113 @@
+def draw():
+    mag = np.zeros((513, 2501))
+    freqs = np.arange(513) * 15.625
+    H = 0.004
+
+    def add_tone(t0, dur, f0, amp, bw=1.2, harm=((1, 1.0),), atk=0.006, tau=None):
+        i0 = int(t0 / H + 0.5)
+        n = int(dur / H + 0.5)
+        if i0 >= 2501 or n <= 0:
+            return
+        n = min(n, 2501 - i0)
+        if tau is None:
+            tau = dur * 0.45
+        t = np.arange(n) * H
+        env = amp * np.exp(-t / tau)
+        a = min(n, max(1, int(atk / H)))
+        env[:a] *= np.linspace(0.0, 1.0, a)
+        for h, ha in harm:
+            fc = f0 * h
+            if fc > 7900.0:
+                continue
+            g = ha * np.exp(-0.5 * ((freqs - fc) / (bw * 15.625)) ** 2)
+            mag[:, i0:i0 + n] += g[:, None] * env[None, :]
+
+    def kick(t0, amp=30.0):
+        i0 = int(t0 / H + 0.5)
+        n = int(0.25 / H)
+        for j in range(n):
+            if i0 + j >= 2501:
+                break
+            tt = j * H
+            f = 45.0 + 95.0 * np.exp(-tt / 0.04)
+            env = amp * np.exp(-tt / 0.09)
+            g = env * np.exp(-0.5 * ((freqs - f) / 22.0) ** 2)
+            mag[:, i0 + j] += g
+
+    def clap(t0, amp=16.0):
+        for off, a in ((0.0, 0.6), (0.012, 0.75), (0.024, 0.9)):
+            i0 = int((t0 + off) / H + 0.5)
+            n = int(0.03 / H)
+            for j in range(n):
+                if i0 + j >= 2501:
+                    break
+                tt = j * H
+                env = a * amp * np.exp(-tt / 0.012)
+                band = np.exp(-0.5 * (np.log((freqs + 1.0) / 2000.0) / 0.9) ** 2)
+                tex = 0.6 + 0.4 * np.sin(freqs * 0.11 + j * 2.3) * np.sin(freqs * 0.037 - j * 1.1)
+                mag[:, i0 + j] += env * band * tex
+        i0 = int((t0 + 0.03) / H + 0.5)
+        n = int(0.12 / H)
+        for j in range(n):
+            if i0 + j >= 2501:
+                break
+            tt = j * H
+            env = 0.5 * amp * np.exp(-tt / 0.05)
+            band = np.exp(-0.5 * (np.log((freqs + 1.0) / 1800.0) / 0.8) ** 2)
+            tex = 0.6 + 0.4 * np.sin(freqs * 0.13 + j * 1.7)
+            mag[:, i0 + j] += env * band * tex
+
+    def hat(t0, amp=6.0, dur=0.05):
+        i0 = int(t0 / H + 0.5)
+        n = int(dur / H)
+        band = np.exp(-0.5 * ((freqs - 9000.0) / 3500.0) ** 2)
+        for j in range(n):
+            if i0 + j >= 2501:
+                break
+            env = amp * np.exp(-j * H / 0.015)
+            tex = 0.5 + 0.5 * np.sin(freqs * 0.21 + j * 3.1) * np.sin(freqs * 0.093 - j * 0.7)
+            mag[:, i0 + j] += env * band * tex
+
+    roots = [55.0, 55.0, 65.41, 49.0]
+    arp = [220.0, 261.63, 329.63, 440.0, 329.63, 261.63]
+    arp2 = [880.0, 659.26, 987.77, 1318.5]
+    bass_pat = [0, None, 0, 12, None, 0, 7, None, 0, None, 3, 0, 10, None, 7, None]
+    s16 = 0.125
+
+    for b in range(4):
+        tb = 0.5 + 2.0 * b
+        root = roots[b]
+        for beat in range(4):
+            kick(tb + 0.5 * beat)
+        kick(tb + 1.75, amp=18.0)
+        clap(tb + 0.5)
+        clap(tb + 1.5)
+        for s in range(16):
+            ts = tb + s16 * s
+            if s % 2 == 0:
+                hat(ts, amp=6.0)
+            else:
+                hat(ts, amp=2.5)
+            if s == 14:
+                hat(ts, amp=7.0, dur=0.12)
+            off = bass_pat[s]
+            if off is not None:
+                f = root * 2.0 ** (off / 12.0)
+                add_tone(ts, 0.12, f, 18.0, bw=1.0,
+                         harm=((1, 1.0), (2, 0.5), (3, 0.25)))
+            fa = arp[s % 6]
+            add_tone(ts, 0.11, fa, 8.0, bw=1.5, harm=((1, 1.0), (2, 0.3)))
+            if s % 4 == 2:
+                fh = arp2[(s // 4 + b) % 4]
+                add_tone(ts, 0.3, fh, 5.0, bw=2.0, tau=0.15)
+        add_tone(tb, 2.0, root * 4.0, 4.0, atk=0.3, tau=1.5,
+                 harm=((1, 1.0), (2, 0.4), (4, 0.2)))
+
+    kick(8.5, amp=34.0)
+    clap(8.5, amp=18.0)
+    add_tone(8.5, 0.9, 55.0, 20.0, bw=1.0, tau=0.4,
+             harm=((1, 1.0), (2, 0.5), (3, 0.3), (4, 0.15)))
+
+    S = 20.0 * np.log10(np.maximum(mag, 1e-10) / 100.0)
+    S = np.clip(S, -80.0, 0.0)
+    return S.astype(np.float64)

@@ -1,0 +1,67 @@
+def draw():
+    grid = np.full((513, 1375), -80.0)
+    sr = 16000.0
+    nfft = 1024.0
+    hop = 64.0
+    bin_hz = sr / nfft
+    n_frames = 1375
+    total = n_frames * hop / sr
+
+    notes = [
+        (71, 0.025, 0.177), (72, 0.176, 0.315), (74, 0.379, 0.571),
+        (71, 0.634, 0.93), (69, 0.983, 1.825), (67, 1.865, 1.975),
+        (71, 1.987, 2.167), (69, 2.173, 3.067), (67, 3.125, 3.241),
+        (71, 3.275, 3.42), (69, 3.426, 3.815), (74, 4.373, 4.623),
+        (74, 4.663, 4.936), (76, 4.976, 5.098), (78, 5.104, 5.238),
+        (79, 5.238, 5.469),
+    ]
+
+    att = 0.012
+    rel = 0.045
+    peak_db = -6.0
+
+    for p, t0, t1 in notes:
+        f0 = 440.0 * 2.0 ** ((p - 69) / 12.0)
+        dur = max(t1 - t0, 0.05)
+        f_lo = int(np.floor(max(0.0, t0 - 0.01) * sr / hop))
+        f_hi = int(np.ceil(min(total, t1 + rel + 0.01) * sr / hop))
+        f_hi = min(f_hi, n_frames)
+        for tf in range(f_lo, f_hi):
+            tc = tf * hop / sr
+            a = np.clip((tc - t0) / att, 0.0, 1.0)
+            r = np.clip((t1 - tc) / rel, 0.0, 1.0)
+            env = min(a, r)
+            if env <= 0.0:
+                continue
+            env_db = 20.0 * np.log10(env + 1e-9)
+            prog = min(max((tc - t0) / dur, 0.0), 1.0)
+            decay = 1.0 - 0.12 * prog
+            vib = 1.0 + 0.005 * np.sin(2.0 * np.pi * 5.2 * tc + 0.7 * p)
+            for h in range(1, 15):
+                fh = f0 * h * vib
+                cb = fh / bin_hz
+                if cb >= 505.0:
+                    break
+                amp = (1.0 / h) ** 1.15
+                boost = 1.0 + 0.7 * np.exp(-0.5 * ((np.log(fh / 1100.0)) / 0.8) ** 2)
+                amp = amp * boost
+                lvl = peak_db + 20.0 * np.log10(amp) + env_db
+                lvl = lvl + 20.0 * np.log10(max(decay, 0.05))
+                if lvl <= -79.0:
+                    continue
+                i0 = int(np.floor(cb))
+                for i in range(max(0, i0 - 2), min(513, i0 + 3)):
+                    w = np.exp(-0.5 * ((i - cb) / 1.0) ** 2)
+                    v = lvl + 20.0 * np.log10(max(w, 1e-6))
+                    if v > grid[i, tf]:
+                        grid[i, tf] = v
+            if env > 0.05:
+                n_db = -58.0 + env_db * 0.5 + 20.0 * np.log10(env)
+                for b in range(2, 140):
+                    shade = 0.5 + 0.5 * np.sin(b * 0.83 + tf * 0.31)
+                    v = n_db - 14.0 * shade
+                    if v > grid[b, tf]:
+                        grid[b, tf] = v
+
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

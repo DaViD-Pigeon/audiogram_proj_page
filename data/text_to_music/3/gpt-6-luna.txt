@@ -1,0 +1,89 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    mag = np.zeros((513, 2501), dtype=np.float64)
+
+    def add_note(freq, start, end, level, harmonics):
+        first = int(start * 62.5)
+        last = min(2501, int(end * 62.5))
+        if last <= first:
+            return
+        n = last - first
+        t = np.arange(n, dtype=np.float64)
+        env = np.ones(n, dtype=np.float64)
+        attack = min(n, 3)
+        if attack > 0:
+            env[:attack] = np.sin((np.arange(attack) + 1.0) / (attack + 1.0) * np.pi / 2.0)
+        release = min(n, 6)
+        if release > 0:
+            env[-release:] *= np.sin((np.arange(release, dtype=np.float64)[::-1] + 1.0) / (release + 1.0) * np.pi / 2.0)
+        amplitude = 100.0 * 10.0 ** (level / 20.0)
+        for h, weight in enumerate(harmonics, 1):
+            bin_pos = freq * h / 15.625
+            center = int(bin_pos)
+            lo = max(0, center - 3)
+            hi = min(512, center + 3)
+            bins = np.arange(lo, hi + 1, dtype=np.float64)
+            shape = np.exp(-0.5 * ((bins - bin_pos) / 0.68) ** 2)
+            mag[lo:hi + 1, first:last] += (amplitude * weight * shape)[:, np.newaxis] * env[np.newaxis, :]
+
+    def add_drum(time, level, decay, low_freq, bright):
+        first = int(time * 62.5)
+        if first >= 2501:
+            return
+        count = min(34, 2501 - first)
+        t = np.arange(count, dtype=np.float64) / 62.5
+        env = np.exp(-t / decay)
+        k = np.arange(513, dtype=np.float64)
+        low = np.exp(-0.5 * ((k - low_freq / 15.625) / 2.8) ** 2)
+        body = np.exp(-k / 34.0)
+        profile = low + bright * body
+        profile[:2] = 0.0
+        amp = 100.0 * 10.0 ** (level / 20.0)
+        mag[:, first:first + count] += amp * profile[:, np.newaxis] * env[np.newaxis, :]
+
+    chords = [
+        (0.35, 1.25, [110.00, 146.83, 220.00, 293.66]),
+        (1.35, 2.25, [98.00, 130.81, 196.00, 261.63]),
+        (2.35, 3.25, [87.31, 130.81, 174.61, 261.63]),
+        (3.35, 4.25, [98.00, 146.83, 196.00, 293.66]),
+        (4.35, 5.25, [110.00, 164.81, 220.00, 329.63]),
+        (5.35, 6.25, [98.00, 146.83, 196.00, 293.66]),
+        (6.35, 7.25, [87.31, 130.81, 174.61, 261.63]),
+        (7.35, 8.25, [98.00, 146.83, 196.00, 293.66]),
+        (8.35, 9.25, [110.00, 146.83, 220.00, 293.66]),
+    ]
+    brass_harmonics = [1.0, 0.72, 0.48, 0.32, 0.20, 0.12, 0.07, 0.04]
+    for start, end, notes in chords:
+        for i, f in enumerate(notes):
+            add_note(f, start, end, -9.0 + i * 0.5, brass_harmonics)
+
+    melody = [
+        (0.55, 1.05, 440.00), (1.15, 1.65, 392.00),
+        (1.75, 2.25, 349.23), (2.35, 2.85, 392.00),
+        (2.95, 3.45, 440.00), (3.55, 4.05, 493.88),
+        (4.15, 4.65, 440.00), (4.75, 5.25, 392.00),
+        (5.35, 5.85, 349.23), (5.95, 6.45, 392.00),
+        (6.55, 7.05, 440.00), (7.15, 7.65, 392.00),
+        (7.75, 8.25, 349.23), (8.35, 9.15, 440.00),
+    ]
+    for start, end, f in melody:
+        add_note(f, start, end, -7.0, [1.0, 0.65, 0.43, 0.27, 0.16, 0.09, 0.05])
+
+    bass_line = [
+        (0.35, 1.15, 55.00), (1.35, 2.15, 49.00), (2.35, 3.15, 43.65),
+        (3.35, 4.15, 49.00), (4.35, 5.15, 55.00), (5.35, 6.15, 49.00),
+        (6.35, 7.15, 43.65), (7.35, 8.15, 49.00), (8.35, 9.15, 55.00),
+    ]
+    for start, end, f in bass_line:
+        add_note(f, start, end, -5.0, [1.0, 0.65, 0.35, 0.18, 0.09, 0.04])
+
+    for beat in range(18):
+        time = 0.35 + beat * 0.5
+        add_drum(time, -1.5 if beat % 2 == 0 else -4.0, 0.14, 58.0, 0.32)
+        if beat % 4 == 2:
+            add_drum(time + 0.25, -5.0, 0.09, 120.0, 0.50)
+
+    ratio = mag / 100.0
+    db = np.where(ratio > 0.0, 20.0 * np.log10(np.maximum(ratio, 1e-8)), -80.0)
+    grid[:] = np.clip(db, -80.0, 0.0)
+    return grid

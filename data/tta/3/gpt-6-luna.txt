@@ -1,0 +1,46 @@
+def draw():
+    grid = np.full((513, 1210), -80.0)
+    freq = np.arange(513, dtype=np.float64) * 15.625
+    time = np.arange(1210, dtype=np.float64) * 0.004
+
+    f = freq[:, None]
+    t = time[None, :]
+
+    profile = (
+        -39.0
+        + 13.0 * np.exp(-((f - 4200.0) / 4000.0) ** 2)
+        - 13.0 * np.exp(-f / 500.0)
+        - 8.0 * np.exp(-((f - 11000.0) / 2400.0) ** 2)
+    )
+    resonances = (
+        2.0 * np.exp(-((f - 620.0) / 95.0) ** 2)
+        + 2.2 * np.exp(-((f - 1450.0) / 180.0) ** 2)
+        + 1.7 * np.exp(-((f - 2850.0) / 260.0) ** 2)
+    )
+    texture = (
+        2.2 * np.sin(2.0 * np.pi * (0.73 * t + f / 5100.0))
+        + 1.5 * np.sin(2.0 * np.pi * (1.31 * t - f / 3300.0))
+        + 1.0 * np.sin(2.0 * np.pi * (3.7 * t + f / 1700.0))
+        + 0.9 * np.sin(2.0 * np.pi * (f / 470.0 + 0.17 * np.sin(2.0 * np.pi * t)))
+    )
+
+    attack = np.clip((time - 0.39) / 0.09, 0.0, 1.0)
+    release = np.clip((4.47 - time) / 0.12, 0.0, 1.0)
+    envelope = attack * release
+    env_db = 20.0 * np.log10(np.maximum(envelope, 0.001))
+
+    level = profile + resonances + texture + env_db[None, :]
+    active = (time >= 0.39) & (time <= 4.47)
+    grid[:, active] = level[:, active]
+
+    splash_times = [0.66, 1.28, 2.04, 2.71, 3.43, 4.08]
+    for center in splash_times:
+        pulse = np.exp(-((time - center) / 0.035) ** 2)
+        splash_shape = np.exp(-((freq - 5200.0) / 3800.0) ** 2)
+        grid[:, active] += (7.0 * splash_shape[:, None] * pulse[None, :])[:, active]
+
+    click = np.exp(-((time - 0.405) / 0.012) ** 2)
+    click_shape = 8.0 * np.exp(-((freq - 3200.0) / 3000.0) ** 2)
+    grid[:, active] += (click_shape[:, None] * click[None, :])[:, active]
+
+    return np.clip(grid, -80.0, 0.0)

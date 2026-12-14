@@ -1,0 +1,42 @@
+import numpy as np
+
+def draw():
+    F, T = 513, 1210
+    k = np.arange(F, dtype=float)[:, None]
+    t = np.arange(T, dtype=float)[None, :]
+    f1 = np.arange(F, dtype=float) * 16000.0 / 1024.0
+
+    def h(a, b):
+        x = np.sin(a * 12.9898 + b * 78.233) * 43758.5453
+        return x - np.floor(x)
+
+    # Spectral shape of running water: low rumble, broad mid/high hiss peak, rolloff near 8 kHz
+    spec_f = [0.0, 200.0, 800.0, 2000.0, 4000.0, 6000.0, 8000.0]
+    spec_db = [-55.0, -40.0, -26.0, -18.0, -20.0, -26.0, -38.0]
+    base = np.interp(f1, spec_f, spec_db)[:, None]
+
+    # Per-bin, per-frame turbulent fluctuation (noise-like texture)
+    nz = (h(k, t) - 0.5) * 8.0
+
+    # Slow flow-rate wobble
+    flow_mod = 1.5 * np.sin(2.0 * np.pi * t / 70.0)
+
+    # Droplet/splash transients with high-frequency emphasis and fast decay
+    trans_w = np.interp(f1, [0.0, 1000.0, 3000.0, 8000.0], [0.3, 0.6, 1.0, 0.8])[:, None]
+    trans = np.zeros((F, T))
+    onsets = [(300.0, 8.0), (620.0, 6.0), (900.0, 7.0), (1050.0, 5.0)]
+    for t0, amp in onsets:
+        dt = np.maximum(t - t0, 0.0)
+        env = np.where(t >= t0, amp * np.exp(-dt / 6.0), 0.0)
+        trans = trans + trans_w * env
+
+    total = base + flow_mod + nz + trans
+
+    # Fade-in/out with leading and trailing silence
+    ramp = np.clip((t - 40.0) / 30.0, 0.0, 1.0) * np.clip((1170.0 - t) / 30.0, 0.0, 1.0)
+    ramp = np.broadcast_to(ramp, (F, T))
+    total = -80.0 + (total + 80.0) * ramp
+
+    out = np.clip(total, -80.0, 0.0).astype(np.float64)
+    out = np.where(np.isfinite(out), out, -80.0)
+    return out

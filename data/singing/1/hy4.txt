@@ -1,0 +1,138 @@
+def draw():
+    sr = 16000.0
+    N = 1024
+    win = 400
+    hop = 64
+    T = 1021
+    F = 513
+    dt = hop / sr
+    bin_hz = sr / N
+    floor = 1e-4
+    times = np.arange(T, dtype=float) * dt
+    freqs = np.arange(F, dtype=float) * bin_hz
+    kvec = np.arange(F, dtype=float)
+    S = np.full((F, T), floor, dtype=float)
+
+    def ss(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def dtilde(d):
+        den = np.sinc(d)
+        den = np.where(np.abs(den) < 1e-12, 1e-12, den)
+        return np.exp(-1j * np.pi * (win - 1) * d) * np.sinc(win * d) / den
+
+    def lobe(kv, cbin):
+        d = (kv - cbin) / N
+        L = dtilde(d) - 0.5 * dtilde(d - 1.0 / win) - 0.5 * dtilde(d + 1.0 / win)
+        return np.abs(L)
+
+    def traj(a, m, e, u):
+        if u < 0.38:
+            x = ss(u / 0.38)
+            return a + (m - a) * x
+        x = ss((u - 0.38) / 0.62)
+        return m + (e - m) * x
+
+    def fgain(f, f1, f2, f3, nasal, nason, u):
+        e1 = np.exp(-0.5 * ((f - f1) / 110.0) ** 2)
+        e2 = np.exp(-0.5 * ((f - f2) / 160.0) ** 2)
+        e3 = np.exp(-0.5 * ((f - f3) / 260.0) ** 2)
+        es = np.exp(-0.5 * ((f - 2950.0) / 430.0) ** 2)
+        g = 0.34 + 1.05 * e1 + 0.80 * e2 + 0.42 * e3 + 0.30 * es
+        g *= np.exp(-f / 9500.0)
+        ns = nason * (1.0 - ss(u / 0.25))
+        nc = nasal * ss((u - 0.68) / 0.30)
+        g += 0.55 * ns * np.exp(-0.5 * ((f - 280.0) / 150.0) ** 2)
+        g *= 1.0 - 0.40 * ns * np.exp(-0.5 * ((f - 1500.0) / 700.0) ** 2)
+        g += 0.55 * nc * np.exp(-0.5 * ((f - 250.0) / 140.0) ** 2)
+        g *= 1.0 - 0.45 * nc * np.exp(-0.5 * ((f - 1700.0) / 750.0) ** 2)
+        g *= 1.0 - 0.18 * nc
+        return np.maximum(g, 0.05)
+
+    def texture(ti):
+        return 0.70 + 0.30 * (0.5 + 0.5 * np.sin(0.91 * kvec + 0.73 * ti) * np.sin(0.23 * kvec - 0.41 * ti))
+
+    notes = [
+        (58, 0.00, 0.22, 350, 330, 380, 750, 700, 850, 2400, 0.0, 250, 1800, 0.020, 0.025, 0.20, 0.0, 0.95),
+        (60, 0.22, 0.46, 500, 450, 380, 900, 800, 700, 2450, 1.0, 500, 4200, 0.030, 0.030, 0.22, 0.0, 1.00),
+        (62, 0.46, 0.78, 550, 500, 450, 1450, 1500, 1300, 2500, 1.0, 2200, 7800, 0.045, 0.055, 0.20, 0.0, 1.00),
+        (63, 0.78, 0.98, 500, 520, 500, 1350, 1450, 1400, 2500, 0.2, 200, 1000, 0.010, 0.025, 0.65, 0.8, 0.92),
+        (62, 0.98, 1.23, 300, 700, 400, 2200, 1200, 800, 2600, 0.0, 250, 2200, 0.025, 0.028, 0.18, 0.0, 1.05),
+        (63, 1.23, 1.49, 320, 550, 500, 2300, 1900, 1500, 2700, 1.0, 2200, 7900, 0.050, 0.060, 0.16, 0.0, 1.00),
+        (64, 1.49, 1.76, 350, 500, 450, 750, 1400, 1300, 2500, 1.0, 200, 1400, 0.010, 0.025, 0.65, 0.3, 0.98),
+        (63, 1.76, 2.02, 500, 420, 350, 900, 800, 700, 2450, 0.0, 800, 3600, 0.020, 0.035, 0.55, 0.0, 1.00),
+        (63, 2.02, 2.259, 500, 500, 500, 1450, 1450, 1400, 2500, 0.0, 500, 3900, 0.024, 0.026, 0.25, 0.0, 0.86),
+        (58, 2.259, 2.65, 450, 400, 380, 800, 750, 700, 2400, 0.0, 200, 1400, 0.010, 0.030, 0.70, 0.3, 1.02),
+        (58, 2.65, 3.004, 500, 520, 450, 1400, 1500, 1300, 2500, 1.0, 200, 1000, 0.012, 0.030, 0.70, 0.9, 0.98),
+        (60, 3.004, 3.48, 500, 520, 450, 1400, 1500, 1300, 2500, 1.0, 200, 1000, 0.012, 0.035, 0.70, 0.9, 1.00),
+        (63, 3.77, 4.08, 700, 650, 400, 1200, 1600, 2100, 2700, 0.0, 600, 6000, 0.038, 0.055, 0.18, 0.0, 1.03),
+    ]
+
+    sets = []
+    for note in notes:
+        pitch = note[0]
+        f0 = 440.0 * np.power(2.0, (pitch - 69.0) / 12.0)
+        hs = []
+        h = 1
+        while h <= 40:
+            fh = f0 * h
+            if fh > 7900.0:
+                break
+            cbin = fh / bin_hz
+            k0 = max(0, int(np.floor(cbin)) - 8)
+            k1 = min(F - 1, int(np.ceil(cbin)) + 8)
+            if k0 <= k1:
+                kv = np.arange(k0, k1 + 1, dtype=float)
+                sh = lobe(kv, cbin)
+                hs.append((h, fh, k0, k1 + 1, sh, h ** (-0.78)))
+            h += 1
+        sets.append(hs)
+
+    overlap = 0.0125
+    for ni, note in enumerate(notes):
+        (pitch, on, off, f1a, f1m, f1e, f2a, f2m, f2e, f3, nasal,
+         blo, bhi, bamp, bdur, vstart, nason, ascale) = note
+        hs = sets[ni]
+        ti0 = max(0, int(np.floor((on - overlap) / dt)))
+        ti1 = min(T - 1, int(np.ceil((off + overlap) / dt)))
+        rel_dur = 0.090 if ni == len(notes) - 1 else 0.028
+        dur = off - on
+        for ti in range(ti0, ti1 + 1):
+            t = times[ti]
+            local = t - on
+            u = np.clip(local / dur, 0.0, 1.0)
+            lead = ss(t / 0.018)
+            tail = ss((4.08 - t) / 0.055)
+            att = ss((local + overlap) / 0.025)
+            rel = ss(((off + overlap) - t) / rel_dur)
+            env = att * rel * lead * tail
+            if env <= 1e-6:
+                continue
+            voiced = vstart + (1.0 - vstart) * ss(local / 0.045)
+            syl = 0.92 + 0.08 * np.exp(-((u - 0.55) / 0.30) ** 2)
+            trem = 1.0 + 0.025 * np.sin(2.0 * np.pi * 5.2 * t) * ss(local / 0.10)
+            amp0 = 0.30 * ascale * env * voiced * syl * trem
+            if amp0 <= 0.0:
+                continue
+            f1 = traj(f1a, f1m, f1e, u)
+            f2 = traj(f2a, f2m, f2e, u)
+            col = S[:, ti]
+            for h, fh, k0, ke, sh, tilt in hs:
+                g = fgain(fh, f1, f2, f3, nasal, nason, u)
+                ah = amp0 * tilt * g
+                if h == 1:
+                    ah *= 1.08
+                np.maximum(col[k0:ke], ah * sh, out=col[k0:ke])
+            bev = ss((local + overlap) / 0.008) * (1.0 - ss((local - 0.35 * bdur) / (1.4 * bdur))) * lead * tail
+            if bev > 1e-5:
+                tex = texture(ti)
+                band = ss((freqs - blo) / 450.0) * ss((bhi - freqs) / 700.0)
+                nb = bamp * bev * band * tex
+                S[:, ti] = np.sqrt(S[:, ti] ** 2 + nb ** 2)
+            breath = 0.0010 * amp0 * texture(ti) * np.exp(-freqs / 6000.0)
+            S[:, ti] = np.sqrt(S[:, ti] ** 2 + breath ** 2)
+
+    mag = 100.0 * np.clip(S, floor, 1.0)
+    db = 20.0 * np.log10(mag / 100.0)
+    return np.clip(db, -80.0, 0.0)

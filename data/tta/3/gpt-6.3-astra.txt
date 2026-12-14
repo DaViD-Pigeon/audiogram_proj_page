@@ -1,0 +1,230 @@
+def draw():
+    grid = np.full((513, 1210), -80.0)
+    t = np.arange(1210) * 0.004
+    f = np.arange(513)[:, None] * 15.625
+
+    def h(x):
+        return np.mod(np.sin(x * 78.233 + 12.9898) * 43758.5453123, 1.0)
+
+    def drift(scale, seed):
+        x = t / scale
+        i = np.floor(x)
+        a = x - i
+        a = a * a * (3.0 - 2.0 * a)
+        return 2.0 * ((1.0 - a) * h(i + seed) + a * h(i + seed + 1.0)) - 1.0
+
+    def cloud(bw, dt, seed):
+        x = f / bw
+        y = t[None, :] / dt
+        i = np.floor(x)
+        j = np.floor(y)
+        a = x - i
+        b = y - j
+        a = a * a * (3.0 - 2.0 * a)
+        b = b * b * (3.0 - 2.0 * b)
+        n = i * 1543.0 + j + seed
+        v = (1.0 - a) * ((1.0 - b) * h(n) + b * h(n + 1.0))
+        v += a * ((1.0 - b) * h(n + 1543.0) + b * h(n + 1544.0))
+        return (v - 0.5) * 4.5
+
+    def blur(x, axis, width, radius):
+        y = np.zeros_like(x)
+        norm = 0.0
+        for k in range(-radius, radius + 1):
+            w = np.exp(-0.5 * (k / width) ** 2)
+            y += w * np.roll(x, k, axis=axis)
+            norm += w * w
+        return y / np.sqrt(norm)
+
+    def speckle(seed):
+        n = np.arange(513)[:, None] * 1237.0 + np.arange(1210)[None, :] + seed
+        r = np.sqrt(-2.0 * np.log(np.maximum(h(n), 0.0000001)))
+        a = 2.0 * np.pi * h(n + 1823947.0)
+        x = blur(blur(r * np.cos(a), 0, 2.0, 6), 1, 1.10, 4)
+        y = blur(blur(r * np.sin(a), 0, 2.0, 6), 1, 1.10, 4)
+        return 0.012 + 0.494 * (x * x + y * y)
+
+    def envelope(points, values):
+        return np.interp(t, points, values)
+
+    valve = envelope(
+        [0.0, 0.137, 0.151, 0.176, 0.215, 0.285, 0.39, 0.62,
+         1.5, 2.65, 3.57, 3.94, 4.012, 4.063, 4.098, 4.13, 4.84],
+        [0.0, 0.0, 0.07, 0.28, 0.59, 0.87, 1.05, 0.98,
+         1.0, 0.96, 1.01, 0.99, 0.90, 0.58, 0.15, 0.0, 0.0])
+    water = envelope(
+        [0.0, 0.245, 0.267, 0.285, 0.306, 0.34, 0.396, 0.47,
+         0.61, 0.92, 1.35, 1.88, 2.34, 2.74, 3.14, 3.55, 3.97,
+         4.08, 4.146, 4.19, 4.227, 4.264, 4.31, 4.84],
+        [0.0, 0.0, 0.11, 0.32, 0.28, 0.64, 0.91, 1.08,
+         1.0, 0.95, 1.03, 0.97, 1.02, 0.94, 0.99, 1.03, 0.97,
+         0.96, 0.81, 0.62, 0.38, 0.17, 0.0, 0.0])
+    valve *= 1.0 + 0.035 * drift(0.103, 931.0) + 0.018 * drift(0.031, 124.0)
+    water *= (1.0 + 0.079 * drift(0.127, 121.0)
+              + 0.062 * drift(0.048, 343.0) + 0.034 * drift(0.017, 642.0))
+    bright = 1.0 + 0.14 * drift(0.073, 2465.0) + 0.08 * drift(0.024, 610.0)
+    deep = 1.0 + 0.16 * drift(0.145, 318.0) + 0.12 * drift(0.055, 1603.0)
+
+    freq = [0, 50, 95, 145, 210, 310, 450, 620, 820, 1100,
+            1450, 1850, 2300, 2800, 3400, 4000, 4700, 5400,
+            6100, 6800, 7350, 7750, 8000]
+    pipe = np.interp(f, freq,
+        [0.0, 0.025, 0.21, 0.65, 1.12, 0.91, 0.63, 0.46,
+         0.31, 0.23, 0.19, 0.17, 0.20, 0.245, 0.285, 0.34,
+         0.37, 0.34, 0.29, 0.23, 0.18, 0.12, 0.055])
+    wash = np.interp(f, freq,
+        [0.0, 0.025, 0.38, 1.16, 1.60, 1.55, 1.30, 1.14,
+         0.96, 0.78, 0.66, 0.61, 0.67, 0.68, 0.62, 0.51,
+         0.41, 0.33, 0.27, 0.21, 0.17, 0.115, 0.055])
+
+    def band(center, width):
+        return np.exp(-0.5 * ((f - center) / width) ** 2)
+
+    pipe += 1.74 * band(198.0, 32.0) + 0.88 * band(358.0, 45.0)
+    pipe += 0.48 * band(584.0, 68.0) + 0.22 * band(1170.0, 120.0)
+    pressure = 3580.0 + 770.0 * valve + 145.0 * drift(0.23, 821.0)
+    pipe_noise = pipe * (1.0 + 0.32 * band(pressure, 680.0))
+    pipe_noise *= np.exp(0.23 * cloud(390.0, 0.076, 47217.0) - 0.025)
+    pipe_noise *= valve[None, :] ** 2
+
+    texture = (0.56 * cloud(235.0, 0.034, 91273.0)
+               + 0.38 * cloud(630.0, 0.102, 23189.0)
+               + 0.23 * cloud(115.0, 0.015, 74196.0))
+    splash_noise = wash * np.exp(texture - 0.245)
+    mix = np.clip((f - 550.0) / 3200.0, 0.0, 1.0)
+    splash_noise *= ((1.0 - mix) * deep[None, :] + mix * bright[None, :]) ** 2
+    body = 1.65 * band(248.0, 40.0) + 1.15 * band(417.0, 50.0)
+    body += 0.98 * band(732.0, 75.0) + 0.41 * band(1025.0, 92.0)
+    splash_noise += body * deep[None, :] ** 2
+    center1 = 650.0 + 165.0 * drift(0.11, 992.0) + 76.0 * drift(0.038, 1208.0)
+    center2 = 1640.0 + 350.0 * drift(0.13, 871.0) + 180.0 * drift(0.049, 244.0)
+    splash_noise += 1.13 * band(center1, 127.0) * deep[None, :] ** 2
+    splash_noise += 0.55 * band(center2, 265.0) * bright[None, :] ** 2
+    splash_noise *= water[None, :] ** 2
+    noise = pipe_noise + splash_noise
+    beads = np.zeros_like(grid)
+
+    def bead(ts, hz, life, bend, energy, spread):
+        if energy < 0.0001:
+            return
+        j0 = max(0, int((ts - 0.019) / 0.004))
+        j1 = min(1210, int((ts + 7.5 * life + 0.019) / 0.004) + 1)
+        if j1 <= j0:
+            return
+        u = t[None, j0:j1] - ts
+        age = 0.5 * (u + np.sqrt(u * u + 0.000036))
+        rate = 1.65 * life + 0.0035
+        z = np.exp(-age / rate)
+        center = hz * (1.0 + bend * (1.0 - z))
+        sweep = hz * bend * z / rate
+        width = np.sqrt(23.5 ** 2 + (hz * spread) ** 2
+                        + (0.0033 * sweep) ** 2 + (0.057 / life) ** 2)
+        attack = np.minimum(u, 0.0)
+        tail = np.maximum(u, 0.0)
+        shape = np.exp(-0.5 * (attack / 0.00425) ** 2
+                       - (np.sqrt(tail * tail + 0.000009) - 0.003) / life)
+        i0 = max(0, int((np.min(center) - 4.0 * np.max(width)) / 15.625))
+        i1 = min(513, int((np.max(center) + 4.0 * np.max(width)) / 15.625) + 2)
+        if i1 <= i0:
+            return
+        d = (f[i0:i1] - center) / width
+        beads[i0:i1, j0:j1] += (energy * shape * 6.2335 / width
+                                  * np.exp(-0.5 * d * d))
+
+    def splash(ts, center, width, life, energy):
+        j0 = max(0, int((ts - 0.018) / 0.004))
+        j1 = min(1210, int((ts + 7.0 * life + 0.016) / 0.004) + 1)
+        if j1 <= j0:
+            return
+        u = t[None, j0:j1] - ts
+        shape = np.exp(-0.5 * (np.minimum(u, 0.0) / 0.0044) ** 2
+                       - np.maximum(u, 0.0) / life)
+        profile = band(center, width) * (1.0 - np.exp(-(f / 380.0) ** 2))
+        noise[:, j0:j1] += energy * profile * shape / (np.sum(profile) + 0.00001)
+
+    groups = [
+        (255, 315.0, 890.0, 0.0130, 64.0, 0.033),
+        (735, 690.0, 1930.0, 0.0077, 53.0, 0.035),
+        (1350, 1410.0, 3690.0, 0.0046, 27.0, 0.042),
+        (1550, 3020.0, 7060.0, 0.0028, 13.0, 0.050)]
+    for g in range(4):
+        count, low, high, duration, level, breadth = groups[g]
+        r = h(np.arange(count * 9).reshape(count, 9) + 100003.0 * (g + 1))
+        for q in range(count):
+            v = r[q]
+            ts = 0.254 + 4.055 * v[0]
+            j = min(1209, int(ts / 0.004))
+            amp = water[j]
+            if g < 2:
+                amp *= deep[j]
+            else:
+                amp *= bright[j]
+            hz = low * (high / low) ** v[1]
+            hz *= 1.0 + 0.035 * (1.0 - amp)
+            life = duration * (0.58 + 0.86 * v[2]) * (np.sqrt(low * high) / hz) ** 0.57
+            bend = 0.029 + 0.285 * v[3] ** 2
+            if v[4] < 0.13:
+                bend *= -0.42
+            if g == 3:
+                bend *= 0.61
+            energy = level * (0.12 + 3.13 * v[5] ** 2.65) * amp ** 2
+            spread = 0.0055 + breadth * v[6] ** 1.65
+            bead(ts, hz, life, bend, energy, spread)
+            if v[7] < 0.16 and g < 3:
+                bead(ts + 0.008 + 0.014 * v[8], hz * (1.19 + 0.34 * v[4]),
+                     life * 0.78, bend * 0.74, energy * 0.32, spread * 1.32)
+
+    r = h(np.arange(365 * 7).reshape(365, 7) + 651427.0)
+    for q in range(365):
+        v = r[q]
+        ts = 0.256 + 4.04 * v[0]
+        j = min(1209, int(ts / 0.004))
+        center = 1050.0 + 5690.0 * v[1] ** 0.72
+        width = 205.0 + 1180.0 * v[2] ** 1.4
+        life = 0.0032 + 0.0098 * v[3] ** 2
+        energy = (14.0 + 138.0 * v[4] ** 2.1) * (water[j] * bright[j]) ** 2
+        splash(ts, center, width, life, energy)
+
+    def fixture(ts, strength):
+        splash(ts, 2150.0, 1800.0, 0.0055, 70.0 * strength)
+        bead(ts + 0.002, 312.0, 0.016, -0.025, 29.0 * strength, 0.032)
+        bead(ts, 862.0, 0.008, 0.008, 12.0 * strength, 0.012)
+        bead(ts + 0.001, 1820.0, 0.006, -0.005, 8.0 * strength, 0.009)
+
+    fixture(0.132, 0.73)
+    fixture(0.163, 0.32)
+    fixture(4.087, 0.55)
+    fixture(4.105, 0.24)
+
+    def drop(ts, hz, strength):
+        splash(ts, 3450.0, 1750.0, 0.0065, 83.0 * strength)
+        splash(ts + 0.009, 1510.0, 710.0, 0.011, 41.0 * strength)
+        bead(ts + 0.002, hz, 0.011, 0.31, 100.0 * strength, 0.012)
+        bead(ts + 0.007, hz * 1.82, 0.0068, 0.21, 43.0 * strength, 0.019)
+        bead(ts + 0.019, hz * 1.28, 0.009, 0.25, 32.0 * strength, 0.016)
+        bead(ts + 0.026, hz * 2.68, 0.0047, 0.14, 13.0 * strength, 0.021)
+
+    drop(0.276, 936.0, 0.47)
+    drop(0.324, 682.0, 0.71)
+    drop(0.364, 1130.0, 0.63)
+    drop(4.181, 773.0, 0.68)
+    drop(4.232, 1050.0, 0.64)
+    drop(4.287, 825.0, 0.43)
+    drop(4.369, 1240.0, 0.31)
+    drop(4.561, 973.0, 0.24)
+
+    grain = speckle(792164.0)
+    power = noise * grain + beads * (0.78 + 0.22 * grain)
+    diffuse = noise + beads
+    echo = np.zeros_like(grid)
+    for delay, gain in [(3, 0.048), (5, 0.036), (8, 0.028), (12, 0.019),
+                        (17, 0.012), (23, 0.0065), (31, 0.003), (41, 0.0012)]:
+        echo[:, delay:] += gain * diffuse[:, :-delay]
+    power += echo * speckle(2490613.0) * (0.98 - 0.45 * f / 8000.0)
+    power *= (1.0 - np.exp(-(f / 74.0) ** 3)) ** 2
+    power *= np.interp(f, [0.0, 7200.0, 7650.0, 7900.0, 8000.0],
+                       [1.0, 1.0, 0.92, 0.69, 0.36])
+    power *= envelope([0.0, 0.088, 0.115, 4.665, 4.745, 4.84],
+                      [0.0, 0.0, 1.0, 1.0, 0.0, 0.0])[None, :] ** 2
+    grid[:] = np.clip(10.0 * np.log10(np.maximum(power, 0.0001)) - 40.0, -80.0, 0.0)
+    return grid

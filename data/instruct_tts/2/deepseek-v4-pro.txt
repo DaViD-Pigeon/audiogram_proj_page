@@ -1,0 +1,110 @@
+def draw():
+    n_freq = 513
+    T = 1100
+    bin_hz = 16000.0 / 1024.0
+    lin = np.zeros((n_freq, T), dtype=np.float64)
+
+    def add_voiced(t, f0, F, amp=40.0):
+        n = 1
+        while True:
+            f = n * f0
+            if f > 7500.0:
+                break
+            env = 0.3 * np.exp(-f / 1200.0)
+            for fc, a, bw in F:
+                d = (f - fc) / bw
+                env += a * np.exp(-0.5 * d * d)
+            if env < 0.02:
+                n += 1
+                continue
+            k = int(round(f / bin_hz))
+            val = amp * env
+            for off, w in ((-2, 0.08), (-1, 0.25), (0, 1.0), (1, 0.25), (2, 0.08)):
+                kk = k + off
+                if 0 <= kk < n_freq:
+                    lin[kk, t] += val * w
+            n += 1
+
+    def fill_voiced(start, end, f0_start, f0_end, F_start, F_end, amp=40.0):
+        if end <= start:
+            return
+        span = end - start
+        for t in range(start, end):
+            frac = (t - start) / float(span - 1) if span > 1 else 0.0
+            f0 = f0_start + (f0_end - f0_start) * frac
+            F = []
+            for i in range(len(F_start)):
+                fs, a_s, bw_s = F_start[i]
+                fe, a_e, bw_e = F_end[i]
+                fc = fs + (fe - fs) * frac
+                a = a_s + (a_e - a_s) * frac
+                bw = bw_s + (bw_e - bw_s) * frac
+                F.append((fc, a, bw))
+            add_voiced(t, f0, F, amp)
+
+    def add_noise(t, low, high, amp=12.0, seed=0.0, tilt=0.0):
+        k0 = int(round(low / bin_hz))
+        k1 = min(n_freq, int(round(high / bin_hz)) + 1)
+        for k in range(k0, k1):
+            phase1 = k * 12.9898 + t * 0.673 + seed
+            phase2 = k * 3.137 + t * 0.311 + seed * 2.0
+            v = 0.5 + 0.5 * np.sin(phase1) * np.sin(phase2)
+            f = k * bin_hz
+            if tilt > 0.0:
+                weight = (f / 1000.0) ** tilt
+            elif tilt < 0.0:
+                ff = f if f > 80.0 else 80.0
+                weight = (1000.0 / ff) ** (-tilt)
+            else:
+                weight = 1.0
+            lin[k, t] += amp * v * weight
+
+    def fill_noise(start, end, low, high, amp=12.0, seed=0.0, tilt=0.0):
+        if end <= start:
+            return
+        for t in range(start, end):
+            add_noise(t, low, high, amp, seed, tilt)
+
+    F_AA = [(700.0, 1.0, 100.0), (1200.0, 0.8, 120.0), (2500.0, 0.4, 200.0)]
+    F_AE = [(700.0, 1.0, 100.0), (1750.0, 0.8, 130.0), (2500.0, 0.4, 200.0)]
+    F_UH = [(400.0, 1.0, 100.0), (1000.0, 0.8, 120.0), (2300.0, 0.4, 200.0)]
+    F_OO = [(300.0, 1.0, 100.0), (870.0, 0.8, 120.0), (2300.0, 0.4, 200.0)]
+    F_E = [(450.0, 1.0, 100.0), (1950.0, 0.8, 130.0), (2700.0, 0.4, 200.0)]
+    F_I = [(270.0, 1.0, 100.0), (2290.0, 0.8, 130.0), (3010.0, 0.4, 200.0)]
+    F_NG = [(300.0, 1.0, 100.0), (2200.0, 0.7, 150.0), (2800.0, 0.3, 200.0)]
+    F_M = [(250.0, 1.0, 100.0), (1100.0, 0.6, 120.0), (2200.0, 0.3, 200.0)]
+    F_R = [(450.0, 1.0, 100.0), (1300.0, 0.8, 150.0), (1700.0, 0.6, 200.0)]
+    F_L = [(350.0, 1.0, 100.0), (1200.0, 0.7, 130.0), (2700.0, 0.3, 200.0)]
+    F_W = [(350.0, 1.0, 100.0), (800.0, 0.7, 120.0), (2300.0, 0.3, 200.0)]
+    F_J = [(300.0, 1.0, 100.0), (2000.0, 0.8, 130.0), (2800.0, 0.4, 200.0)]
+
+    fill_voiced(30, 55, 180.0, 200.0, F_W, F_AA, amp=38)
+    fill_voiced(55, 120, 200.0, 135.0, F_AA, F_UH, amp=48)
+    fill_noise(140, 165, 1600.0, 7500.0, amp=14.0, seed=1.0, tilt=0.3)
+    fill_voiced(165, 210, 145.0, 135.0, F_AE, F_AE, amp=45)
+    fill_voiced(210, 240, 135.0, 125.0, F_AE, F_NG, amp=35)
+    fill_noise(240, 258, 1200.0, 7000.0, amp=18.0, seed=2.0, tilt=0.2)
+    fill_voiced(270, 290, 135.0, 130.0, F_J, F_OO, amp=38)
+    fill_voiced(290, 350, 130.0, 120.0, F_OO, F_OO, amp=45)
+    fill_noise(380, 405, 300.0, 4500.0, amp=9.0, seed=3.0, tilt=-0.2)
+    fill_voiced(405, 460, 150.0, 210.0, F_E, F_I, amp=45)
+    fill_voiced(490, 540, 160.0, 145.0, F_AA, F_I, amp=45)
+    fill_voiced(540, 580, 145.0, 135.0, F_M, F_M, amp=30)
+    fill_noise(580, 610, 2500.0, 7500.0, amp=20.0, seed=4.0, tilt=0.4)
+    fill_voiced(610, 670, 140.0, 135.0, F_UH, F_R, amp=40)
+    fill_noise(700, 720, 300.0, 4200.0, amp=9.0, seed=5.0, tilt=-0.2)
+    fill_voiced(720, 770, 150.0, 140.0, F_I, F_I, amp=42)
+    fill_voiced(770, 795, 140.0, 140.0, F_W, F_UH, amp=32)
+    fill_voiced(795, 830, 135.0, 130.0, F_UH, F_UH, amp=40)
+    fill_voiced(830, 850, 125.0, 120.0, F_UH, F_UH, amp=28)
+    fill_voiced(850, 875, 140.0, 135.0, F_L, F_L, amp=35)
+    fill_voiced(875, 925, 135.0, 150.0, F_AA, F_I, amp=45)
+    fill_noise(925, 945, 1200.0, 7000.0, amp=18.0, seed=6.0, tilt=0.2)
+    fill_voiced(945, 965, 145.0, 140.0, F_J, F_OO, amp=38)
+    fill_voiced(965, 1025, 140.0, 130.0, F_OO, F_OO, amp=45)
+    fill_noise(1025, 1045, 2500.0, 7500.0, amp=20.0, seed=7.0, tilt=0.4)
+    fill_voiced(1045, 1085, 130.0, 115.0, F_OO, F_OO, amp=45)
+
+    db = np.where(lin > 0.0, 20.0 * np.log10(lin / 100.0), -80.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db

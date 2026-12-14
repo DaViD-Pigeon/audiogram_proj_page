@@ -1,0 +1,110 @@
+def draw():
+    grid = np.full((513, 1225), -80.0)
+    power = np.zeros_like(grid)
+    hz = np.arange(513, dtype=np.float64)[:, np.newaxis] * 15.625
+    notes = (
+        (66, 0.025, 0.313, 0.91),
+        (67, 0.313, 0.443, 0.86),
+        (69, 0.448, 0.611, 0.94),
+        (71, 0.617, 0.867, 1.03),
+        (67, 0.936, 1.168, 0.92),
+        (66, 1.256, 1.493, 0.88),
+        (62, 1.569, 1.888, 0.95),
+        (62, 1.887, 2.457, 1.00),
+        (66, 2.532, 2.758, 0.87),
+        (69, 2.805, 3.066, 0.99),
+        (62, 3.113, 3.434, 0.92),
+        (62, 3.434, 3.554, 0.87),
+        (67, 3.583, 3.727, 0.93),
+        (66, 3.727, 4.054, 0.92),
+        (66, 4.054, 4.188, 0.86),
+        (67, 4.188, 4.321, 0.92),
+        (69, 4.326, 4.610, 1.02),
+        (66, 4.640, 4.872, 0.90),
+    )
+
+    def smoothstep(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def bell(x, center, width):
+        return np.exp(-0.5 * ((x - center) / width) ** 2)
+
+    taps = np.arange(-6, 7, dtype=np.float64) * 0.002
+    weights = 0.5 + 0.5 * np.cos(2.0 * np.pi * taps / 0.025)
+    weights = weights / np.sum(weights)
+
+    for i, (midi, start, end, level) in enumerate(notes):
+        lo = max(0, int(np.floor((start - 0.0125) / 0.004)))
+        hi = min(1225, 1 + int(np.ceil((end + 0.0125) / 0.004)))
+        sec = np.arange(lo, hi, dtype=np.float64) * 0.004
+        age = sec - start
+        dur = end - start
+        a = age[np.newaxis, :] + taps[:, np.newaxis]
+        pos = np.clip(a, 0.0, dur)
+        attack = 0.014 + 0.002 * ((i + 1) % 4)
+        release = (0.027 if dur > 0.36 else 0.019) + 0.002 * (i % 3)
+        tongue = smoothstep(a / attack)
+        tail = smoothstep((dur - a) / release)
+        body = (
+            0.89
+            + 0.105 * bell(pos, 0.048, 0.027)
+            + 0.070 * np.sin(np.pi * pos / dur)
+            - 0.075 * (pos / dur) ** 2
+        )
+        amp = np.dot(weights, tongue * tail * body)
+        u = np.clip(age, 0.0, dur)
+        vibr_phase = 2.0 * np.pi * ((5.1 + 0.13 * (i % 5)) * u + 0.65 * u * u) + 0.66 * i
+        vibr_amount = (16.0 if dur > 0.36 else 10.5) * smoothstep((u - 0.060) / 0.135)
+        cents = (
+            -(21.0 + 3.0 * (i % 5)) * np.exp(-u / 0.014)
+            + 4.7 * bell(u, 0.048, 0.028)
+            - (9.0 if i < 17 else 19.0) * smoothstep((u - dur + 0.037) / 0.037)
+            + vibr_amount * np.sin(vibr_phase)
+            + 2.2 * np.sin(2.0 * np.pi * 2.0 * u + 0.7 * i)
+        )
+        f0 = 440.0 * np.exp2((midi - 69.0) / 12.0 + cents / 1200.0)
+        f_slope = np.gradient(f0) / 0.004
+        amp = 33.0 * level * amp * (
+            1.0 + 0.026 * np.sin(vibr_phase - 0.7) * smoothstep(u / 0.105)
+            + 0.017 * np.sin(2.0 * np.pi * 12.1 * u + 1.8 * i)
+        )
+        color = (
+            0.087 * bell(u, 0.023, 0.016)
+            - 0.061 * smoothstep((u - dur + 0.054) / 0.054)
+            + 0.032 * np.sin(vibr_phase + 0.33) * smoothstep(u / 0.12)
+        )
+        band = power[:, lo:hi]
+        for h in range(1, int(7950.0 / np.mean(f0)) + 1):
+            center = h * f0
+            response = (
+                0.74
+                + 0.88 * bell(center, 1050.0, 405.0)
+                + 0.55 * bell(center, 2230.0, 540.0)
+                + 0.31 * bell(center, 3510.0, 680.0)
+            ) * (1.0 - 0.24 * bell(center, 1700.0, 200.0))
+            reed = (1.0 + 0.12 * (-1) ** (h + 1)
+                    + 0.073 * np.sin(1.76 * h + 0.17 * (midi - 66)))
+            partial = (amp * response * reed / h ** 0.87
+                       * np.exp(-(center / 4870.0) ** 1.65 + color * np.log2(h)))
+            width = np.sqrt(40.0 ** 2 + (0.008 * h * f_slope) ** 2)
+            x = (hz - center[np.newaxis, :]) / width[np.newaxis, :]
+            kernel = np.sinc(x) + 0.5 * (np.sinc(x - 1.0) + np.sinc(x + 1.0))
+            band += (partial[np.newaxis, :] * kernel) ** 2
+
+        breath_shape = (
+            0.64 * bell(hz, 1280.0, 460.0)
+            + 0.87 * bell(hz, 2860.0, 1010.0)
+            + 0.22 * bell(hz, 5150.0, 1390.0)
+        )
+        air = np.dot(weights, smoothstep(a / 0.009) * tail * (
+            0.32 + 0.68 * bell(pos, 0.011, 0.012)
+            + 0.19 * bell(pos, dur - 0.012, 0.010)
+        ))
+        texture = (1.0 + 0.18 * np.sin(0.0251 * hz + 91.3 * sec + i)
+                   + 0.13 * np.cos(0.0147 * hz - 151.7 * sec + 0.9 * i)
+                   + 0.09 * np.sin(0.0085 * hz + 53.7 * sec))
+        band += (level * breath_shape * air[np.newaxis, :] * texture) ** 2
+
+    grid[:] = 20.0 * np.log10(np.clip(np.sqrt(power) / 100.0, 0.0001, 1.0))
+    return grid

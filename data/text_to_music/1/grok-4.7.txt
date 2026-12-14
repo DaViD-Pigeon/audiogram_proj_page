@@ -1,0 +1,100 @@
+def draw():
+    n_freq = 513
+    n_time = 2501
+    mag = np.full((n_freq, n_time), 0.01)
+
+    def place_note(t_start, t_end, freq, amp, n_harm=5, rolloff=0.6, spread=True):
+        t_start = int(np.maximum(0, np.minimum(n_time - 1, t_start)))
+        t_end = int(np.maximum(t_start + 1, np.minimum(n_time, t_end)))
+        length = t_end - t_start
+        if length < 3:
+            return
+        env = np.ones(length)
+        att_len = int(np.maximum(1, length * 0.12))
+        env[:att_len] = np.linspace(0.02, 1.0, att_len)
+        rel_len = int(np.maximum(1, length * 0.28))
+        env[-rel_len:] *= np.linspace(1.0, 0.04, rel_len)
+        env *= 0.8 + 0.2 * np.sin(np.arange(length) * 0.22 + freq * 0.008)
+        for h in range(1, n_harm + 1):
+            center = int(np.round(freq * h / 15.625))
+            if center >= n_freq or center < 0:
+                break
+            partial_amp = amp * (rolloff ** (h - 1))
+            if spread:
+                deltas = [-1, 0, 1]
+                weights = [0.2, 1.0, 0.2]
+            else:
+                deltas = [0]
+                weights = [1.0]
+            for d, w in zip(deltas, weights):
+                kk = center + d
+                if 0 <= kk < n_freq:
+                    mag[kk, t_start:t_end] += partial_amp * w * env
+
+    def add_clap(t_center, amp):
+        dur = 16
+        t0 = int(t_center)
+        if t0 < 0 or t0 + dur > n_time:
+            return
+        tt = np.arange(dur)
+        env = np.exp(-0.4 * tt)
+        ks_start = 4
+        ks_end = 460
+        ks = np.arange(ks_start, ks_end)
+        shape = np.exp(-0.5 * ((ks - 155.0) / 92.0) ** 2)
+        shape = shape + 0.58 * np.exp(-0.5 * ((ks - 300.0) / 52.0) ** 2)
+        shape = shape + 0.16
+        shape = shape * (0.72 + 0.28 * np.sin(0.29 * ks))
+        shape = np.maximum(shape, 0.0)
+        shape = shape * (amp / np.max(shape))
+        mag[ks_start:ks_end, t0:t0 + dur] += np.outer(shape, env)
+
+    bar_len = 460
+    n_bars = 5
+    origin = 90
+    bass_seq = [
+        (0, 100, 62.5),
+        (115, 75, 93.75),
+        (210, 85, 62.5),
+        (330, 65, 78.125),
+        (400, 50, 46.875),
+    ]
+    arp_seq = [312.5, 390.625, 468.75, 437.5, 531.25, 468.75, 390.625, 343.75]
+    pad_seq = [156.25, 187.5, 140.625, 187.5, 234.375]
+    blip_seq = [625.0, 750.0, 625.0, 875.0]
+
+    for b in range(n_bars):
+        base = origin + b * bar_len
+        ph = 0.6 + 0.4 * np.sin(np.pi * b / (n_bars - 1))
+        if b == n_bars - 1:
+            ph *= 0.72
+        for off, dur, fr in bass_seq:
+            place_note(base + off, base + off + dur, fr, 26.0 * ph, n_harm=7, rolloff=0.7)
+        for rep in range(2):
+            arp_base = base + rep * 230
+            for j, fr in enumerate(arp_seq):
+                ts = arp_base + j * 28
+                place_note(ts, ts + 22, fr, 11.5 * ph, n_harm=5, rolloff=0.56)
+        pfr = pad_seq[b % 5]
+        place_note(base + 8, base + 420, pfr, 14.0 * ph, n_harm=8, rolloff=0.76)
+        for j in range(4):
+            ts = base + 18 + j * 115
+            bfr = blip_seq[j % 4] * (1.0 + 0.012 * (b - 2))
+            place_note(ts, ts + 16, bfr, 9.5 * ph, n_harm=4, rolloff=0.42, spread=False)
+        for off in (115, 345):
+            tc = base + off
+            c_amp = 23.0 * (0.78 + 0.22 * ph)
+            add_clap(tc, c_amp)
+            if b % 2 == 0:
+                add_clap(tc + 4, c_amp * 0.5)
+
+    rise_base = origin + 4 * bar_len + 30
+    for j in range(10):
+        ts = rise_base + j * 16
+        fr = 280.0 + j * 46.875
+        place_note(ts, ts + 12, fr, 8.0, n_harm=3, rolloff=0.4, spread=False)
+
+    mag = np.maximum(mag, 0.01)
+    mag = np.minimum(mag, 100.0)
+    db = 20.0 * np.log10(mag / 100.0)
+    return db

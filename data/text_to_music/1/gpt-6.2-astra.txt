@@ -1,0 +1,92 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    p = np.zeros_like(grid)
+    f = np.arange(513)[:, None] * 15.625
+    start = 0.125
+    beat = 0.59
+    step = beat / 4.0
+    def region(on, length):
+        i = max(0, int((on - 0.012) / 0.004))
+        j = min(2501, int((on + length + 0.012) / 0.004) + 1)
+        return i, j, np.arange(i, j) * 0.004 - on
+    def tone(on, dur, note, level, kind, accent):
+        i, j, t = region(on, dur + 0.13)
+        u = np.maximum(t, 0)
+        hz = 440 * np.exp2((note - 69) / 12)
+        a = np.clip((t + 0.006) / 0.016, 0, 1)
+        if kind == 0:
+            env = a * (0.70 + 0.30 * np.exp(-u * 12)) * np.exp(-np.maximum(u - dur, 0) * 44)
+            pitch = hz * (1 + 0.028 * np.exp(-u * 85))
+            count = 13
+        elif kind == 1:
+            env = a * np.exp(-u * 6.1) * np.exp(-np.maximum(u - dur, 0) * 27)
+            pitch = hz * (1 + 0.004 * np.sin(34 * u))
+            count = 9
+        else:
+            env = np.clip((t + 0.004) / 0.042, 0, 1) * np.exp(-u * 1.7) * np.exp(-np.maximum(u - dur, 0) * 21)
+            pitch = hz * (1 + 0.003 * np.sin(24 * u + note))
+            count = 6
+        for h in range(1, count + 1):
+            c = pitch * h
+            lo = max(0, int(c.min() / 15.625) - 8)
+            hi = min(513, int(c.max() / 15.625) + 10)
+            if hi <= lo:
+                continue
+            z = (f[lo:hi] - c) / 40.0
+            lobe = np.abs(np.sinc(z) + 0.5 * (np.sinc(z - 1) + np.sinc(z + 1)))
+            if kind == 0:
+                w = h ** -0.94 * (1 if h % 2 else 0.72) * np.exp(-(h - 1) / (2.2 + 8 * accent * np.exp(-12 * u)))
+            elif kind == 1:
+                w = h ** -1.03 * (1 if h % 3 != 0 else 0.35) * np.exp(-(h - 1) / (2 + 10 * np.exp(-15 * u)))
+            else:
+                w = h ** -1.24 * (1 if h % 2 else 0.42)
+            p[lo:hi, i:j] += (level * w * env * lobe) ** 2
+    def drum(on, typ, vol, seed):
+        dur = [0.32, 0.245, 0.080, 0.19][typ]
+        i, j, t = region(on, dur)
+        u = np.maximum(t, 0)
+        a = np.clip((t + 0.008) / 0.014, 0, 1)
+        if typ == 0:
+            c = 49 + 100 * np.exp(-u * 32) + 52 * np.exp(-u * 125)
+            b = np.exp(-0.5 * ((f - c) / (23 + 34 * np.exp(-62 * u))) ** 2)
+            b += 0.26 * np.exp(-0.5 * ((f - 2 * c) / 35) ** 2) * np.exp(-12 * u)
+            s = 65 * b * np.exp(-u * 13) + 3.3 * np.exp(-((f - 1600) / 1400) ** 2) * np.exp(-u * 110)
+        else:
+            grain = 0.73 + 0.18 * np.sin(f * 0.008 + t * 253 + seed) + 0.20 * np.sin(f * 0.019 - t * 137 + 1.5 * np.cos(f * 0.003 + seed))
+            if typ == 1:
+                e = np.exp(-u * 103)
+                for d in [0.014, 0.030]:
+                    e += np.exp(-np.maximum(t - d, 0) * 100) * np.clip((t - d + 0.006) / 0.010, 0, 1)
+                e += 0.80 * np.exp(-np.maximum(t - 0.038, 0) * 19) * np.clip((t - 0.030) / 0.011, 0, 1)
+                color = 6.8 * np.exp(-((f - 1490) / 790) ** 2) + 3.9 * np.exp(-((f - 2620) / 1200) ** 2) + 1.8 * np.exp(-((f - 4400) / 2000) ** 2)
+                s = color * grain * e
+            else:
+                color = 2.85 * np.exp(-((f - 6800) / 1850) ** 2) + 1.15 * np.exp(-((f - 4200) / 960) ** 2)
+                s = color * grain * (0.72 + 0.28 * np.cos(f * 0.0062)) * np.exp(-u * (51 if typ == 2 else 20))
+        p[:, i:j] += (s * vol * a * np.clip((dur - t) / 0.020, 0, 1)) ** 2
+    for bar in range(4):
+        base = start + 16 * step * bar
+        root = [38, 38, 34, 36][bar]
+        for k in [0, 4, 8, 12]:
+            drum(base + k * step, 0, 1 if k % 8 == 0 else 0.90, k)
+        for k in [4, 12]:
+            drum(base + k * step + 0.009, 1, 1 if k == 4 else 1.09, k + bar)
+        if bar == 3:
+            drum(base + 15 * step, 1, 0.50, 9)
+        for k in range(0, 16, 2):
+            drum(base + k * step + 0.003, 3 if k in [6, 14] else 2, 0.91 if k % 4 else 0.46, bar + k)
+        for k in [7, 13, 15]:
+            drum(base + k * step + 0.012, 2, 0.44, k)
+        for k, n, d, v in [(0, 0, 1.54, 1), (3, 0, 0.72, 0.75), (6, 12, 1.03, 0.77), (8, 0, 1.5, 1), (10, 7, 0.79, 0.85), (13, 0, 1.0, 0.92), (15, 10, 0.65, 0.69)]:
+            tone(base + k * step + 0.008, step * d, root + n, 39 * v, 0, v)
+        for idx, k in enumerate([0, 2, 3, 5, 7, 8, 10, 11, 14]):
+            n = [0, 7, 12, 3, 10, 0, 7, 15, 12][idx]
+            on = base + k * step + (0.012 if k % 2 else 0)
+            level = [18, 16, 13, 18, 14, 20, 16, 14, 17][idx]
+            tone(on, step * 0.84, root + 24 + n, level, 1, 1)
+            if idx in [1, 4, 8]:
+                tone(on + step * 1.5, step * 0.66, root + 24 + n, level * 0.24, 1, 1)
+        for k in [2, 9]:
+            for n in [12, 19, 27]:
+                tone(base + step * k + 0.016, step * (2 if k == 2 else 3.1), root + n, 9.2, 2, 1)
+    return np.clip(10 * np.log10(np.maximum(p, 0.0001) / 10000), -80, 0)

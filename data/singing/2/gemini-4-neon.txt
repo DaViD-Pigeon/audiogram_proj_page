@@ -1,0 +1,554 @@
+def draw():
+    fs = 16000.0
+    n_fft = 1024
+    win_sec = 400.0 / fs
+    hop_sec = 64.0 / fs
+    n_bins = n_fft // 2 + 1
+    n_frames = 1433
+
+    freqs = np.arange(n_bins, dtype=np.float64) * (fs / n_fft)
+    times = np.arange(n_frames, dtype=np.float64) * hop_sec
+
+    notes = [
+        (69, 0.060, 0.762, 0.22),
+        (67, 0.762, 1.250, 0.20),
+        (67, 1.250, 1.510, 0.10),
+        (64, 1.510, 1.760, 0.10),
+        (65, 1.760, 2.249, 0.24),
+        (64, 2.249, 2.970, 0.16),
+        (62, 3.330, 3.844, 0.22),
+        (65, 3.844, 4.254, 0.18),
+        (67, 4.254, 4.644, 0.18),
+        (69, 4.644, 4.905, 0.12),
+        (62, 4.905, 5.630, 0.30),
+    ]
+
+    presets = {
+        "SIL": {
+            "F": (500.0, 1500.0, 2700.0, 3900.0, 4900.0),
+            "B": (90.0, 140.0, 200.0, 260.0, 320.0),
+            "v_rms": 0.0,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.0,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "i:": {
+            "F": (420.0, 2650.0, 3250.0, 4100.0, 4950.0),
+            "B": (75.0, 130.0, 185.0, 250.0, 320.0),
+            "v_rms": 0.155,
+            "nasal": 0.0,
+            "fz": 1600.0,
+            "asp": 0.010,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "v": {
+            "F": (340.0, 1450.0, 2600.0, 3850.0, 4850.0),
+            "B": (90.0, 150.0, 220.0, 280.0, 340.0),
+            "v_rms": 0.060,
+            "nasal": 0.0,
+            "fz": 1600.0,
+            "asp": 0.004,
+            "tilt": 1.2,
+            "noise": (0.022, 0.0, 0.0, 0.0),
+        },
+        "ih_schwa": {
+            "F": (500.0, 1950.0, 2850.0, 3950.0, 4900.0),
+            "B": (90.0, 140.0, 195.0, 260.0, 320.0),
+            "v_rms": 0.145,
+            "nasal": 0.12,
+            "fz": 1600.0,
+            "asp": 0.009,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "n": {
+            "F": (300.0, 1680.0, 2650.0, 3850.0, 4850.0),
+            "B": (70.0, 160.0, 220.0, 280.0, 340.0),
+            "v_rms": 0.088,
+            "nasal": 1.0,
+            "fz": 1600.0,
+            "asp": 0.003,
+            "tilt": 0.2,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "w_start": {
+            "F": (350.0, 760.0, 2450.0, 3800.0, 4800.0),
+            "B": (80.0, 115.0, 195.0, 260.0, 320.0),
+            "v_rms": 0.112,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.011,
+            "tilt": 0.15,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "eh": {
+            "F": (650.0, 2050.0, 2900.0, 4000.0, 4950.0),
+            "B": (95.0, 135.0, 190.0, 260.0, 320.0),
+            "v_rms": 0.165,
+            "nasal": 0.0,
+            "fz": 1600.0,
+            "asp": 0.010,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "dh": {
+            "F": (370.0, 1650.0, 2750.0, 3900.0, 4900.0),
+            "B": (90.0, 150.0, 210.0, 280.0, 340.0),
+            "v_rms": 0.064,
+            "nasal": 0.0,
+            "fz": 1600.0,
+            "asp": 0.004,
+            "tilt": 1.0,
+            "noise": (0.020, 0.0, 0.0, 0.0),
+        },
+        "schwa": {
+            "F": (560.0, 1620.0, 2800.0, 3950.0, 4900.0),
+            "B": (95.0, 140.0, 195.0, 260.0, 320.0),
+            "v_rms": 0.142,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.009,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "m": {
+            "F": (300.0, 1100.0, 2450.0, 3800.0, 4800.0),
+            "B": (70.0, 150.0, 220.0, 280.0, 340.0),
+            "v_rms": 0.085,
+            "nasal": 1.0,
+            "fz": 1150.0,
+            "asp": 0.003,
+            "tilt": 0.2,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "j_start": {
+            "F": (340.0, 2550.0, 3150.0, 4050.0, 4950.0),
+            "B": (75.0, 130.0, 185.0, 250.0, 320.0),
+            "v_rms": 0.135,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.009,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "u:": {
+            "F": (380.0, 1020.0, 2650.0, 3850.0, 4850.0),
+            "B": (80.0, 115.0, 190.0, 260.0, 320.0),
+            "v_rms": 0.158,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.010,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "z": {
+            "F": (340.0, 1800.0, 2850.0, 3950.0, 4900.0),
+            "B": (90.0, 150.0, 210.0, 280.0, 340.0),
+            "v_rms": 0.062,
+            "nasal": 0.0,
+            "fz": 1600.0,
+            "asp": 0.004,
+            "tilt": 1.2,
+            "noise": (0.0, 0.042, 0.0, 0.0),
+        },
+        "ih": {
+            "F": (470.0, 2250.0, 2950.0, 4000.0, 4950.0),
+            "B": (85.0, 135.0, 190.0, 260.0, 320.0),
+            "v_rms": 0.152,
+            "nasal": 0.0,
+            "fz": 1600.0,
+            "asp": 0.009,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "k_pinch": {
+            "F": (420.0, 2150.0, 2450.0, 3950.0, 4900.0),
+            "B": (85.0, 135.0, 190.0, 260.0, 320.0),
+            "v_rms": 0.085,
+            "nasal": 0.0,
+            "fz": 1600.0,
+            "asp": 0.007,
+            "tilt": 0.3,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "k_burst": {
+            "F": (420.0, 2150.0, 2550.0, 3950.0, 4900.0),
+            "B": (100.0, 160.0, 220.0, 280.0, 340.0),
+            "v_rms": 0.0,
+            "nasal": 0.0,
+            "fz": 1600.0,
+            "asp": 0.0,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.056, 0.0),
+        },
+        "s": {
+            "F": (350.0, 1850.0, 2850.0, 3950.0, 4900.0),
+            "B": (100.0, 160.0, 220.0, 280.0, 340.0),
+            "v_rms": 0.0,
+            "nasal": 0.0,
+            "fz": 1600.0,
+            "asp": 0.0,
+            "tilt": 0.0,
+            "noise": (0.0, 0.062, 0.0, 0.0),
+        },
+        "g_vbar": {
+            "F": (290.0, 1550.0, 2200.0, 3800.0, 4800.0),
+            "B": (75.0, 160.0, 220.0, 280.0, 340.0),
+            "v_rms": 0.048,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.0,
+            "tilt": 2.8,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "g_burst": {
+            "F": (340.0, 1550.0, 2200.0, 3800.0, 4800.0),
+            "B": (90.0, 160.0, 220.0, 280.0, 340.0),
+            "v_rms": 0.072,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.005,
+            "tilt": 1.6,
+            "noise": (0.0, 0.0, 0.0, 0.044),
+        },
+        "g_trans": {
+            "F": (460.0, 1380.0, 2400.0, 3820.0, 4850.0),
+            "B": (90.0, 135.0, 200.0, 265.0, 320.0),
+            "v_rms": 0.130,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.008,
+            "tilt": 0.2,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "aw": {
+            "F": (620.0, 1020.0, 2750.0, 3850.0, 4850.0),
+            "B": (95.0, 115.0, 190.0, 260.0, 320.0),
+            "v_rms": 0.168,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.011,
+            "tilt": 0.0,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+        "aw_hi": {
+            "F": (690.0, 1110.0, 2850.0, 3920.0, 4900.0),
+            "B": (100.0, 125.0, 195.0, 260.0, 320.0),
+            "v_rms": 0.192,
+            "nasal": 0.0,
+            "fz": 1500.0,
+            "asp": 0.013,
+            "tilt": -0.15,
+            "noise": (0.0, 0.0, 0.0, 0.0),
+        },
+    }
+
+    keyframes = [
+        (0.000, "SIL"),
+        (0.056, "SIL"),
+        (0.088, "i:"),
+        (0.340, "i:"),
+        (0.365, "v"),
+        (0.422, "v"),
+        (0.448, "ih_schwa"),
+        (0.612, "ih_schwa"),
+        (0.642, "n"),
+        (0.746, "n"),
+        (0.772, "w_start"),
+        (0.790, "w_start"),
+        (0.865, "eh"),
+        (1.115, "eh"),
+        (1.148, "n"),
+        (1.238, "n"),
+        (1.262, "dh"),
+        (1.308, "dh"),
+        (1.334, "schwa"),
+        (1.488, "schwa"),
+        (1.516, "m"),
+        (1.576, "m"),
+        (1.600, "j_start"),
+        (1.616, "j_start"),
+        (1.706, "u:"),
+        (2.226, "u:"),
+        (2.256, "z"),
+        (2.326, "z"),
+        (2.354, "ih"),
+        (2.632, "ih"),
+        (2.660, "k_pinch"),
+        (2.676, "SIL"),
+        (2.734, "SIL"),
+        (2.744, "k_burst"),
+        (2.762, "k_burst"),
+        (2.782, "s"),
+        (2.915, "s"),
+        (2.972, "SIL"),
+        (3.326, "SIL"),
+        (3.338, "g_vbar"),
+        (3.354, "g_vbar"),
+        (3.362, "g_burst"),
+        (3.374, "g_burst"),
+        (3.394, "g_trans"),
+        (3.434, "aw"),
+        (4.220, "aw"),
+        (4.650, "aw_hi"),
+        (4.890, "aw_hi"),
+        (4.980, "aw"),
+        (5.355, "aw"),
+        (5.405, "n"),
+        (5.520, "n"),
+        (5.632, "SIL"),
+        (5.736, "SIL"),
+    ]
+
+    F_track = np.zeros((5, n_frames), dtype=np.float64)
+    B_track = np.zeros((5, n_frames), dtype=np.float64)
+    v_rms = np.zeros(n_frames, dtype=np.float64)
+    nasal = np.zeros(n_frames, dtype=np.float64)
+    fz = np.full(n_frames, 1500.0, dtype=np.float64)
+    asp_rms = np.zeros(n_frames, dtype=np.float64)
+    tilt_extra = np.zeros(n_frames, dtype=np.float64)
+    noise_w = np.zeros((4, n_frames), dtype=np.float64)
+
+    for idx in range(len(keyframes) - 1):
+        t0, k0 = keyframes[idx]
+        t1, k1 = keyframes[idx + 1]
+        mask = (times >= t0) & (times <= t1)
+        if not np.any(mask):
+            continue
+        u = (times[mask] - t0) / (t1 - t0)
+        w = 0.5 - 0.5 * np.cos(np.pi * u)
+
+        p0 = presets[k0]
+        p1 = presets[k1]
+
+        v_rms[mask] = (1.0 - w) * p0["v_rms"] + w * p1["v_rms"]
+        asp_rms[mask] = (1.0 - w) * p0["asp"] + w * p1["asp"]
+        for c in range(4):
+            noise_w[c, mask] = (1.0 - w) * p0["noise"][c] + w * p1["noise"][c]
+
+        if k0 == "SIL" and k1 != "SIL":
+            s0, s1 = p1, p1
+        elif k0 != "SIL" and k1 == "SIL":
+            s0, s1 = p0, p0
+        else:
+            s0, s1 = p0, p1
+
+        for m in range(5):
+            F_track[m, mask] = (1.0 - w) * s0["F"][m] + w * s1["F"][m]
+            B_track[m, mask] = (1.0 - w) * s0["B"][m] + w * s1["B"][m]
+        nasal[mask] = (1.0 - w) * s0["nasal"] + w * s1["nasal"]
+        fz[mask] = (1.0 - w) * s0["fz"] + w * s1["fz"]
+        tilt_extra[mask] = (1.0 - w) * s0["tilt"] + w * s1["tilt"]
+
+    # Musical dynamics contour
+    dyn_pts = [
+        (0.000, 1.00),
+        (0.060, 1.04),
+        (0.762, 0.98),
+        (1.250, 0.86),
+        (1.510, 0.95),
+        (1.760, 1.06),
+        (2.249, 0.92),
+        (2.970, 0.88),
+        (3.330, 0.94),
+        (3.844, 1.00),
+        (4.254, 1.06),
+        (4.644, 1.12),
+        (4.905, 0.98),
+        (5.400, 0.82),
+        (5.736, 0.80),
+    ]
+    dyn = np.interp(times, [p[0] for p in dyn_pts], [p[1] for p in dyn_pts])
+
+    # Gentle legato re-articulation dip at melisma note boundaries
+    for t_b in (1.760, 3.844, 4.254, 4.644, 4.905):
+        dyn *= 1.0 - 0.13 * np.exp(-((times - t_b) / 0.018) ** 2)
+
+    v_rms_final = v_rms * dyn
+
+    # Pitch contour (MIDI -> Hz)
+    midi = np.full(n_frames, float(notes[0][0]), dtype=np.float64)
+    for i in range(len(notes) - 1):
+        p_cur, _, off_cur, _ = notes[i]
+        p_nxt, on_nxt, _, _ = notes[i + 1]
+        dp = float(p_nxt - p_cur)
+        if dp == 0.0:
+            continue
+        if on_nxt - off_cur > 0.1:
+            t_c = 0.5 * (off_cur + on_nxt)
+            half_w = 0.040
+        else:
+            t_c = on_nxt + 0.008
+            half_w = 0.028 if abs(dp) >= 5.0 else 0.022
+        s = np.clip((times - (t_c - half_w)) / (2.0 * half_w), 0.0, 1.0)
+        midi += dp * (0.5 - 0.5 * np.cos(np.pi * s))
+
+    # Subtle phrase onset scoop
+    scoop1 = np.where(
+        (times >= 0.056) & (times < 0.300),
+        -0.30 * np.exp(-np.maximum(times - 0.060, 0.0) / 0.025),
+        0.0,
+    )
+    scoop2 = np.where(
+        (times >= 3.326) & (times < 3.600),
+        -0.30 * np.exp(-np.maximum(times - 3.330, 0.0) / 0.025),
+        0.0,
+    )
+    midi = midi + scoop1 + scoop2
+
+    # Natural female singing vibrato
+    vib_env = np.zeros(n_frames, dtype=np.float64)
+    for _, onset, offset, depth in notes:
+        r_in = np.clip((times - (onset + 0.13)) / 0.18, 0.0, 1.0)
+        r_in = 0.5 - 0.5 * np.cos(np.pi * r_in)
+        r_out = np.clip((offset - 0.03 - times) / 0.06, 0.0, 1.0)
+        r_out = 0.5 - 0.5 * np.cos(np.pi * r_out)
+        vib_env += depth * r_in * r_out
+
+    vib_env *= np.clip((v_rms - 0.055) / 0.075, 0.0, 1.0)
+    vib_phase = 2.0 * np.pi * (5.5 * times + 0.05 * np.sin(1.2 * times))
+    midi = midi + vib_env * np.sin(vib_phase)
+
+    f0 = 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
+
+    # Helper to evaluate vocal tract + source-radiation response at arbitrary frequency array f
+    def eval_voice_response(f_arr, F_tr, B_tr, nas, fz_tr, t_ex):
+        vt = np.ones_like(f_arr)
+        for m in range(5):
+            fm = F_tr[m]
+            bm = B_tr[m]
+            num = fm * fm + 0.25 * bm * bm
+            den = np.sqrt((fm * fm - f_arr * f_arr) ** 2 + (f_arr * bm) ** 2)
+            vt *= num / den
+
+        z_raw = np.sqrt((fz_tr * fz_tr - f_arr * f_arr) ** 2 + (f_arr * 260.0) ** 2) / (
+            fz_tr * fz_tr + 130.0 * 130.0
+        )
+        z_notch = np.minimum(1.0, np.maximum(0.18, z_raw))
+        nasal_lpf = 1.0 / (1.0 + (f_arr / 1050.0) ** 2)
+        h_nas = (1.0 - nas) + nas * (z_notch * nasal_lpf)
+
+        rad_glottal = (f_arr / 350.0) / (
+            ((1.0 + (f_arr / 320.0) ** 2) ** 0.72)
+            * ((1.0 + (f_arr / 3800.0) ** 2) ** 0.65)
+        )
+        hpc = np.exp(0.45 * (np.minimum(f_arr / 4000.0, 1.25) ** 2))
+        extra_lpf = 1.0 / ((1.0 + (f_arr / 900.0) ** 2) ** (0.5 * t_ex))
+
+        return vt * h_nas * rad_glottal * hpc * extra_lpf
+
+    # Compute harmonic amplitudes
+    n_harm = 27
+    h_idx = np.arange(1, n_harm + 1, dtype=np.float64)[:, None]
+    f_harm = h_idx * f0[None, :]
+
+    resp_harm = eval_voice_response(
+        f_harm,
+        F_track[:, None, :],
+        B_track[:, None, :],
+        nasal[None, :],
+        fz[None, :],
+        tilt_extra[None, :],
+    )
+
+    h_boost = np.ones((n_harm, 1), dtype=np.float64)
+    h_boost[0, 0] = 1.22
+    h_boost[1, 0] = 1.06
+    nyq_fade = np.clip((7940.0 - f_harm) / 350.0, 0.0, 1.0)
+    a_raw = resp_harm * h_boost * nyq_fade
+
+    raw_rms = np.sqrt(0.5 * np.sum(a_raw * a_raw, axis=0))
+    scale = np.where(v_rms_final > 1e-6, v_rms_final / (raw_rms + 1e-12), 0.0)
+    a_harm = a_raw * scale[None, :]
+
+    # Synthesize harmonic STFT magnitude with exact 400-sample Hann window mainlobe
+    M_harm = np.zeros((n_bins, n_frames), dtype=np.float64)
+    for h in range(n_harm):
+        fh = f_harm[h]
+        ah = a_harm[h]
+        if np.max(ah) <= 1e-6:
+            continue
+        u = (freqs[:, None] - fh[None, :]) * win_sec
+        in_lobe = np.abs(u) < 2.0
+        w_lobe = np.where(
+            in_lobe,
+            np.sinc(u) + 0.5 * np.sinc(u - 1.0) + 0.5 * np.sinc(u + 1.0),
+            0.0,
+        )
+        M_harm += (100.0 * ah[None, :]) * np.maximum(w_lobe, 0.0)
+
+    # Deterministic time-frequency texture matching 25 ms Hann STFT correlation scale
+    k_grid = np.arange(n_bins, dtype=np.float64)[:, None]
+    t_grid = np.arange(n_frames, dtype=np.float64)[None, :]
+    tex = (
+        np.sin(0.51 * k_grid + 0.43 * t_grid + 0.7)
+        + np.sin(0.73 * k_grid - 0.61 * t_grid + 2.1)
+        + np.sin(0.37 * k_grid + 0.89 * t_grid + 4.3)
+        + np.sin(0.91 * k_grid + 0.29 * t_grid + 1.4)
+        + np.sin(0.23 * k_grid - 0.77 * t_grid + 3.6)
+    )
+    speckle = np.clip(1.0 + 0.21 * tex, 0.35, 1.85)
+    speckle /= np.sqrt(np.mean(speckle * speckle))
+
+    # Voiced breathy aspiration shaped softly by vocal tract formants
+    f_col = freqs[:, None]
+    vt_asp = np.ones((n_bins, n_frames), dtype=np.float64)
+    for m in range(5):
+        fm = F_track[m][None, :]
+        bm = 1.55 * B_track[m][None, :]
+        num = fm * fm + 0.25 * bm * bm
+        den = np.sqrt((fm * fm - f_col * f_col) ** 2 + (f_col * bm) ** 2)
+        vt_asp *= num / den
+    hp_asp = (f_col / 1300.0) ** 2 / (1.0 + (f_col / 1300.0) ** 2)
+    lp_asp = 1.0 / (1.0 + (f_col / 5800.0) ** 4)
+    asp_shape = (vt_asp ** 0.45) * hp_asp * lp_asp
+    asp_shape[0, :] = 0.0
+    asp_norm = np.sqrt(np.sum(asp_shape * asp_shape, axis=0) / 76800.0)
+    M_asp = (
+        asp_shape
+        * np.where(asp_rms > 1e-6, asp_rms / (asp_norm + 1e-12), 0.0)[None, :]
+        * speckle
+    )
+
+    # Fricative and plosive burst bands (exact Parseval RMS calibration)
+    def make_noise_band(f_lo, f_hi, f_pk, q):
+        bp_lo = (freqs / f_lo) ** 4 / (1.0 + (freqs / f_lo) ** 4)
+        bp_hi = 1.0 / (1.0 + (freqs / f_hi) ** 6)
+        f_safe = np.maximum(freqs, 1.0)
+        res = 1.0 / np.sqrt(((f_safe / f_pk - f_pk / f_safe) ** 2) + (1.0 / q) ** 2)
+        raw = bp_lo * bp_hi * (0.35 + 0.65 * (res / np.max(res)))
+        raw[0] = 0.0
+        norm = np.sqrt(np.sum(raw * raw) / 76800.0)
+        return raw / (norm + 1e-12)
+
+    bands = [
+        make_noise_band(1600.0, 6600.0, 4000.0, 1.1),
+        make_noise_band(4500.0, 7700.0, 6200.0, 2.0),
+        make_noise_band(1700.0, 4500.0, 2550.0, 1.7),
+        make_noise_band(1100.0, 2800.0, 1750.0, 1.6),
+    ]
+
+    fric_pow = np.zeros((n_bins, n_frames), dtype=np.float64)
+    for c in range(4):
+        comp = bands[c][:, None] * noise_w[c][None, :]
+        fric_pow += comp * comp
+    M_fric = np.sqrt(fric_pow) * speckle
+
+    # Combine voiced harmonics, aspiration, and fricative/burst noise in power
+    M_tot = np.sqrt(M_harm * M_harm + M_asp * M_asp + M_fric * M_fric)
+
+    # Convert to dB relative to 100.0, enforce silence floor
+    db = 20.0 * np.log10(np.maximum(M_tot, 1e-2) / 100.0)
+    silent_mask = (
+        (times < 0.056)
+        | ((times > 2.678) & (times < 2.732))
+        | ((times > 2.974) & (times < 3.326))
+        | (times > 5.634)
+    )
+    db[:, silent_mask] = -80.0
+    db = np.clip(db, -80.0, 0.0)
+
+    return db.astype(np.float32)

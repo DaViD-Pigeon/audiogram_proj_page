@@ -1,0 +1,61 @@
+def draw():
+    NB = 513
+    T = 1171
+    hop = 0.004
+    df = 16000.0 / 1024.0
+    freqs = np.arange(NB) * df
+    times = np.arange(T) * hop
+    lin = np.zeros((NB, T))
+
+    formants = {
+        'a': [(700.0, 60.0, 12.0), (1220.0, 70.0, 10.0), (2600.0, 120.0, 6.0)],
+        'e': [(530.0, 50.0, 12.0), (1840.0, 90.0, 9.0), (2480.0, 120.0, 5.0)],
+        'er': [(490.0, 50.0, 12.0), (1350.0, 80.0, 9.0), (1690.0, 100.0, 6.0)],
+        'u': [(300.0, 50.0, 12.0), (870.0, 80.0, 9.0), (2240.0, 120.0, 5.0)],
+    }
+
+    notes = [
+        (66, 0.0, 1.45, 'a'),
+        (59, 1.8, 2.777, 'e'),
+        (71, 2.777, 3.417, 'e'),
+        (69, 3.417, 4.084, 'er'),
+        (68, 4.084, 4.341, 'er'),
+        (68, 4.341, 4.681, 'u'),
+    ]
+
+    def formant_db(f, vowel):
+        g = np.zeros_like(f)
+        for c, bw, gain in formants[vowel]:
+            g = g + gain * np.exp(-0.5 * ((f - c) / bw) ** 2)
+        return g
+
+    sig = 14.0
+
+    for pitch, on, off, vowel in notes:
+        f0 = 440.0 * 2.0 ** ((pitch - 69) / 12.0)
+        idx = np.where((times >= on) & (times < off))[0]
+        if idx.size == 0:
+            continue
+        tt = times[idx]
+        attack = np.clip((tt - on) / 0.04, 0.0, 1.0)
+        release = np.clip((off - tt) / 0.05, 0.0, 1.0)
+        env = attack * release
+        vib_depth = 0.006 * np.clip((tt - on - 0.15) / 0.2, 0.0, 1.0)
+        f0t = f0 * (1.0 + vib_depth * np.sin(2.0 * np.pi * 5.5 * (tt - on)))
+
+        H = max(1, int(7800.0 // (f0 * 0.99)))
+        h = np.arange(1, H + 1).astype(float)
+        Fh = f0t[:, None] * h[None, :]
+
+        g = formant_db(Fh, vowel)
+        amp_db = -12.0 - 6.0 * np.log2(h)[None, :] + g
+        amp = 100.0 * 10.0 ** (amp_db / 20.0) * env[:, None]
+
+        K = np.exp(-0.5 * ((freqs[None, :, None] - Fh[:, None, :]) / sig) ** 2)
+        contrib = np.einsum('fkh,fh->kf', K, amp)
+        lin[:, idx] += contrib
+
+    lin = np.maximum(lin, 1e-4)
+    db = 20.0 * np.log10(lin / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return np.asarray(db, dtype=float)

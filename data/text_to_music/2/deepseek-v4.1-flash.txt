@@ -1,0 +1,186 @@
+def draw():
+    n_bins = 513
+    n_frames = 2501
+    bin_hz = 16000.0 / 1024.0
+    grid = np.full((513, 2501), -80.0, dtype=np.float64)
+
+    def midi_hz(m):
+        return 440.0 * np.exp2((float(m) - 69.0) / 12.0)
+
+    def env_db_from(start, dur, attack, decay, release):
+        t0 = max(0, int(np.floor(start)))
+        t1 = min(n_frames, int(np.ceil(start + dur)))
+        if t1 <= t0:
+            return t0, t1, None
+        tt = np.arange(t0, t1, dtype=np.float64)
+        local = tt - start
+        env = np.ones_like(tt)
+        env = np.minimum(env, np.maximum(0.0, local / max(attack, 0.1)))
+        env = env * np.exp(-np.maximum(local, 0.0) / max(decay, 1.0))
+        env = np.minimum(env, np.maximum(0.0, (start + dur - tt) / max(release, 0.1)))
+        env = np.clip(env, 0.0, 1.0)
+        edb = 20.0 * np.log10(np.maximum(env, 1e-4))
+        return t0, t1, edb
+
+    def add_note(freq, start, dur, amp_db, decay=45.0, attack=1.2, release=7.0,
+                 harmonics=10, bright=1.8, width=0.85, inharm=0.0):
+        if freq <= 20.0 or dur <= 0.0:
+            return
+        t0, t1, edb = env_db_from(start, dur, attack, decay, release)
+        if edb is None or edb.size == 0:
+            return
+        hmax = int(harmonics)
+        for h in range(1, hmax + 1):
+            fh = freq * h * (1.0 + inharm * (h * h - 1))
+            center = fh / bin_hz
+            if center >= n_bins + 4.0:
+                break
+            if center < -4.0:
+                continue
+            rel = 1.0 / (h ** bright)
+            boost = 0.0
+            if 70.0 <= fh <= 180.0:
+                boost += 2.2
+            elif 180.0 < fh <= 420.0:
+                boost += 1.0
+            if 1600.0 <= fh <= 4800.0:
+                boost -= 1.0
+            amp_h = amp_db + 20.0 * np.log10(max(rel, 1e-6)) + boost
+            w = max(0.55, width * (0.9 + 0.045 * h))
+            lo = max(0, int(np.floor(center - 3.0 * w)))
+            hi = min(n_bins, int(np.ceil(center + 3.0 * w)) + 1)
+            if hi <= lo:
+                continue
+            bins = np.arange(lo, hi, dtype=np.float64)
+            shape = -4.343 * ((bins - center) / w) ** 2
+            db_mat = shape[:, None] + edb[None, :] + amp_h
+            grid[lo:hi, t0:t1] = np.maximum(grid[lo:hi, t0:t1], db_mat)
+
+    def add_chord(midi_list, start, dur, amp_db, decay=55.0, direction=1,
+                  strum_delay=1.4, harmonics=8, bright=2.0, width=0.8):
+        seq = midi_list if direction >= 0 else midi_list[::-1]
+        for idx, m in enumerate(seq):
+            local_dur = dur - idx * 0.8
+            if local_dur <= 4.0:
+                local_dur = 4.0
+            add_note(midi_hz(m), start + idx * strum_delay, local_dur,
+                     amp_db - idx * 0.7, decay=decay, attack=0.9,
+                     release=5.0, harmonics=harmonics, bright=bright, width=width)
+
+    def add_burst(start, dur, low_hz, high_hz, amp_db, decay=12.0, attack=0.6,
+                  release=4.0, tilt=6.0, texture=1.5, seed=0.0):
+        t0, t1, edb = env_db_from(start, dur, attack, decay, release)
+        if edb is None or edb.size == 0:
+            return
+        lo = max(0, int(np.floor(low_hz / bin_hz)))
+        hi = min(n_bins, int(np.ceil(high_hz / bin_hz)) + 1)
+        if hi <= lo:
+            return
+        bins = np.arange(lo, hi, dtype=np.float64)
+        freq_hz = bins * bin_hz
+        span = max(high_hz - low_hz, 1.0)
+        rel = np.clip((freq_hz - low_hz) / span, 0.0, 1.0)
+        freq_db = amp_db - tilt * rel
+        bvec = texture * np.sin(bins * 0.9 + seed)
+        tvec = 0.8 * texture * np.sin(np.arange(t0, t1, dtype=np.float64) * 0.31 + seed * 0.7)
+        db_mat = freq_db[:, None] + edb[None, :] + bvec[:, None] + tvec[None, :]
+        tf = 0.5 * texture * np.sin(bins[:, None] * 0.15 +
+                                    np.arange(t0, t1, dtype=np.float64)[None, :] * 0.7 + seed)
+        db_mat = db_mat + tf
+        grid[lo:hi, t0:t1] = np.maximum(grid[lo:hi, t0:t1], db_mat)
+
+    beat = 60.0 / 132.0 * 16000.0 / 64.0
+    step16 = beat / 4.0
+    measure = 4.0 * beat
+    start0 = 55.0
+
+    chords = [
+        [40, 47, 52, 56, 59, 64],
+        [41, 48, 53, 57, 60, 65],
+        [43, 50, 55, 59, 62, 67],
+        [45, 52, 57, 60, 64, 69],
+        [40, 47, 52, 56, 59, 64]
+    ]
+    bass_roots = [40, 41, 43, 45, 40]
+    dyn = [-1.0, 0.0, 0.5, 0.0, 1.0]
+
+    pattern = [0, 2, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15]
+    for m in range(5):
+        base = start0 + m * measure
+        chord = chords[m]
+        for i, pos in enumerate(pattern):
+            t = base + pos * step16
+            accent = (pos % 4 == 0)
+            amp = (-13.0 if accent else -17.0) + dyn[m]
+            if pos in (7, 15):
+                amp = -15.0 + dyn[m]
+            dur = 65.0 if accent else 42.0
+            direction = 1 if i % 2 == 0 else -1
+            if pos in (3, 7, 11, 15):
+                add_chord(chord[-3:], t, dur * 0.65, amp - 1.0, decay=35.0,
+                          direction=direction, strum_delay=1.0, harmonics=7,
+                          bright=2.3, width=0.75)
+            else:
+                add_chord(chord, t, dur, amp, decay=55.0, direction=direction,
+                          strum_delay=1.3, harmonics=8, bright=2.0, width=0.8)
+
+        root = bass_roots[m]
+        for j, pos in enumerate([0, 3, 6, 8, 11, 14]):
+            t = base + pos * step16
+            note = root if (j % 3 != 1) else root + 7
+            add_note(midi_hz(note), t, 85.0, -15.0 - 1.5 * (j % 2) + dyn[m],
+                     decay=80.0, attack=1.0, release=8.0, harmonics=5,
+                     bright=2.3, width=0.9)
+
+    melody = [
+        (0, 0, 76, 2, -9.0), (0, 2, 74, 2, -9.5), (0, 4, 72, 2, -10.0),
+        (0, 6, 71, 2, -10.0), (0, 8, 69, 2, -9.0), (0, 10, 68, 2, -10.0),
+        (0, 12, 65, 2, -11.0), (0, 14, 64, 3, -11.0),
+        (1, 0, 65, 1, -10.0), (1, 1, 68, 1, -9.0), (1, 2, 69, 2, -9.0),
+        (1, 4, 71, 2, -9.5), (1, 6, 72, 2, -9.0), (1, 8, 74, 2, -9.5),
+        (1, 10, 76, 2, -9.0), (1, 12, 74, 1, -10.0), (1, 13, 72, 1, -10.0),
+        (1, 14, 71, 2, -10.0),
+        (2, 0, 67, 2, -10.0), (2, 2, 69, 2, -9.0), (2, 3, 71, 1, -10.0),
+        (2, 4, 72, 2, -9.0), (2, 6, 74, 2, -9.0), (2, 8, 76, 2, -8.5),
+        (2, 10, 79, 2, -9.0), (2, 12, 76, 2, -9.5), (2, 14, 74, 2, -10.0),
+        (3, 0, 69, 2, -9.0), (3, 2, 72, 2, -9.5), (3, 4, 74, 2, -9.0),
+        (3, 6, 76, 2, -8.5), (3, 8, 74, 2, -9.5), (3, 10, 72, 2, -10.0),
+        (3, 12, 71, 2, -10.0), (3, 14, 69, 3, -10.0),
+        (4, 0, 64, 1, -10.0), (4, 1, 65, 1, -9.0), (4, 2, 68, 1, -9.0),
+        (4, 3, 69, 1, -9.5), (4, 4, 71, 1, -9.0), (4, 5, 72, 1, -9.0),
+        (4, 6, 74, 1, -9.0), (4, 7, 76, 1, -8.5), (4, 8, 74, 1, -9.0),
+        (4, 9, 72, 1, -9.5), (4, 10, 71, 1, -10.0), (4, 11, 69, 1, -10.0),
+        (4, 12, 68, 2, -9.5), (4, 14, 64, 4, -9.0)
+    ]
+    for m, pos, midi, d16, amp in melody:
+        t = start0 + m * measure + pos * step16
+        add_note(midi_hz(midi), t, d16 * step16, amp + dyn[m] * 0.5,
+                 decay=55.0, attack=0.8, release=6.0, harmonics=12,
+                 bright=1.7, width=0.7)
+
+    for m in range(5):
+        base = start0 + m * measure
+        for pos in [0, 3, 6, 8, 11, 14]:
+            t = base + pos * step16
+            add_burst(t, 26.0, 55.0, 190.0, -9.0 - (0.5 if pos % 4 == 0 else 1.0) + dyn[m],
+                      decay=16.0, attack=0.5, release=4.0, tilt=8.0,
+                      texture=1.0, seed=pos + m * 3.0)
+        for pos in [4, 12]:
+            t = base + pos * step16
+            add_burst(t, 18.0, 700.0, 4200.0, -12.0 + dyn[m], decay=7.0,
+                      attack=0.4, release=3.0, tilt=4.0, texture=2.0,
+                      seed=10.0 + pos)
+        for pos in range(0, 16, 2):
+            t = base + pos * step16
+            amp = -22.0 if pos % 4 == 0 else -25.0
+            add_burst(t, 8.0, 5200.0, 7800.0, amp + dyn[m], decay=3.5,
+                      attack=0.3, release=2.0, tilt=2.0, texture=2.5,
+                      seed=20.0 + pos)
+        for pos in [2, 6, 10, 14]:
+            t = base + pos * step16
+            add_burst(t, 12.0, 1000.0, 3000.0, -18.0 + dyn[m], decay=5.0,
+                      attack=0.3, release=2.0, tilt=3.0, texture=2.0,
+                      seed=30.0 + pos)
+
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

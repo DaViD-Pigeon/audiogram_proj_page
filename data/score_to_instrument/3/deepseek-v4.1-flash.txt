@@ -1,0 +1,144 @@
+def draw():
+    n_bins = 513
+    n_frames = 1390
+    sr = 16000.0
+    hop = 64.0
+    fps = sr / hop
+    bin_hz = sr / 1024.0
+    mag = np.zeros((n_bins, n_frames), dtype=np.float64)
+    score = [
+        (67, 0.025, 1.058, "clarinet"),
+        (79, 0.066, 0.759, "flute"),
+        (72, 0.078, 0.791, "oboe"),
+        (60, 0.095, 0.810, "bassoon"),
+        (76, 0.107, 0.738, "flute"),
+        (76, 0.738, 1.109, "flute"),
+        (79, 0.759, 1.128, "flute"),
+        (72, 0.790, 1.143, "oboe"),
+        (60, 0.810, 1.156, "bassoon"),
+        (64, 1.064, 1.261, "clarinet"),
+        (76, 1.110, 1.487, "flute"),
+        (79, 1.128, 1.544, "flute"),
+        (72, 1.143, 1.541, "oboe"),
+        (60, 1.155, 1.516, "bassoon"),
+        (64, 1.262, 1.503, "clarinet"),
+        (76, 1.486, 2.870, "flute"),
+        (64, 1.502, 2.841, "clarinet"),
+        (60, 1.517, 2.858, "bassoon"),
+        (72, 1.541, 2.817, "oboe"),
+        (79, 1.544, 2.919, "flute"),
+        (64, 2.841, 3.589, "clarinet"),
+        (72, 2.847, 3.509, "oboe"),
+        (60, 2.858, 3.654, "bassoon"),
+        (76, 2.870, 3.718, "flute"),
+        (79, 2.919, 3.485, "flute"),
+        (72, 3.532, 4.618, "oboe"),
+        (55, 4.269, 5.556, "bassoon"),
+        (62, 4.304, 5.531, "clarinet"),
+        (74, 4.629, 4.879, "oboe"),
+        (70, 4.902, 5.192, "oboe"),
+        (69, 5.191, 5.556, "oboe")
+    ]
+
+    def add_note(pitch, onset, offset, inst):
+        f0 = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+        start = int(onset * fps + 0.5)
+        end = int(offset * fps + 0.5)
+        if start < 0:
+            start = 0
+        if end > n_frames:
+            end = n_frames
+        if end <= start:
+            return
+        dur = end - start
+        local = np.arange(dur, dtype=np.float64)
+        if inst == "clarinet":
+            attack_s = 0.018
+            release_s = 0.070
+            overall = 13.5
+        elif inst == "flute":
+            attack_s = 0.030
+            release_s = 0.090
+            overall = 10.5
+        elif inst == "oboe":
+            attack_s = 0.014
+            release_s = 0.055
+            overall = 11.5
+        else:
+            attack_s = 0.020
+            release_s = 0.075
+            overall = 12.5
+        attack = int(attack_s * fps + 0.5)
+        if attack < 1:
+            attack = 1
+        release = int(release_s * fps + 0.5)
+        if release < 1:
+            release = 1
+        env = np.ones(dur, dtype=np.float64)
+        if attack > 1:
+            a_idx = local < attack
+            env[a_idx] = (local[a_idx] + 1.0) / float(attack)
+        r_start = dur - release
+        if r_start < 0:
+            r_start = 0
+        r_idx = local >= r_start
+        env[r_idx] = np.maximum(0.0, (dur - local[r_idx]) / float(release))
+        if dur > 0:
+            env[-1] = 0.0
+        env = env * (1.0 + 0.035 * np.sin(2.0 * np.pi * (4.2 + 0.02 * pitch) * local / fps + 0.11 * pitch))
+        env = np.maximum(env, 0.0)
+        h = 1
+        while h <= 64:
+            freq = h * f0
+            if freq >= 0.46 * sr:
+                break
+            if inst == "clarinet":
+                if h % 2 == 1:
+                    amp = 1.0 / (h ** 0.90)
+                else:
+                    amp = 0.16 / (h ** 1.10)
+                amp *= 0.82 + 0.36 * np.exp(-0.5 * ((freq - 950.0) / 720.0) ** 2)
+                amp *= np.exp(-0.5 * ((freq / 5600.0) ** 2))
+                width = 0.95 + 0.60 * (freq / 4000.0)
+            elif inst == "flute":
+                amp = 1.0 / (h ** 1.65)
+                amp *= 0.76 + 0.46 * np.exp(-0.5 * ((freq - 1250.0) / 900.0) ** 2)
+                amp *= np.exp(-0.5 * ((freq / 6800.0) ** 2))
+                width = 0.85 + 0.45 * (freq / 4000.0)
+            elif inst == "oboe":
+                amp = 1.0 / (h ** 0.62)
+                amp *= 0.65 + 0.78 * np.exp(-0.5 * ((freq - 1550.0) / 850.0) ** 2)
+                amp *= np.exp(-0.5 * ((freq / 7400.0) ** 2))
+                width = 1.05 + 0.65 * (freq / 4000.0)
+            else:
+                amp = 1.0 / (h ** 0.82)
+                amp *= 0.70 + 0.68 * np.exp(-0.5 * ((freq - 520.0) / 420.0) ** 2)
+                amp *= np.exp(-0.5 * ((freq / 5400.0) ** 2))
+                width = 1.00 + 0.55 * (freq / 4000.0)
+            if amp > 0.0006:
+                center = freq / bin_hz
+                sigma = width
+                if sigma < 0.70:
+                    sigma = 0.70
+                lo = int(np.floor(center - 4.0 * sigma))
+                hi = int(np.ceil(center + 4.0 * sigma)) + 1
+                if lo < 0:
+                    lo = 0
+                if hi > n_bins:
+                    hi = n_bins
+                if hi > lo:
+                    bins = np.arange(lo, hi, dtype=np.float64)
+                    profile = np.exp(-0.5 * ((bins - center) / sigma) ** 2)
+                    mag[lo:hi, start:end] += np.outer(profile, env * (overall * amp))
+            h += 1
+
+    for note in score:
+        add_note(note[0], note[1], note[2], note[3])
+
+    mag = np.clip(mag, 0.0, 100.0)
+    db = np.full((n_bins, n_frames), -80.0, dtype=np.float64)
+    mask = mag > 0.0
+    db[mask] = 20.0 * np.log10(mag[mask] / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db = np.nan_to_num(db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return db

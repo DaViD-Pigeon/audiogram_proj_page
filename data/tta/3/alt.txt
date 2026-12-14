@@ -1,0 +1,184 @@
+def draw():
+    duration = 4.836
+    events = []
+    seed = 791453
+
+    def rnd():
+        nonlocal seed
+        seed = (1664525 * seed + 1013904223) % 4294967296
+        return seed / 4294967296.0
+
+    def uniform(a, b):
+        return a + (b - a) * rnd()
+
+    def noise(t, d, a, f1, f2, bw, rise, fall, rate, depth, pink):
+        d = min(d, duration - t)
+        if d < 0.001 or a <= 0:
+            return
+        k = min(1.0, 0.98 * d / (rise + fall))
+        events.append([35, t, d, a, f1, f2, bw, rise * k, fall * k,
+                       rate, depth, pink])
+
+    def bubble(t, d, a, f1, f2):
+        d = min(d, duration - t)
+        if d < 0.002:
+            return
+        rise = min(d * 0.13, uniform(0.00035, 0.0016))
+        events.append([36, t, d, a, f1, f2, rise, d * 0.84,
+                       0.0, 0.0, 0.0, 0.0])
+
+    def flow(t):
+        x = min(1.0, max(0.0, (t - 0.045) / 0.142))
+        y = min(1.0, max(0.0, (4.585 - t) / 0.195))
+        return x * y * (0.965 + 0.046 * math.sin(4.15 * t)
+                        + 0.035 * math.sin(10.7 * t + 0.7)
+                        + 0.019 * math.sin(23.1 * t))
+
+    # Turbulence inside the outlet and the thin, airy edge of the jet.
+    noise(0.002, 4.432, 0.013, 174, 159, 113, 0.095, 0.105,
+          5.3, 0.08, 0.64)
+    noise(0.009, 4.449, 0.020, 447, 405, 292, 0.112, 0.113,
+          8.7, 0.10, 0.41)
+    noise(0.014, 4.440, 0.016, 1830, 2010, 1350, 0.115, 0.126,
+          17.6, 0.10, 0.13)
+    noise(0.018, 4.433, 0.023, 4790, 5100, 2960, 0.123, 0.114,
+          25.3, 0.09, 0.04)
+    noise(0.026, 4.416, 0.012, 8980, 8410, 4320, 0.118, 0.103,
+          38.1, 0.11, 0.02)
+
+    # Sustained broadband wash reflected by the basin.
+    bands = [
+        (235, 152, 0.017, 0.60),
+        (382, 214, 0.024, 0.44),
+        (636, 365, 0.031, 0.32),
+        (1030, 620, 0.034, 0.23),
+        (1640, 970, 0.037, 0.16),
+        (2630, 1550, 0.036, 0.10),
+        (4030, 2190, 0.034, 0.06),
+        (6260, 3140, 0.028, 0.03),
+        (9380, 4180, 0.017, 0.02),
+        (13200, 4380, 0.007, 0.01)
+    ]
+    for f, bw, amp, pink in bands:
+        t = uniform(0.048, 0.078)
+        end = uniform(4.535, 4.590)
+        noise(t, end - t, amp, f * uniform(0.94, 1.04),
+              f * uniform(0.94, 1.06), bw, uniform(0.105, 0.172),
+              uniform(0.145, 0.209), uniform(6.0, 26.0),
+              uniform(0.065, 0.16), pink)
+
+    # Short overlapping currents continually change the color of the wash.
+    currents = [
+        (248, 480, 0.024, 0.48, 0.19, 0.39),
+        (430, 810, 0.039, 0.42, 0.12, 0.28),
+        (690, 1320, 0.042, 0.39, 0.085, 0.21),
+        (1120, 2180, 0.043, 0.43, 0.070, 0.17),
+        (1850, 3420, 0.040, 0.49, 0.052, 0.143),
+        (3160, 5610, 0.034, 0.53, 0.045, 0.125),
+        (5400, 9470, 0.023, 0.59, 0.040, 0.110)
+    ]
+    for lo, hi, amp, width, dmin, dmax in currents:
+        t = uniform(0.049, 0.098)
+        while t < 4.54:
+            d = uniform(dmin, dmax)
+            f = uniform(lo, hi)
+            f2 = f * uniform(0.78, 1.28)
+            a = amp * uniform(0.68, 1.24) * flow(t + d * 0.36)
+            noise(t, min(d, 4.607 - t), a, f, f2,
+                  f * width * uniform(0.70, 1.22),
+                  d * uniform(0.28, 0.44), d * uniform(0.37, 0.52),
+                  uniform(12, 48), uniform(0.10, 0.30),
+                  0.26 if f < 1000 else 0.055)
+            t += d * uniform(0.43, 0.69)
+
+    # Irregular, resonant pockets of air breaking under the stream.
+    t = 0.055
+    while t < 4.56:
+        t += uniform(0.009, 0.041)
+        f = 345.0 * (3.85 ** rnd())
+        d = uniform(0.023, 0.076) * (740.0 / f) ** 0.25
+        a = uniform(0.025, 0.066) * flow(t)
+        noise(t, d, a, f, f * uniform(0.85, 1.46),
+              f * uniform(0.14, 0.34), d * uniform(0.045, 0.19),
+              d * uniform(0.60, 0.79), uniform(16, 63),
+              uniform(0.08, 0.36), 0.16)
+        if rnd() < 0.47:
+            p = f * uniform(0.97, 1.14)
+            bubble(t + uniform(0.001, 0.006), d * uniform(0.46, 0.86),
+                   a * uniform(0.46, 0.93), p, p * uniform(1.055, 1.27))
+
+    # Individual bubble resonances have a fast onset and a small upward bend.
+    populations = [
+        (38.0, 470.0, 1190.0, 0.019, 0.046, 0.047),
+        (89.0, 1040.0, 2620.0, 0.009, 0.029, 0.041),
+        (122.0, 2240.0, 5520.0, 0.0045, 0.015, 0.026)
+    ]
+    for density, lo, hi, dmin, dmax, level in populations:
+        t = uniform(0.052, 0.075)
+        while t < 4.557:
+            spacing = (0.19 - 0.81 * math.log(max(0.0001, rnd()))) / density
+            t += spacing
+            if t >= 4.557:
+                break
+            f = lo * ((hi / lo) ** rnd())
+            d = uniform(dmin, dmax)
+            strength = 0.31 + 1.03 * rnd() ** 1.8
+            a = level * strength * flow(t)
+            bend = uniform(1.025, 1.18)
+            if rnd() < 0.15:
+                bend = uniform(1.18, 1.34)
+            if rnd() < 0.12:
+                bend = uniform(0.93, 1.025)
+            bubble(t, d, a, f, f * bend)
+            if rnd() < 0.43:
+                ff = f * uniform(1.10, 1.83)
+                dd = d * uniform(0.48, 1.13)
+                noise(t, dd, a * uniform(0.41, 0.91), ff,
+                      ff * uniform(0.79, 1.24), ff * uniform(0.32, 0.83),
+                      dd * 0.085, dd * 0.80, 0.0, 0.0, 0.035)
+
+    # Fine spray and tiny, bright, irregular splash fronts.
+    t = 0.062
+    while t < 4.56:
+        t += uniform(0.0016, 0.0153)
+        f = 2650.0 * (3.43 ** rnd())
+        d = uniform(0.0035, 0.017)
+        a = (0.010 + 0.042 * rnd() ** 2) * flow(t)
+        noise(t, d, a, f, f * uniform(0.67, 1.24),
+              f * uniform(0.40, 0.98), uniform(0.0002, 0.0011),
+              d * uniform(0.66, 0.86), uniform(45, 155),
+              uniform(0.04, 0.23), 0.015)
+
+    # Larger clusters of splash as the jet folds back into the water.
+    t = 0.071
+    while t < 4.49:
+        t += uniform(0.055, 0.158)
+        a = uniform(0.027, 0.061) * flow(t)
+        f = uniform(680, 1720)
+        d = uniform(0.035, 0.092)
+        noise(t, d, a, f, f * uniform(1.12, 1.77),
+              f * uniform(0.38, 0.74), d * 0.12, d * 0.76,
+              uniform(26, 64), uniform(0.18, 0.44), 0.12)
+        for j in range(3):
+            dt = uniform(0.0, 0.032)
+            p = f * uniform(1.05, 2.86)
+            bubble(t + dt, uniform(0.008, 0.023), a * uniform(0.30, 0.64),
+                   p, p * uniform(1.07, 1.25))
+
+    # The last broken beads follow the falling pressure.
+    for t, f, a, d in [
+        (4.490, 855, 0.048, 0.040),
+        (4.518, 1430, 0.039, 0.029),
+        (4.551, 1090, 0.046, 0.033),
+        (4.589, 1740, 0.030, 0.023),
+        (4.649, 926, 0.035, 0.038),
+        (4.731, 1370, 0.022, 0.026)
+    ]:
+        noise(t, d * 0.75, a * 0.94, f * 2.45, f * 1.65,
+              f * 1.55, 0.0007, d * 0.64, 0.0, 0.0, 0.07)
+        bubble(t + 0.0012, d, a, f, f * 1.26)
+        bubble(t + 0.003, d * 0.55, a * 0.37,
+               f * 2.14, f * 2.39)
+
+    events.sort()
+    return (-3.0, 0.17, 0.42, duration, events)

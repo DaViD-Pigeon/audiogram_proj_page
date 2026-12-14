@@ -1,0 +1,95 @@
+def draw():
+    grid = np.full((513, 1210), -80.0)
+    t = np.arange(1210) * 0.004
+    k = np.arange(513, dtype=np.float64)[:, np.newaxis]
+    f = k * 15.625
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def band(center, width):
+        return np.exp(-0.5 * ((f - center) / width) ** 2)
+
+    def hash2(i, j, seed):
+        q = 43758.5453 * np.sin(127.1 * i + 311.7 * j + 53.81 * seed
+                                + 0.1729 * (i + seed) * (j + 1.0))
+        return q - np.floor(q) - 0.5
+
+    def field(df, dt, seed):
+        x = k / df + 0.37 * seed
+        y = (t / 0.004) / dt + 0.29 * seed
+        i = np.floor(x)
+        j = np.floor(y)
+        a = smooth(x - i)
+        b = smooth(y - j)
+        lo = (1.0 - a) * hash2(i, j, seed) + a * hash2(i + 1.0, j, seed)
+        hi = (1.0 - a) * hash2(i, j + 1.0, seed) + a * hash2(i + 1.0, j + 1.0, seed)
+        return (1.0 - b) * lo + b * hi
+
+    onset = smooth((t - 0.277) / 0.145)
+    cutoff = 1.0 - smooth((t - 4.120) / 0.130)
+    flow = onset * cutoff
+    motion = (1.0 + 0.033 * np.sin(2.0 * np.pi * 1.57 * t + 0.3)
+              + 0.022 * np.sin(2.0 * np.pi * 3.62 * t + 1.2)
+              + 0.018 * np.sin(2.0 * np.pi * 6.15 * t))
+    early = np.exp(-0.5 * ((t - 0.419) / 0.089) ** 2)
+    late = np.exp(-0.5 * ((t - 4.168) / 0.041) ** 2)
+
+    impact = (0.89 * band(630.0, 440.0) + 1.42 * band(1430.0, 870.0)
+              + 0.53 * band(2550.0, 1430.0))
+    jet = (1.04 * band(3270.0, 2080.0) + 0.56 * band(5760.0, 2340.0)
+           + 0.15 * band(7350.0, 2150.0))
+    lowcut = 0.20 + 0.80 * smooth((f - 60.0) / 295.0)
+    body = lowcut * (impact * (1.0 + 0.25 * early + 0.34 * late)
+                     + jet * (0.78 + 0.22 * onset) * (1.0 - 0.47 * late))
+    a = field(3.65, 3.7, 1.0)
+    b = field(3.25, 4.3, 4.0)
+    texture = np.sqrt(0.13 + 8.4 * (a * a + b * b))
+    texture *= (1.0 + 0.40 * field(13.5, 8.0, 8.0)
+                + 0.34 * field(35.0, 26.0, 3.0))
+    energy = np.zeros_like(grid)
+    energy += (body * texture * motion * flow) ** 2
+
+    def splash(center, strength, pitch, decay, sweep):
+        start = max(0, int((center - 0.028) / 0.004))
+        stop = min(1210, int((center + 4.7 * decay + 0.025) / 0.004) + 1)
+        u = t[start:stop] - center
+        env = np.exp(-0.5 * (np.minimum(u, 0.0) / 0.007) ** 2
+                     - np.maximum(u, 0.0) / decay)
+        shift = sweep * (1.0 - np.exp(-np.maximum(u, 0.0) / 0.014))
+        ridge = np.exp(-0.5 * ((f - pitch - shift) / (84.0 + 0.065 * pitch)) ** 2)
+        splash_band = (0.52 * band(pitch * 1.23 + 520.0, 760.0)
+                       + 0.19 * band(4000.0, 2180.0))
+        detail = 0.71 + 0.37 * texture[:, start:stop]
+        energy[:, start:stop] += (strength * env * detail * (0.86 * ridge + splash_band)) ** 2
+
+    for n in range(68):
+        r = hash2(n + 3.0, 2.0, 11.0) + 0.5
+        s = hash2(n + 3.0, 4.0, 13.0) + 0.5
+        v = hash2(n + 3.0, 7.0, 15.0) + 0.5
+        w = hash2(n + 3.0, 9.0, 17.0) + 0.5
+        center = 0.374 + 0.055 * n + 0.087 * r
+        splash(center, 0.55 + 2.0 * s ** 2.7, 490.0 + 2050.0 * v ** 1.8,
+               0.010 + 0.022 * w, (r - 0.61) * 660.0)
+
+    def click(center, strength):
+        u = t - center
+        env = np.exp(-0.5 * (np.minimum(u, 0.0) / 0.0055) ** 2
+                     - np.maximum(u, 0.0) / 0.012)
+        spectrum = (0.64 * band(910.0, 242.0) + 0.83 * band(2830.0, 810.0)
+                    + 0.52 * band(4910.0, 1550.0))
+        energy[:] += (strength * spectrum * env * (0.6 + 0.44 * texture)) ** 2
+
+    click(0.262, 1.32)
+    splash(0.333, 1.83, 780.0, 0.032, 510.0)
+    splash(0.386, 2.41, 1210.0, 0.024, -320.0)
+    splash(4.149, 2.32, 915.0, 0.024, -380.0)
+    click(4.212, 1.48)
+    splash(4.236, 1.74, 655.0, 0.023, -230.0)
+    splash(4.349, 1.65, 1630.0, 0.016, -405.0)
+    splash(4.478, 0.91, 2070.0, 0.012, -325.0)
+
+    grid[:] = np.clip(20.0 * np.log10(np.maximum(0.01, np.sqrt(energy)) / 100.0),
+                      -80.0, 0.0)
+    return grid

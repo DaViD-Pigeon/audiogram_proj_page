@@ -1,0 +1,70 @@
+def draw():
+    g = np.full((513, 2501), -80.0)
+    frames = np.arange(2501)
+
+    def tone(freq, start, dur, level, decay=10.0, width=1.35):
+        first = max(0, int(start))
+        last = min(2501, int(start + dur))
+        if last <= first:
+            return
+        t = frames[first:last] - start
+        env = level - decay * np.maximum(t, 0.0) - 18.0 * np.maximum(t - dur * 0.72, 0.0) / max(dur * 0.28, 0.01)
+        for h in range(1, int(7500.0 / freq) + 1):
+            f = h * freq
+            b = f * 1024.0 / 16000.0
+            if b > 512:
+                break
+            partial = env - 10.0 * np.log10(h) - 2.0 * (h - 1)
+            lo = max(0, int(b - 5.0 * width))
+            hi = min(513, int(b + 5.0 * width) + 1)
+            bins = np.arange(lo, hi)
+            profile = partial[:, None] - 4.343 * ((bins[None, :] - b) / width) ** 2
+            g[lo:hi, first:last] = np.maximum(g[lo:hi, first:last], profile.T)
+
+    def strum(start, chord, level, dur, direction=1):
+        ordered = chord if direction > 0 else chord[::-1]
+        for i, f in enumerate(ordered):
+            tone(f, start + i * 3.0, dur, level - 2.5 * i, decay=12.0)
+        first = max(0, int(start))
+        last = min(2501, int(start + 22))
+        if last > first:
+            t = frames[first:last] - start
+            lo = 15
+            hi = 500
+            bins = np.arange(lo, hi)
+            shape = -32.0 - 0.012 * bins
+            g[lo:hi, first:last] = np.maximum(
+                g[lo:hi, first:last],
+                shape[:, None] - 0.48 * t[None, :]
+            )
+
+    bpm = 128.0
+    beat = 24000.0 / bpm
+    eighth = beat / 2.0
+    chords = [
+        ([110.0, 164.8, 220.0, 261.6], 110.0),
+        ([98.0, 146.8, 196.0, 246.9], 98.0),
+        ([87.3, 130.8, 174.6, 220.0], 87.3),
+        ([82.4, 123.5, 164.8, 207.7], 82.4),
+    ]
+
+    for n in range(40):
+        start = 72.0 + n * eighth
+        chord, bass = chords[(n // 8) % 4]
+        strong = (n % 2 == 0)
+        strum(start, chord, -12.0 if strong else -17.0, 47.0 if strong else 39.0, 1 if n % 4 < 2 else -1)
+        if strong:
+            tone(bass, start, 52.0, -9.0, decay=8.0, width=1.6)
+            tone(bass * 2.0, start + 2.0, 47.0, -17.0, decay=10.0)
+
+    scale = [440.0, 493.9, 587.3, 659.3, 739.9, 880.0, 987.8, 1174.7]
+    for i in range(32):
+        start = 118.0 + i * (beat * 0.625)
+        idx = (i * 3 + i // 5) % len(scale)
+        if i % 8 in (6, 7):
+            idx = min(len(scale) - 1, idx + 1)
+        tone(scale[idx], start, 35.0, -21.0 if i % 4 else -17.0, decay=16.0, width=1.15)
+        if i % 4 == 3:
+            tone(scale[max(0, idx - 2)], start + 12.0, 27.0, -27.0, decay=20.0, width=1.1)
+
+    return np.clip(g, -80.0, 0.0)

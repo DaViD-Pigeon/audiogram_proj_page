@@ -1,0 +1,82 @@
+def draw():
+    grid = np.full((513, 1225), -80.0)
+    mag = np.zeros((513, 1225), dtype=np.float64)
+    score = [
+        (66, 0.025, 0.313),
+        (67, 0.313, 0.443),
+        (69, 0.448, 0.611),
+        (71, 0.617, 0.867),
+        (67, 0.936, 1.168),
+        (66, 1.256, 1.493),
+        (62, 1.569, 1.888),
+        (62, 1.887, 2.457),
+        (66, 2.532, 2.758),
+        (69, 2.805, 3.066),
+        (62, 3.113, 3.434),
+        (62, 3.434, 3.554),
+        (67, 3.583, 3.727),
+        (66, 3.727, 4.054),
+        (66, 4.054, 4.188),
+        (67, 4.188, 4.321),
+        (69, 4.326, 4.610),
+        (66, 4.640, 4.872),
+    ]
+    for ni, note in enumerate(score):
+        pitch, onset, offset = note
+        duration = offset - onset
+        f0 = 440.0 * np.power(2.0, (pitch - 69.0) / 12.0)
+        attack_time = min(0.018, duration * 0.20)
+        release_time = min(0.026, duration * 0.25)
+        start = max(0, int(np.ceil(onset / 0.004)))
+        stop = min(1225, int(np.floor(offset / 0.004)) + 1)
+        max_harmonic = min(26, int(7900.0 / f0))
+        for i in range(start, stop):
+            t = i * 0.004
+            age = t - onset
+            left = offset - t
+            attack = np.sin(0.5 * np.pi * np.clip(age / attack_time, 0.0, 1.0)) ** 2
+            release = np.sin(0.5 * np.pi * np.clip(left / release_time, 0.0, 1.0)) ** 2
+            arch = 0.94 + 0.06 * np.sin(np.pi * np.clip(age / duration, 0.0, 1.0))
+            envelope = attack * release * arch
+            vibrato_in = 1.0 - np.exp(-age / 0.055)
+            vibrato_rate = 5.1 + 0.13 * (ni % 4)
+            vibrato = 0.0028 * vibrato_in * np.sin(
+                2.0 * np.pi * vibrato_rate * t + 0.73 * ni
+            )
+            scoop = -0.0035 * np.exp(-age / 0.025)
+            fundamental = f0 * (1.0 + vibrato + scoop)
+            tremolo = 1.0 + 0.025 * vibrato_in * np.sin(
+                2.0 * np.pi * 5.2 * t + 0.4 * ni
+            )
+            brightness = 1.0 + 0.12 * np.exp(-age / 0.035)
+            base = 29.0 * envelope * tremolo
+            for h in range(1, max_harmonic + 1):
+                frequency = fundamental * h
+                if frequency >= 7950.0:
+                    continue
+                formant = (
+                    1.0
+                    + 0.75 * np.exp(-0.5 * ((frequency - 900.0) / 450.0) ** 2)
+                    + 0.45 * np.exp(-0.5 * ((frequency - 2300.0) / 800.0) ** 2)
+                    + 0.20 * np.exp(-0.5 * ((frequency - 3600.0) / 900.0) ** 2)
+                )
+                weight = np.power(float(h), -0.90) * formant
+                weight *= 0.93 + 0.07 * np.cos(h * 1.9)
+                if h > 1:
+                    weight *= brightness
+                level = base * weight
+                center = frequency / 15.625
+                kc = int(np.floor(center))
+                k0 = max(0, kc - 4)
+                k1 = min(512, kc + 5)
+                for k in range(k0, k1 + 1):
+                    d = k - center
+                    if np.abs(d) > 4.6:
+                        continue
+                    if np.abs(np.abs(d) - 1.0) < 1e-7:
+                        response = 0.5
+                    else:
+                        response = np.sinc(d) / (1.0 - d * d)
+                    mag[k, i] += level * np.abs(response)
+    grid = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return np.clip(grid, -80.0, 0.0)

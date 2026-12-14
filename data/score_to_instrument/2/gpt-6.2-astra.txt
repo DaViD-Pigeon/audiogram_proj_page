@@ -1,0 +1,59 @@
+def draw():
+    grid = np.full((513, 1375), -80.0)
+    power = np.zeros_like(grid)
+    time = np.arange(1375) * 0.004
+    freq = np.arange(513) * 15.625
+    score = [
+        (71, .025, .177), (72, .176, .315), (74, .379, .571),
+        (71, .634, .930), (69, .983, 1.825), (67, 1.865, 1.975),
+        (71, 1.987, 2.167), (69, 2.173, 3.067), (67, 3.125, 3.241),
+        (71, 3.275, 3.420), (69, 3.426, 3.815), (74, 4.373, 4.623),
+        (74, 4.663, 4.936), (76, 4.976, 5.098), (78, 5.104, 5.238),
+        (79, 5.238, 5.469)
+    ]
+    for i, (pitch, start, end) in enumerate(score):
+        a = int(np.ceil((start - .004) / .004))
+        b = min(1375, int((end + .022) / .004) + 1)
+        t = time[a:b] - start
+        u = np.maximum(t, 0)
+        length = end - start
+        attack = 1 - np.exp(-np.maximum(t + .004, 0) / .014)
+        release = np.clip((length + .022 - t) / .029, 0, 1)
+        release = release * release * (3 - 2 * release)
+        env = attack ** 1.4 * release
+        env *= (.92 + .11 * np.exp(-((t - .054) / .039) ** 2)
+                + .055 * np.sin(3.6 * t + .7 * i))
+        vib = np.clip((u - .07) / .24, 0, 1)
+        cents = (-16 * np.exp(-u / .024) + 15 * vib *
+                 np.sin(2 * np.pi * (5.15 * u + .16 * u * u) + .65 * i)
+                 + 1.8 * np.sin(19 * u + i))
+        base = 440 * np.exp2((pitch - 69) / 12)
+        f0 = base * np.exp2(cents / 1200)
+        p = np.zeros((513, b - a))
+        for h in range(1, int(7990 / base) + 1):
+            center = h * f0
+            # Reed spectrum with a broad lower-mid resonance and a nasal edge.
+            hz = h * base
+            body = (0.76 + .62 * np.exp(-((hz - 1050) / 550) ** 2)
+                    + .49 * np.exp(-((hz - 2450) / 730) ** 2))
+            reed = (1.0 if h == 1 else
+                    (1.22 if h == 2 else (1.06 if h % 2 else .9)))
+            gain = 34 * body * reed * h ** (-.95)
+            brightness = np.exp(-(hz / 5900) ** 1.6 -
+                                .081 * (h - 1) * np.exp(-u / .035))
+            motion = (1 + .032 * np.sin(26 * u + .48 * h + i)
+                      + .026 * vib * np.sin(32.6 * u + i))
+            lo = max(0, int((center.min() - 250) / 15.625))
+            hi = min(513, int((center.max() + 250) / 15.625) + 2)
+            d = (freq[lo:hi, None] - center[None, :]) * .025
+            shape = np.abs(np.sinc(d) + .5 * (np.sinc(d - 1) + np.sinc(d + 1)))
+            p[lo:hi] += (shape * gain * env * brightness * motion) ** 2
+        air = (.095 + .64 * np.exp(-u / .022)) * env
+        airband = (.24 * np.exp(-((freq - 1100) / 900) ** 2) +
+                   .68 * np.exp(-((freq - 2850) / 1600) ** 2) +
+                   .23 * np.exp(-((freq - 5300) / 1700) ** 2))
+        grain = .8 + .2 * np.sin(freq[:, None] * .013 + 77 * t) * np.cos(
+            .0063 * freq[:, None] - 106 * t + i)
+        power[:, a:b] += p + (airband[:, None] * air * grain) ** 2
+    grid[:] = np.clip(10 * np.log10(np.maximum(power, .0001)) - 40, -80, 0)
+    return grid

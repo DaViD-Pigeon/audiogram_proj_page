@@ -1,0 +1,143 @@
+def draw():
+    grid = np.full((513, 1225), -80.0)
+    score = [
+        (66, 0.025, 0.313, "saxophone"),
+        (67, 0.313, 0.443, "saxophone"),
+        (69, 0.448, 0.611, "saxophone"),
+        (71, 0.617, 0.867, "saxophone"),
+        (67, 0.936, 1.168, "saxophone"),
+        (66, 1.256, 1.493, "saxophone"),
+        (62, 1.569, 1.888, "saxophone"),
+        (62, 1.887, 2.457, "saxophone"),
+        (66, 2.532, 2.758, "saxophone"),
+        (69, 2.805, 3.066, "saxophone"),
+        (62, 3.113, 3.434, "saxophone"),
+        (62, 3.434, 3.554, "saxophone"),
+        (67, 3.583, 3.727, "saxophone"),
+        (66, 3.727, 4.054, "saxophone"),
+        (66, 4.054, 4.188, "saxophone"),
+        (67, 4.188, 4.321, "saxophone"),
+        (69, 4.326, 4.610, "saxophone"),
+        (66, 4.640, 4.872, "saxophone"),
+    ]
+
+    sample_rate = 16000.0
+    fft_size = 1024
+    hop = 64
+    bin_hz = sample_rate / fft_size
+    frame_dt = hop / sample_rate
+    bins = np.arange(513, dtype=np.float64)
+    frequencies = bins * bin_hz
+    breath_band = np.logical_and(frequencies >= 700.0, frequencies <= 7600.0)
+    power = 10000.0 * np.power(10.0, grid / 10.0)
+
+    note_index = 0
+    for pitch, onset, offset, instrument in score:
+        note_index += 1
+        if instrument != "saxophone":
+            continue
+
+        fundamental = 440.0 * np.power(2.0, (pitch - 69.0) / 12.0)
+        duration = offset - onset
+        first_frame = int(np.ceil((onset - 0.055) / frame_dt))
+        last_frame = int(np.floor((offset + 0.025) / frame_dt))
+        if first_frame < 0:
+            first_frame = 0
+        if last_frame > 1224:
+            last_frame = 1224
+        max_harmonic = int(np.floor(7600.0 / fundamental))
+
+        for frame in range(first_frame, last_frame + 1):
+            time = frame * frame_dt
+            local_time = time - onset
+
+            attack_position = (time - (onset - 0.012)) / 0.042
+            if attack_position <= 0.0:
+                continue
+            if attack_position >= 1.0:
+                attack = 1.0
+            else:
+                attack = 0.5 - 0.5 * np.cos(np.pi * attack_position)
+
+            release_position = (time - (offset - 0.015)) / 0.023
+            if release_position >= 1.0:
+                continue
+            if release_position <= 0.0:
+                release = 1.0
+            else:
+                release = 0.5 + 0.5 * np.cos(np.pi * release_position)
+
+            envelope = attack * release
+            if envelope <= 1.0e-5:
+                continue
+
+            body = 0.94 - 0.06 * np.clip(local_time / duration, 0.0, 1.0)
+            body *= 0.97 + 0.03 * np.sin(2.0 * np.pi * 4.7 * time + 0.61 * note_index)
+
+            vibrato_position = np.clip((local_time - 0.07) / 0.18, 0.0, 1.0)
+            vibrato_position = vibrato_position * vibrato_position * (3.0 - 2.0 * vibrato_position)
+            vibrato = 0.0035 * vibrato_position * np.sin(
+                2.0 * np.pi * 5.15 * time + 0.37 * note_index
+            )
+            drift = 0.0007 * np.sin(2.0 * np.pi * 0.73 * time + note_index)
+            if local_time > 0.0:
+                scoop = -0.009 * np.exp(-local_time / 0.04)
+                attack_brightness = 1.0 + 0.30 * np.exp(-local_time / 0.030)
+                attack_air = 2.5 * np.exp(-local_time / 0.028)
+            else:
+                scoop = 0.0
+                attack_brightness = 1.15
+                attack_air = 0.0
+
+            instantaneous_fundamental = fundamental * (1.0 + vibrato + drift + scoop)
+            magnitude = np.zeros(513, dtype=np.float64)
+
+            for harmonic in range(1, max_harmonic + 1):
+                harmonic_hz = instantaneous_fundamental * harmonic
+                if harmonic_hz > 7900.0:
+                    break
+
+                formant = (
+                    1.0
+                    + 1.30 * np.exp(-0.5 * np.power((harmonic_hz - 950.0) / 380.0, 2.0))
+                    + 0.80 * np.exp(-0.5 * np.power((harmonic_hz - 1900.0) / 550.0, 2.0))
+                    + 0.35 * np.exp(-0.5 * np.power((harmonic_hz - 3100.0) / 700.0, 2.0))
+                )
+                high_cut = 1.0 / (1.0 + np.power(harmonic_hz / 5200.0, 4.0))
+                parity = 0.88 if harmonic % 2 == 0 else 1.0
+                partial = 520.0 * np.power(float(harmonic), -0.78)
+                partial *= formant * high_cut * parity
+                if harmonic > 1:
+                    partial *= attack_brightness
+                partial *= envelope * body
+
+                center = int(np.floor(harmonic_hz / bin_hz + 0.5))
+                low = center - 10
+                high = center + 11
+                if low < 0:
+                    low = 0
+                if high > 513:
+                    high = 513
+                if high <= low:
+                    continue
+
+                delta = bins[low:high] - harmonic_hz / bin_hz
+                hann_response = np.abs(
+                    np.sinc(delta)
+                    - 0.5 * (np.sinc(delta - 1.0) + np.sinc(delta + 1.0))
+                )
+                magnitude[low:high] += partial * hann_response
+
+            breath = (
+                1.20
+                + 0.45 * np.sin(0.31 * bins + 2.1 * time + note_index)
+                + 0.35 * np.sin(0.79 * bins - 3.7 * time + 0.4 * note_index)
+            )
+            magnitude += breath_band * envelope * (breath + attack_air)
+            power[:, frame] += magnitude * magnitude
+
+    grid = 20.0 * np.log10(np.maximum(np.sqrt(power), 1.0e-4) / 100.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    grid[:, :4] = -80.0
+    grid[:, 1219:] = -80.0
+    return grid

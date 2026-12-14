@@ -1,0 +1,78 @@
+def draw():
+    n_bins = 513
+    T = 1433
+    hop = 0.004  # 64 samples at 16 kHz
+
+    S = np.full((n_bins, T), -80.0)
+    freqs = np.arange(n_bins) * 16000.0 / 1024.0
+
+    # Female-voice formant envelope (in dB) for vowel-like shaping
+    g1 = np.exp(-0.5 * ((freqs - 800.0) / 120.0) ** 2)
+    g2 = np.exp(-0.5 * ((freqs - 2300.0) / 200.0) ** 2)
+    g3 = np.exp(-0.5 * ((freqs - 3300.0) / 250.0) ** 2)
+    lin = 0.05 + g1 + 0.7 * g2 + 0.4 * g3
+    env_db = 20.0 * np.log10(lin)
+
+    notes = [
+        {"pitch": 69, "onset": 0.06, "offset": 0.762},
+        {"pitch": 67, "onset": 0.762, "offset": 1.25},
+        {"pitch": 67, "onset": 1.25, "offset": 1.51},
+        {"pitch": 64, "onset": 1.51, "offset": 1.76},
+        {"pitch": 65, "onset": 1.76, "offset": 2.249},
+        {"pitch": 64, "onset": 2.249, "offset": 2.97},
+        {"pitch": 62, "onset": 3.33, "offset": 3.844},
+        {"pitch": 65, "onset": 3.844, "offset": 4.254},
+        {"pitch": 67, "onset": 4.254, "offset": 4.644},
+        {"pitch": 69, "onset": 4.644, "offset": 4.905},
+        {"pitch": 62, "onset": 4.905, "offset": 5.63},
+    ]
+
+    for note in notes:
+        p = note["pitch"]
+        on = note["onset"]
+        off = note["offset"]
+        i0 = int(round(on / hop))
+        i1 = min(T, int(round(off / hop)))
+        if i1 <= i0:
+            continue
+
+        idx = np.arange(i0, i1)
+        tt = (idx - i0) * hop
+        dur = off - on
+
+        # Gentle vibrato that fades in after the note attack
+        vib = 0.25 * np.sin(2.0 * np.pi * 5.5 * tt) * np.minimum(
+            1.0, np.maximum(0.0, tt - 0.25) / 0.3
+        )
+        midi_t = p + vib
+        f0 = 440.0 * 2.0 ** ((midi_t - 69.0) / 12.0)
+
+        # Note amplitude envelope (attack/release) in dB
+        att = np.minimum(tt / 0.04, 1.0)
+        rel = np.minimum(np.maximum(dur - tt, 0.0) / 0.05, 1.0)
+        gain_db = 20.0 * np.log10(np.maximum(att * rel, 1e-4))
+
+        for j in range(len(idx)):
+            i = idx[j]
+            F0 = f0[j]
+
+            # Breathy noise-like floor for voiced frames
+            floor_row = -58.0 + gain_db[j] + 0.5 * env_db
+            S[:, i] = np.maximum(S[:, i], floor_row)
+
+            # Harmonic partials with lobes
+            for h in range(1, 40):
+                fh = h * F0
+                if fh > 7800.0:
+                    break
+                kc = fh / 15.625
+                amp = -12.0 - 12.0 * np.log2(float(h)) + gain_db[j]
+                lo = max(0, int(np.floor(kc)) - 4)
+                hi = min(n_bins, int(np.ceil(kc)) + 5)
+                for k in range(lo, hi):
+                    val = amp + env_db[k] - 3.0 * ((k - kc) / 1.2) ** 2
+                    if val > S[k, i]:
+                        S[k, i] = val
+
+    S = np.clip(S, -80.0, 0.0)
+    return S.astype(np.float64)

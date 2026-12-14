@@ -1,0 +1,219 @@
+def draw():
+    grid = np.full((513, 1171), -80.0)
+    work = np.zeros_like(grid)
+
+    note_data = dict()
+    note_data["notes"] = [
+        (66, 0.000, 1.450, "a", 0.96),
+        (59, 1.800, 2.777, "e", 1.00),
+        (71, 2.777, 3.417, "e", 1.03),
+        (69, 3.417, 4.084, "e", 0.99),
+        (68, 4.084, 4.341, "e", 0.97),
+        (68, 4.341, 4.681, "u", 0.94),
+    ]
+    note_data["consonants"] = [
+        (0.000, 0.135, 4300.0, 1750.0, 0.013),
+        (1.030, 0.420, 1500.0, 520.0, 0.0035),
+        (1.800, 0.120, 480.0, 320.0, 0.0035),
+        (2.320, 0.100, 3900.0, 1550.0, 0.0060),
+        (3.000, 0.100, 3900.0, 1550.0, 0.0060),
+        (3.700, 0.100, 3900.0, 1550.0, 0.0060),
+        (4.210, 0.250, 1500.0, 500.0, 0.0035),
+        (4.341, 0.095, 2300.0, 900.0, 0.0040),
+    ]
+
+    vowels = dict()
+    vowels["a"] = (800.0, 1200.0, 2850.0)
+    vowels["e"] = (600.0, 1900.0, 2600.0)
+    vowels["u"] = (330.0, 850.0, 2450.0)
+    vowels["r"] = (480.0, 1450.0, 1750.0)
+    vowels["j"] = (280.0, 2250.0, 2950.0)
+
+    sample_rate = 16000.0
+    n_fft = 1024
+    window_samples = 400
+    hop_samples = 64
+    bin_hz = sample_rate / n_fft
+    hop_seconds = hop_samples / sample_rate
+    time_shift = 0.05
+    time_scale = 0.98
+
+    times = np.arange(1171, dtype=np.float64) * hop_seconds
+    freqs = np.arange(513, dtype=np.float64) * bin_hz
+
+    bin_ids = np.arange(513, dtype=np.float64).reshape(513, 1)
+    frame_ids = np.arange(1171, dtype=np.float64).reshape(1, 1171)
+    noise = np.mod(
+        np.sin(bin_ids * 12.9898 + frame_ids * 78.233) * 43758.5453,
+        1.0,
+    )
+    noise = 0.20 + 0.80 * noise
+    air_tilt = np.exp(-freqs / 6500.0)
+
+    def smooth(value):
+        value = np.clip(value, 0.0, 1.0)
+        return value * value * (3.0 - 2.0 * value)
+
+    notes = note_data["notes"]
+
+    for note_index, note in enumerate(notes):
+        pitch, score_onset, score_offset, vowel_name, gain = note
+        start = time_shift + time_scale * score_onset
+        end = time_shift + time_scale * score_offset
+        duration = end - start
+        base_f0 = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+        vibrato_phase = note_index * 1.731
+
+        attack_time = 0.045
+        release_time = 0.075
+        legato = False
+        if note_index + 1 < len(notes):
+            next_onset = notes[note_index + 1][1]
+            if abs(next_onset - score_offset) < 0.000001:
+                attack_time = 0.012
+                release_time = 0.012
+                legato = True
+
+        first_frame = max(0, int(np.floor(start / hop_seconds)) - 1)
+        last_frame = min(1171, int(np.ceil(end / hop_seconds)) + 1)
+
+        for frame in range(first_frame, last_frame):
+            time = times[frame]
+            if time < start or time >= end:
+                continue
+
+            age = time - start
+            remaining = end - time
+            progress = age / duration
+
+            attack = float(smooth(age / attack_time))
+            release = float(smooth(remaining / release_time))
+            envelope = attack * release * gain
+            envelope *= 0.97 + 0.03 * np.sin(
+                2.0 * np.pi * 0.65 * age + vibrato_phase
+            )
+            envelope *= 0.985 + 0.015 * np.sin(
+                2.0 * np.pi * 4.7 * time + vibrato_phase
+            )
+
+            if note_index == 0 or note_index == 1 or note_index == 5:
+                envelope *= float(smooth((age - 0.022) / 0.040))
+
+            vibrato_ramp = 1.0 - np.exp(-age / 0.18)
+            vibrato_cents = vibrato_ramp * (
+                19.0 * np.sin(2.0 * np.pi * 5.15 * age + vibrato_phase)
+                + 3.5 * np.sin(
+                    2.0 * np.pi * 6.8 * age + 0.7 * vibrato_phase
+                )
+            )
+            scoop = 16.0 if note_index in (0, 1, 5) else 6.0
+            cents = vibrato_cents - scoop * np.exp(-age / 0.055)
+
+            if legato and note_index > 0 and age < 0.035:
+                previous_pitch = notes[note_index - 1][0]
+                previous_f0 = 440.0 * (
+                    2.0 ** ((previous_pitch - 69.0) / 12.0)
+                )
+                glide = 1.0 - float(smooth(age / 0.035))
+                cents += 1200.0 * np.log2(previous_f0 / base_f0) * glide
+
+            cents -= 7.0 * float(smooth((progress - 0.82) / 0.18))
+            f0 = base_f0 * (2.0 ** (cents / 1200.0))
+
+            target_formants = vowels[vowel_name]
+            f1 = target_formants[0]
+            f2 = target_formants[1]
+            f3 = target_formants[2]
+
+            if note_index == 0:
+                mix = float(smooth((progress - 0.62) / 0.25))
+                rhotic = vowels["r"]
+                f1 = (1.0 - mix) * f1 + mix * rhotic[0]
+                f2 = (1.0 - mix) * f2 + mix * rhotic[1]
+                f3 = (1.0 - mix) * f3 + mix * rhotic[2]
+            elif note_index == 4:
+                mix = float(smooth((progress - 0.45) / 0.40))
+                rhotic = vowels["r"]
+                f1 = (1.0 - mix) * f1 + mix * rhotic[0]
+                f2 = (1.0 - mix) * f2 + mix * rhotic[1]
+                f3 = (1.0 - mix) * f3 + mix * rhotic[2]
+            elif note_index == 5:
+                mix = float(smooth(age / 0.10))
+                glide_formants = vowels["j"]
+                f1 = (1.0 - mix) * glide_formants[0] + mix * f1
+                f2 = (1.0 - mix) * glide_formants[1] + mix * f2
+                f3 = (1.0 - mix) * glide_formants[2] + mix * f3
+
+            harmonic_count = int(7600.0 / f0)
+            for harmonic in range(1, harmonic_count + 1):
+                harmonic_frequency = f0 * harmonic
+                if harmonic_frequency > 7900.0:
+                    break
+
+                source = 0.19 / (harmonic ** 0.72)
+                peak1 = np.exp(
+                    -0.5 * ((harmonic_frequency - f1) / 145.0) ** 2
+                )
+                peak2 = np.exp(
+                    -0.5 * ((harmonic_frequency - f2) / 210.0) ** 2
+                )
+                peak3 = np.exp(
+                    -0.5 * ((harmonic_frequency - f3) / 310.0) ** 2
+                )
+                singer_peak = np.exp(
+                    -0.5 * ((harmonic_frequency - 2900.0) / 450.0) ** 2
+                )
+
+                amplitude = source * (
+                    0.48
+                    + 0.95 * peak1
+                    + 1.10 * peak2
+                    + 0.65 * peak3
+                    + 0.35 * singer_peak
+                )
+                amplitude *= np.exp(-harmonic_frequency / 12000.0)
+                amplitude = min(float(amplitude), 0.32) * envelope
+
+                center = harmonic_frequency / bin_hz
+                first_bin = int(np.floor(center)) - 2
+                final_bin = min(513, first_bin + 7)
+
+                for frequency_bin in range(max(0, first_bin), final_bin):
+                    distance = abs(center - frequency_bin)
+                    if distance < 2.0:
+                        hann_lobe = float(
+                            np.cos(np.pi * distance / 4.0) ** 2
+                        )
+                        work[frequency_bin, frame] += (
+                            amplitude * hann_lobe
+                        )
+
+            work[:, frame] += (
+                0.00065 * envelope * noise[:, frame] * air_tilt
+            )
+
+    for consonant in note_data["consonants"]:
+        score_time, score_duration, center_frequency, width, level = consonant
+        start = time_shift + time_scale * score_time
+        end = start + time_scale * score_duration
+        first_frame = max(0, int(np.floor(start / hop_seconds)) - 1)
+        last_frame = min(1171, int(np.ceil(end / hop_seconds)) + 1)
+        band = np.exp(
+            -0.5 * ((freqs - center_frequency) / width) ** 2
+        )
+
+        for frame in range(first_frame, last_frame):
+            time = times[frame]
+            if time < start or time >= end:
+                continue
+            age = time - start
+            remaining = end - time
+            envelope = level * float(
+                smooth(age / 0.012) * smooth(remaining / 0.025)
+            )
+            work[:, frame] += envelope * band * noise[:, frame]
+
+    grid = 20.0 * np.log10(np.maximum(work, 0.001) / 100.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    grid = np.nan_to_num(grid, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return grid

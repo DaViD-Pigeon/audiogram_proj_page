@@ -1,0 +1,277 @@
+def draw():
+    F = 513
+    T = 2501
+    dt = 0.004
+    df = 15.625
+    tgrid = np.arange(T, dtype=np.float64) * dt
+    fgrid = np.arange(F, dtype=np.float64) * df
+    floor = 1.0e-4
+    A = np.full((F, T), floor, dtype=np.float64)
+
+    def p(m):
+        return 440.0 * np.exp2((float(m) - 69.0) / 12.0)
+
+    def add_band(tc, st, f_lo, f_hi, amp, fshape=None):
+        if amp <= 0.0:
+            return
+        i0 = int(max(0, np.floor((tc - 4.0 * st) / dt)))
+        i1 = int(min(T, np.ceil((tc + 4.0 * st) / dt) + 1.0))
+        k0 = int(max(0, np.floor(f_lo / df)))
+        k1 = int(min(F, np.ceil(f_hi / df) + 1.0))
+        if i1 <= i0 or k1 <= k0:
+            return
+        tt = tgrid[i0:i1]
+        ts = np.exp(-0.5 * ((tt - tc) / st) ** 2)
+        ff = fgrid[k0:k1]
+        if fshape is None:
+            fs = np.ones_like(ff)
+        else:
+            fs = np.clip(np.asarray(fshape(ff)), 0.0, None)
+        A[k0:k1, i0:i1] += amp * (fs[:, None] * ts[None, :])
+
+    def add_ridge(fc, amp, t0, tau, dur, sf=12.0, attack=0.005):
+        if amp <= 0.0 or fc <= 0.0 or fc >= 8000.0:
+            return
+        i0 = int(max(0, np.floor((t0 - 0.035) / dt)))
+        i1 = int(min(T, np.ceil((t0 + dur + 0.070) / dt) + 1.0))
+        k0 = int(max(0, np.floor((fc - 4.0 * sf) / df)))
+        k1 = int(min(F, np.ceil((fc + 4.0 * sf) / df) + 1.0))
+        if i1 <= i0 or k1 <= k0:
+            return
+        tt = tgrid[i0:i1]
+        x = tt - t0
+        env = np.zeros_like(tt)
+        m = x >= 0.0
+        xx = x[m]
+        env[m] = ((1.0 - np.exp(-xx / max(attack, 0.001))) *
+                  np.exp(-xx / max(tau, 0.001)) *
+                  (1.0 / (1.0 + np.exp((xx - dur) / 0.025))))
+        ff = fgrid[k0:k1]
+        fg = np.exp(-0.5 * ((ff - fc) / sf) ** 2)
+        A[k0:k1, i0:i1] += amp * (fg[:, None] * env[None, :])
+
+    def add_vridge(fc, amp, t0, tau, dur, sf=12.0, attack=0.004,
+                   depth=2.0, rate=5.4):
+        if amp <= 0.0 or fc <= 0.0 or fc >= 8000.0:
+            return
+        i0 = int(max(0, np.floor((t0 - 0.035) / dt)))
+        i1 = int(min(T, np.ceil((t0 + dur + 0.070) / dt) + 1.0))
+        span = 4.0 * sf + depth + 3.0
+        k0 = int(max(0, np.floor((fc - span) / df)))
+        k1 = int(min(F, np.ceil((fc + span) / df) + 1.0))
+        if i1 <= i0 or k1 <= k0:
+            return
+        tt = tgrid[i0:i1]
+        x = tt - t0
+        env = np.zeros_like(tt)
+        m = x >= 0.0
+        xx = x[m]
+        env[m] = ((1.0 - np.exp(-xx / max(attack, 0.001))) *
+                  np.exp(-xx / max(tau, 0.001)) *
+                  (1.0 / (1.0 + np.exp((xx - dur) / 0.025))))
+        curve = fc + depth * np.sin(2.0 * np.pi * rate * x) * np.minimum(
+            1.0, np.maximum(x, 0.0) / 0.06)
+        ff = fgrid[k0:k1]
+        fg = np.exp(-0.5 * ((ff[:, None] - curve[None, :]) / sf) ** 2)
+        A[k0:k1, i0:i1] += amp * (fg * env[None, :])
+
+    def add_pluck(midi, t0, amp, tau=0.24, dur=0.40, nh=7,
+                  bright=0.92, vib=False):
+        f0 = p(midi)
+        for n in range(1, nh + 1):
+            fc = n * f0 * (1.0 + 0.00006 * n * n)
+            if fc > 7800.0:
+                break
+            h = np.power(float(n), -0.84) * (0.82 + 0.18 * np.cos((fc - 1100.0) / 850.0))
+            h *= (bright ** (n - 1)) / (1.0 + 0.00005 * fc)
+            a = amp * h
+            tau_n = max(tau / (1.0 + 0.18 * (n - 1)), 0.025)
+            dur_n = dur / (1.0 + 0.08 * (n - 1))
+            if vib and n <= 3:
+                add_vridge(fc, a, t0, tau_n, dur_n, sf=10.0 + 0.7 * n,
+                           depth=1.0 + 0.35 * n, rate=5.1 + 0.03 * midi)
+            else:
+                add_ridge(fc, a, t0, tau_n, dur_n, sf=10.0 + 0.7 * n)
+        lo = max(45.0, 0.65 * f0)
+        hi = min(7600.0, f0 * 8.0 + 900.0)
+        if hi > lo:
+            def shp(f):
+                base = np.exp(-0.5 * ((f - (1.6 * f0 + 700.0)) /
+                                      (1.7 * f0 + 1600.0)) ** 2)
+                comb = 0.68 + 0.20 * np.cos(0.012 * f + 0.09 * midi) + 0.12 * np.cos(0.029 * f + 0.4)
+                return base * np.maximum(comb, 0.0)
+            add_band(t0 + 0.006, 0.0085, lo, hi, amp * 0.14, shp)
+
+    chords = {
+        "Am": (45, 52, 57, 60, 64, 69),
+        "G": (43, 50, 55, 59, 62, 67),
+        "F": (41, 48, 53, 57, 60, 65),
+        "E": (40, 47, 52, 56, 59, 64),
+        "Dm": (38, 45, 50, 53, 57, 62),
+    }
+    phrase = ("Am", "G", "F", "E", "Am", "G", "F", "E", "Dm", "E", "Am", "Am")
+    motifs = {
+        "Am": ((0, 69, 2, 1.00), (1, 72, 1, 0.78), (2, 76, 1, 0.86),
+               (3, 80, 2, 0.96), (5, 81, 2, 1.00), (7, 76, 1, 0.70)),
+        "G": ((0, 67, 1, 0.86), (1, 71, 1, 0.78), (2, 74, 2, 0.90),
+              (4, 79, 2, 0.95), (6, 81, 1, 0.88), (7, 79, 1, 0.68)),
+        "F": ((0, 65, 1, 0.84), (1, 69, 1, 0.80), (2, 72, 2, 0.90),
+              (4, 77, 2, 0.95), (6, 79, 1, 0.84), (7, 77, 1, 0.70)),
+        "E": ((0, 64, 1, 0.90), (1, 68, 1, 0.84), (2, 71, 2, 0.92),
+              (4, 76, 2, 0.96), (6, 80, 1, 0.90), (7, 76, 1, 0.74)),
+        "Dm": ((0, 62, 1, 0.84), (1, 65, 1, 0.80), (2, 69, 2, 0.90),
+               (4, 74, 2, 0.94), (6, 77, 1, 0.86), (7, 74, 1, 0.70)),
+    }
+
+    def chord_at(t):
+        h = int((t - 0.4) / 0.8)
+        if h < 0:
+            h = 0
+        if h >= len(phrase):
+            h = len(phrase) - 1
+        return phrase[h]
+
+    def add_chord_strum(ch, t0, strength, kind, tau=0.22, dur=0.38, nh=7):
+        notes = chords[ch]
+        n = len(notes)
+        for j, m in enumerate(notes):
+            if kind == "up":
+                delay = 0.0045 * (n - 1 - j)
+                w = 0.60 + 0.075 * j
+            else:
+                delay = 0.0045 * j
+                w = 1.0 - 0.075 * j
+            add_pluck(m, t0 + delay, 0.070 * strength * w,
+                      tau=tau + 0.012 * (n - j), dur=dur, nh=nh, bright=0.90)
+
+    def add_strum_noise(t0, strength, kind):
+        def shp(f):
+            base = np.exp(-0.5 * ((f - 1700.0) / 2300.0) ** 2)
+            comb = 0.66 + 0.20 * np.cos(0.009 * f + 0.5) + 0.14 * np.cos(0.026 * f + 1.7)
+            if kind == "up":
+                tilt = 0.82 + 0.00010 * f
+            else:
+                tilt = 1.18 - 0.000055 * f
+            return base * np.maximum(comb, 0.0) * tilt
+        add_band(t0 + 0.012, 0.016, 100.0, 6800.0, 0.085 * strength, shp)
+        add_band(t0 + 0.008, 0.018, 60.0, 300.0, 0.075 * strength,
+                 lambda f: np.exp(-0.5 * ((f - 125.0) / 85.0) ** 2))
+
+    def add_chuck(ch, t0, strength):
+        for j, m in enumerate(chords[ch]):
+            add_pluck(m, t0 + 0.0015 * j, 0.016 * strength,
+                      tau=0.045, dur=0.085, nh=3, bright=0.65)
+        def shp(f):
+            base = np.exp(-0.5 * ((f - 2300.0) / 2000.0) ** 2)
+            comb = 0.72 + 0.18 * np.cos(0.015 * f + 0.3) + 0.10 * np.cos(0.041 * f)
+            return base * np.maximum(comb, 0.0)
+        add_band(t0 + 0.005, 0.0065, 500.0, 6000.0, 0.11 * strength, shp)
+        add_band(t0 + 0.006, 0.013, 70.0, 600.0, 0.07 * strength,
+                 lambda f: np.exp(-0.5 * ((f - 145.0) / 90.0) ** 2) +
+                           0.35 * np.exp(-0.5 * ((f - 380.0) / 170.0) ** 2))
+
+    def add_clap(tc, strength):
+        def shp(f):
+            band = np.exp(-0.5 * ((f - 2400.0) / 1900.0) ** 2)
+            comb = 0.60 + 0.22 * np.cos(0.014 * f + 0.4) + 0.18 * np.cos(0.033 * f + 1.9)
+            return band * np.maximum(comb, 0.0)
+        add_band(tc + 0.004, 0.008, 250.0, 7200.0, 0.32 * strength, shp)
+        add_band(tc + 0.008, 0.014, 70.0, 520.0, 0.16 * strength,
+                 lambda f: np.exp(-0.5 * ((f - 170.0) / 110.0) ** 2) *
+                           (0.82 + 0.18 * np.cos(0.050 * f)))
+        add_band(tc + 0.001, 0.0045, 1800.0, 6500.0, 0.22 * strength,
+                 lambda f: np.exp(-0.5 * ((f - 3800.0) / 1500.0) ** 2) *
+                           (0.72 + 0.28 * np.sin(0.009 * f)))
+        add_band(tc + 0.026, 0.006, 600.0, 6500.0, 0.11 * strength,
+                 lambda f: np.exp(-0.5 * ((f - 2700.0) / 2000.0) ** 2) *
+                           (0.65 + 0.35 * np.cos(0.021 * f)))
+
+    def add_golpe(tc, strength):
+        add_band(tc + 0.003, 0.012, 55.0, 720.0, 0.16 * strength,
+                 lambda f: np.exp(-0.5 * ((f - 125.0) / 90.0) ** 2) +
+                           0.45 * np.exp(-0.5 * ((f - 420.0) / 180.0) ** 2))
+        add_band(tc + 0.002, 0.006, 700.0, 3600.0, 0.07 * strength,
+                 lambda f: np.exp(-0.5 * ((f - 1600.0) / 1000.0) ** 2) *
+                           (0.70 + 0.30 * np.cos(0.018 * f)))
+
+    def add_bass(ch, t0, strength):
+        root = chords[ch][0]
+        f0 = p(root)
+        add_pluck(root, t0 - 0.006, 0.16 * strength,
+                  tau=0.16, dur=0.28, nh=5, bright=0.72)
+        add_band(t0 + 0.004, 0.014, 55.0, 260.0, 0.10 * strength,
+                 lambda f: np.exp(-0.5 * ((f - f0) / 70.0) ** 2))
+
+    pattern = ((0, 1.00, "down"), (3, 0.38, "mute"), (4, 0.62, "up"),
+               (6, 0.52, "down"), (8, 0.88, "down"), (11, 0.40, "mute"),
+               (12, 0.70, "up"), (14, 0.58, "down"))
+    for b in range(6):
+        bs = 0.4 + 1.6 * b
+        dyn = 0.84 + 0.035 * b
+        if b >= 4:
+            dyn = 1.02
+        if b == 5:
+            dyn = 0.98
+        for s, vel, kind in pattern:
+            t = bs + 0.1 * s
+            if t > 9.10:
+                continue
+            ch = chord_at(t)
+            st = vel * dyn
+            if kind == "mute":
+                add_chuck(ch, t, st)
+            else:
+                add_chord_strum(ch, t, st, kind)
+                add_strum_noise(t, st, kind)
+                if s == 0 or s == 8:
+                    add_bass(ch, t, 0.90 * st)
+                if s == 0:
+                    add_golpe(t, 0.90 * st)
+
+    for b in range(6):
+        bs = 0.4 + 1.6 * b
+        for s, base in ((4, 0.43), (12, 0.55), (7, 0.18), (15, 0.20)):
+            t = bs + 0.1 * s
+            if t > 9.10:
+                continue
+            if s == 4 or s == 12:
+                add_clap(t, base * (0.90 + 0.025 * b))
+            elif b >= 2:
+                add_clap(t + 0.022, base * (0.85 + 0.02 * b))
+
+    for h, ch in enumerate(phrase):
+        if h >= 10:
+            continue
+        base_t = 0.4 + 0.8 * h
+        dyn = 0.70 + 0.045 * h
+        if h >= 8:
+            dyn = 1.02
+        for off, midi, dur_steps, vel in motifs[ch]:
+            t = base_t + 0.1 * off
+            if t > 9.05:
+                continue
+            add_pluck(midi, t, 0.115 * dyn * vel,
+                      tau=0.15 + 0.025 * dur_steps,
+                      dur=0.10 * dur_steps + 0.11,
+                      nh=6, bright=1.00, vib=(dur_steps >= 2))
+
+    run = ((8.44, 81, 0.90), (8.52, 80, 0.92), (8.60, 76, 0.94),
+           (8.68, 74, 0.96), (8.76, 72, 0.98), (8.84, 71, 1.00),
+           (8.92, 69, 1.02), (9.00, 72, 1.05), (9.08, 76, 1.08))
+    for t, midi, vel in run:
+        add_pluck(midi, t, 0.105 * vel, tau=0.13, dur=0.20,
+                  nh=6, bright=1.05, vib=False)
+
+    tfinal = 9.18
+    add_chord_strum("Am", tfinal, 1.25, "down", tau=0.20, dur=0.30, nh=7)
+    add_strum_noise(tfinal, 1.10, "down")
+    add_bass("Am", tfinal, 1.10)
+    add_golpe(tfinal, 1.00)
+    add_clap(tfinal, 0.45)
+    add_pluck(81, tfinal + 0.02, 0.10, tau=0.22, dur=0.28,
+              nh=5, bright=1.05, vib=True)
+
+    A = np.clip(A, floor, 1.0)
+    S = 20.0 * np.log10(A)
+    S = np.clip(S, -80.0, 0.0)
+    return S

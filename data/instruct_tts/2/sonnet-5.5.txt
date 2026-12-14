@@ -1,0 +1,108 @@
+def draw():
+    hop = 0.004
+    segs = []
+
+    def S(dur, kind, f0a=150, f0b=150, Fa=(500, 1500, 2500), Fb=None, amp=-8, fc=0, w=0):
+        if Fb is None:
+            Fb = Fa
+        segs.append((dur, kind, f0a, f0b, Fa, Fb, amp, fc, w))
+
+    Z = (500, 1500, 2500)
+    # lead silence
+    S(0.25, 's')
+    # Wow,
+    S(0.12, 'v', 220, 250, (300, 700, 2300), (700, 1100, 2400), -12)
+    S(0.28, 'v', 250, 190, (700, 1100, 2400), (400, 800, 2300), -6)
+    S(0.25, 's')
+    # thank
+    S(0.07, 'f', 165, 165, Z, Z, -55, 6000, 1800)
+    S(0.15, 'v', 165, 160, (650, 1700, 2500), (650, 1700, 2500), -6)
+    S(0.08, 'v', 160, 155, (250, 1100, 2200), (250, 1100, 2200), -22)
+    S(0.04, 's')
+    S(0.02, 'f', 150, 150, Z, Z, -35, 2500, 1200)
+    S(0.03, 's')
+    # you.
+    S(0.06, 'v', 165, 165, (300, 2200, 3000), (350, 900, 2300), -14)
+    S(0.16, 'v', 165, 150, (350, 900, 2300), (350, 900, 2300), -8)
+    S(0.30, 's')
+    # Hey,
+    S(0.07, 'h', 165, 170, (550, 1900, 2500), (550, 1900, 2500), -30)
+    S(0.25, 'v', 165, 225, (550, 1900, 2500), (400, 2200, 2900), -6)
+    S(0.12, 's')
+    # I'm
+    S(0.20, 'v', 190, 180, (750, 1200, 2500), (400, 1900, 2600), -6)
+    S(0.08, 'v', 175, 170, (250, 1100, 2200), (250, 1100, 2200), -22)
+    # sure
+    S(0.12, 'f', 175, 175, Z, Z, -33, 3500, 1300)
+    S(0.20, 'v', 175, 165, (480, 1300, 1700), (480, 1300, 1700), -7)
+    # he
+    S(0.05, 'h', 170, 170, (300, 2200, 3000), (300, 2200, 3000), -30)
+    S(0.15, 'v', 170, 160, (300, 2200, 3000), (300, 2200, 3000), -8)
+    # would
+    S(0.13, 'v', 165, 160, (300, 800, 2300), (450, 1100, 2400), -10)
+    S(0.05, 's')
+    # like
+    S(0.07, 'v', 165, 165, (350, 1100, 2700), (350, 1100, 2700), -14)
+    S(0.20, 'v', 165, 155, (750, 1200, 2500), (400, 1900, 2600), -7)
+    S(0.05, 's')
+    S(0.02, 'f', 150, 150, Z, Z, -35, 2500, 1200)
+    # you
+    S(0.05, 'v', 170, 170, (300, 2200, 3000), (350, 900, 2300), -14)
+    S(0.12, 'v', 170, 160, (350, 900, 2300), (350, 900, 2300), -8)
+    # too
+    S(0.05, 's')
+    S(0.02, 'f', 150, 150, Z, Z, -33, 4000, 1500)
+    S(0.30, 'v', 165, 140, (350, 900, 2300), (350, 900, 2300), -8)
+    # trailing silence
+    S(0.30, 's')
+
+    tracks = []
+    for dur, kind, f0a, f0b, Fa, Fb, amp, fc, w in segs:
+        n = max(1, int(round(dur / hop)))
+        u = np.linspace(0.0, 1.0, n)
+        f0 = f0a + (f0b - f0a) * u
+        F = [Fa[i] + (Fb[i] - Fa[i]) * u for i in range(3)]
+        va = np.full(n, -120.0)
+        na = np.full(n, -120.0)
+        nfc = np.full(n, float(fc))
+        nw = np.full(n, float(w))
+        if kind == 'v':
+            va = np.full(n, float(amp))
+        elif kind in ('h', 'f'):
+            na = np.full(n, float(amp))
+        tracks.append(np.vstack([f0, F[0], F[1], F[2], va, na, nfc, nw]))
+    P = np.hstack(tracks)
+    k = np.ones(7) / 7.0
+    for i in range(P.shape[0]):
+        if i in (6, 7):
+            continue
+        p = np.pad(P[i], (3, 3), mode='edge')
+        P[i] = np.convolve(p, k, mode='valid')
+    T = P.shape[1]
+    f = np.arange(513) * 16000.0 / 1024.0
+    out = np.full((513, T), -80.0)
+    B = (70.0, 90.0, 130.0)
+    G = (1.0, 0.7, 0.4)
+    tilt = -8.0 * np.log2(1.0 + f / 400.0)
+    for t in range(T):
+        f0, F1, F2, F3, va, na, nfc, nw = P[:, t]
+        col = np.full(513, -80.0)
+        if va > -75 or na > -75:
+            env = np.zeros(513)
+            for Fi, Bi, Gi in zip((F1, F2, F3), B, G):
+                env += Gi / (1.0 + ((f - Fi) / Bi) ** 2)
+            envdB = 20 * np.log10(env + 0.03) + tilt
+        if va > -75:
+            d = np.abs(f - f0 * np.round(f / f0))
+            shape = 20 * np.log10(0.02 + np.exp(-0.5 * (d / 38.0) ** 2))
+            col = np.maximum(col, va + envdB + shape)
+        if na > -75:
+            if nw > 0:
+                nd = na - 30.0 * ((f - nfc) / nw) ** 2
+                nd = np.maximum(nd, na - 40.0)
+            else:
+                nd = na + envdB * 0.8 - 8.0
+            col = np.maximum(col, nd)
+        out[:, t] = col
+    out = np.clip(out, -80.0, 0.0)
+    return out.astype(np.float64)

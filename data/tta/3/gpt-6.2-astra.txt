@@ -1,0 +1,63 @@
+def draw():
+    grid = np.full((513, 1210), -80.0)
+    k = np.arange(513)[:, None]
+    n = np.arange(1210)[None, :]
+    f = k * 15.625
+
+    def h(x):
+        return np.mod(np.sin(x * 127.1 + 19.37) * 43758.5453, 1.0)
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def field(df, dt, seed):
+        x = k / df
+        y = n / dt
+        a = np.floor(x) * 391.0 + np.floor(y) + seed
+        u = smooth(x - np.floor(x))
+        v = smooth(y - np.floor(y))
+        return ((1-u) * ((1-v)*h(a) + v*h(a+1)) +
+                u * ((1-v)*h(a+391) + v*h(a+392)))
+
+    flow = smooth((n-36)/36) * (1-smooth((n-1086)/26))
+    pressure = smooth((n-47)/48)
+    drift = field(700, 43, 721)
+    crest = 1850 + 370*drift + 290*pressure
+    body = (0.34*np.exp(-0.5*((f-570)/380)**2) +
+            1.44*np.exp(-0.5*((f-crest)/1100)**2) +
+            1.02*np.exp(-0.5*((f-4270)/2170)**2) +
+            0.23*np.exp(-0.5*((f-6800)/1600)**2))
+    body = body * (1-np.exp(-(f/220)**2))
+    basin = (0.35*np.exp(-0.5*((f-394)/65)**2) +
+             0.27*np.exp(-0.5*((f-808)/86)**2))
+    fine = (field(2.9, 2.3, 3341) + field(4.3, 3.6, 5273) - 1)
+    grit = np.exp(1.57*fine + 0.95*(field(14, 7.5, 193)-0.5) +
+                  0.66*(field(39, 19, 929)-0.5))
+    bed = flow * (body + basin) * grit * (0.83+0.32*drift)
+    p = bed * bed
+
+    def splash(start, freq, life, strength, width, glide):
+        lo = int(start)
+        hi = min(1210, lo + int(5.5*life+5))
+        age = np.maximum(n[:, lo:hi]-start, 0.0)
+        env = (1-np.exp(-age/1.15))*np.exp(-age/life)
+        center = freq * (1+glide*(1-np.exp(-age/(life+0.3))))
+        w = width * (1+0.8*np.exp(-age/2.4))
+        line = np.exp(-0.5*((f-center)/w)**2)
+        lip = np.exp(-0.5*((f-1.59*center)/(1.8*w))**2)
+        p[:, lo:hi] += (strength*env*(line+0.17*lip))**2
+
+    for j in range(640):
+        s = 39+1066*h(j+41.6)
+        b = h(j+785.9)
+        hz = 615+4360*b**1.65
+        scale = (0.25+0.75*smooth((s-38)/28))*(1-0.81*smooth((s-1085)/24))
+        splash(s, hz, 1.5+4.8*h(j+309.4), scale*(1.6+7.7*h(j+1927.2)**2),
+               43+0.029*hz+61*h(j+651.1), -0.055+0.29*h(j+1311.8))
+
+    for s, hz, a in [(1108, 1170, 4.9), (1115, 2060, 3.8),
+                     (1137, 940, 5.3), (1170, 1360, 3.0)]:
+        splash(s, hz, 3.8, a, 57, 0.21)
+    grid[:] = np.clip(10*np.log10(np.maximum(p, 0.0001))-40, -80, 0)
+    return grid

@@ -1,0 +1,170 @@
+def draw():
+    grid = np.full((513, 1021), -80.0)
+    work = np.zeros_like(grid)
+
+    settings = dict()
+    settings["sample_rate"] = 16000.0
+    settings["fft_size"] = 1024
+    settings["hop"] = 64
+    settings["bin_hz"] = 16000.0 / 1024.0
+    settings["final_silence_at"] = 4.03
+
+    score = [
+        (58, 0.0,   0.22,  320.0,  700.0, 350.0,  800.0, 2500.0, 0),
+        (60, 0.22,  0.46,  450.0,  850.0, 550.0, 1000.0, 2550.0, 3),
+        (62, 0.46,  0.78,  520.0, 1400.0, 560.0, 1500.0, 2600.0, 2),
+        (63, 0.78,  0.98,  500.0, 1450.0, 550.0, 1550.0, 2600.0, 1),
+        (62, 0.98,  1.23,  750.0, 1200.0, 500.0,  900.0, 2650.0, 3),
+        (63, 1.23,  1.49,  600.0, 1800.0, 550.0, 1500.0, 2700.0, 2),
+        (64, 1.49,  1.76,  450.0, 1350.0, 500.0, 1450.0, 2550.0, 2),
+        (63, 1.76,  2.02,  500.0,  900.0, 400.0,  750.0, 2500.0, 2),
+        (63, 2.02,  2.259, 500.0, 1500.0, 520.0, 1600.0, 2600.0, 3),
+        (58, 2.259, 2.65,  500.0,  900.0, 350.0,  750.0, 2450.0, 2),
+        (58, 2.65,  3.004, 450.0, 1400.0, 500.0, 1500.0, 2550.0, 1),
+        (60, 3.004, 3.48,  450.0, 1400.0, 500.0, 1500.0, 2550.0, 1),
+        (63, 3.77,  4.08,  800.0, 1300.0, 550.0,  900.0, 2650.0, 2)
+    ]
+
+    frequencies = np.arange(513, dtype=np.float64) * settings["bin_hz"]
+
+    def smooth(value):
+        value = np.clip(value, 0.0, 1.0)
+        return 0.5 - 0.5 * np.cos(np.pi * value)
+
+    for frame in range(1021):
+        time = frame * settings["hop"] / settings["sample_rate"]
+        active = -1
+
+        for index in range(len(score)):
+            if time >= score[index][1] and time < score[index][2]:
+                active = index
+                break
+
+        if active < 0:
+            continue
+
+        note = score[active]
+        pitch = note[0]
+        start = note[1]
+        end = note[2]
+
+        if active == len(score) - 1 and end > settings["final_silence_at"]:
+            end = settings["final_silence_at"]
+
+        if time < start or time >= end:
+            continue
+
+        local = time - start
+        duration = end - start
+        attack = min(0.032, duration * 0.22)
+        release = min(0.052, duration * 0.28)
+        envelope = 1.0
+
+        if active == 0:
+            envelope *= smooth(local / attack)
+        else:
+            previous = score[active - 1]
+            if start - previous[2] > 0.015:
+                envelope *= smooth(local / attack)
+
+        if active == len(score) - 1:
+            envelope *= 1.0 - smooth((local - (duration - release)) / release)
+        else:
+            following = score[active + 1]
+            if following[1] - end > 0.015:
+                envelope *= 1.0 - smooth((local - (duration - release)) / release)
+
+        if envelope <= 0.0:
+            continue
+
+        scoop = -0.20 * (1.0 - smooth(local / 0.065))
+        vibrato_depth = 0.075 * smooth((local - 0.065) / 0.14)
+        vibrato = vibrato_depth * np.sin(2.0 * np.pi * 5.15 * time + 0.35)
+        semitone = pitch + scoop + vibrato
+
+        if active > 0 and local < 0.05:
+            previous = score[active - 1]
+            if abs(start - previous[2]) < 0.01:
+                blend = smooth(local / 0.05)
+                semitone = previous[0] + (semitone - previous[0]) * blend
+
+        fundamental = 440.0 * np.exp2((semitone - 69.0) / 12.0)
+        harmonic_count = int(np.floor(7900.0 / fundamental))
+        if harmonic_count < 1:
+            continue
+
+        partials = np.arange(1, harmonic_count + 1, dtype=np.float64)
+        harmonic_frequencies = fundamental * partials
+
+        vowel_blend = smooth(local / 0.16)
+        formant1 = note[3] + (note[5] - note[3]) * vowel_blend
+        formant2 = note[4] + (note[6] - note[4]) * vowel_blend
+        formant3 = note[7]
+
+        formant_envelope = np.full_like(harmonic_frequencies, 0.16)
+        formant_envelope += 1.90 * np.exp(
+            -0.5 * ((harmonic_frequencies - formant1) / (85.0 + 0.035 * formant1)) ** 2
+        )
+        formant_envelope += 1.15 * np.exp(
+            -0.5 * ((harmonic_frequencies - formant2) / (110.0 + 0.030 * formant2)) ** 2
+        )
+        formant_envelope += 0.55 * np.exp(
+            -0.5 * ((harmonic_frequencies - formant3) / 190.0) ** 2
+        )
+        formant_envelope += 0.42 * np.exp(
+            -0.5 * ((harmonic_frequencies - 3000.0) / 520.0) ** 2
+        )
+
+        amplitudes = 24.0 * formant_envelope / np.power(partials, 1.12)
+        amplitudes /= 1.0 + np.power(harmonic_frequencies / 7600.0, 4.0)
+        amplitudes *= 0.975 + 0.025 * np.sin(0.73 * partials + 1.7 * time)
+
+        widths = 19.0 + 0.0055 * harmonic_frequencies
+        distance = (
+            frequencies[:, np.newaxis] - harmonic_frequencies[np.newaxis, :]
+        ) / widths[np.newaxis, :]
+
+        spectrum = np.sum(
+            amplitudes[np.newaxis, :] * np.exp(-0.5 * distance * distance),
+            axis=1
+        )
+
+        consonant = note[8]
+        if consonant > 0 and local < 0.065:
+            if consonant == 1:
+                consonant_duration = 0.058
+                consonant_level = 0.75
+                band = np.exp(-0.5 * ((frequencies - 650.0) / 520.0) ** 2)
+            elif consonant == 2:
+                consonant_duration = 0.058
+                consonant_level = 1.55
+                band = np.exp(-0.5 * ((frequencies - 4300.0) / 1900.0) ** 2)
+            else:
+                consonant_duration = 0.027
+                consonant_level = 2.30
+                band = 0.15 + np.exp(
+                    -0.5 * ((frequencies - 2100.0) / 1350.0) ** 2
+                )
+
+            consonant_envelope = smooth(local / 0.004)
+            consonant_envelope *= 1.0 - smooth(local / consonant_duration)
+            texture = 0.55 + 0.45 * np.sin(
+                0.013 * frequencies + 41.7 * time + active * 1.73
+            ) * np.cos(0.029 * frequencies - 23.1 * time + active * 0.61)
+            spectrum += (
+                consonant_level
+                * consonant_envelope
+                * band
+                * texture
+            )
+
+        tremolo = 1.0 + 0.028 * np.sin(2.0 * np.pi * 5.2 * time + 0.8)
+        work[:, frame] = spectrum * envelope * tremolo
+
+    decibels = 20.0 * np.log10(np.maximum(work, 1.0e-8) / 100.0)
+    grid[:, :] = np.where(
+        np.isfinite(decibels),
+        np.clip(decibels, -80.0, 0.0),
+        -80.0
+    )
+    return grid

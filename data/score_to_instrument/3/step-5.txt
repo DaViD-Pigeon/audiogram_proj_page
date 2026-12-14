@@ -1,0 +1,163 @@
+def draw():
+    spec = np.full((513, 1390), -80.0)
+    power = np.zeros((513, 1390), dtype=np.float64)
+    times = np.arange(1390, dtype=np.float64) * (64.0 / 16000.0)
+    bin_width = 16000.0 / 1024.0
+    half_window = 0.0125
+    window_length = 0.025
+
+    def edge_envelope(q):
+        q = np.clip(q, 0.0, 1.0)
+        f = (
+            q
+            - (2.0 / (3.0 * np.pi)) * np.sin(2.0 * np.pi * q)
+            + (1.0 / (12.0 * np.pi)) * np.sin(4.0 * np.pi * q)
+        )
+        return np.sqrt(np.clip(f, 0.0, 1.0))
+
+    score = (
+        (67, 0.025, 1.058, "clarinet"),
+        (79, 0.066, 0.759, "flute"),
+        (72, 0.078, 0.791, "oboe"),
+        (60, 0.095, 0.810, "bassoon"),
+        (76, 0.107, 0.738, "flute"),
+        (76, 0.738, 1.109, "flute"),
+        (79, 0.759, 1.128, "flute"),
+        (72, 0.790, 1.143, "oboe"),
+        (60, 0.810, 1.156, "bassoon"),
+        (64, 1.064, 1.261, "clarinet"),
+        (76, 1.110, 1.487, "flute"),
+        (79, 1.128, 1.544, "flute"),
+        (72, 1.143, 1.541, "oboe"),
+        (60, 1.155, 1.516, "bassoon"),
+        (64, 1.262, 1.503, "clarinet"),
+        (76, 1.486, 2.870, "flute"),
+        (64, 1.502, 2.841, "clarinet"),
+        (60, 1.517, 2.858, "bassoon"),
+        (72, 1.541, 2.817, "oboe"),
+        (79, 1.544, 2.919, "flute"),
+        (64, 2.841, 3.589, "clarinet"),
+        (72, 2.847, 3.509, "oboe"),
+        (60, 2.858, 3.654, "bassoon"),
+        (76, 2.870, 3.718, "flute"),
+        (79, 2.919, 3.485, "flute"),
+        (72, 3.532, 4.618, "oboe"),
+        (55, 4.269, 5.556, "bassoon"),
+        (62, 4.304, 5.531, "clarinet"),
+        (74, 4.629, 4.879, "oboe"),
+        (70, 4.902, 5.192, "oboe"),
+        (69, 5.191, 5.556, "oboe"),
+    )
+
+    for pitch, onset, offset, instrument in score:
+        if instrument == "clarinet":
+            profile = (
+                1.00, 0.045, 0.55, 0.030, 0.36, 0.025, 0.23,
+                0.015, 0.15, 0.010, 0.095, 0.007, 0.060,
+                0.005, 0.035, 0.003, 0.020
+            )
+            base = 23.0
+            attack = 0.008
+            release = 0.035
+            vibrato_depth = 0.0030
+            vibrato_rate = 5.0
+            scoop_depth = 0.0040
+        elif instrument == "flute":
+            profile = (
+                1.00, 0.11, 0.050, 0.025, 0.014,
+                0.008, 0.005, 0.003, 0.002
+            )
+            base = 22.0
+            attack = 0.018
+            release = 0.030
+            vibrato_depth = 0.0045
+            vibrato_rate = 5.3
+            scoop_depth = 0.0030
+        elif instrument == "oboe":
+            profile = (
+                1.00, 0.68, 0.58, 0.48, 0.40, 0.34, 0.29,
+                0.24, 0.20, 0.17, 0.14, 0.11, 0.09, 0.075,
+                0.06, 0.05, 0.04, 0.03
+            )
+            base = 21.0
+            attack = 0.006
+            release = 0.025
+            vibrato_depth = 0.0028
+            vibrato_rate = 5.6
+            scoop_depth = 0.0050
+        else:
+            profile = (
+                1.00, 0.75, 0.62, 0.52, 0.44, 0.37, 0.31,
+                0.26, 0.22, 0.18, 0.15, 0.12, 0.10, 0.080,
+                0.065, 0.050, 0.040, 0.032, 0.025, 0.020
+            )
+            base = 26.0
+            attack = 0.012
+            release = 0.040
+            vibrato_depth = 0.0012
+            vibrato_rate = 4.4
+            scoop_depth = 0.0020
+
+        f0 = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
+        local_time = times - onset
+        positive_time = np.maximum(local_time, 0.0)
+
+        on_q = (times + half_window - onset) / (window_length + attack)
+        off_q = (offset - times + half_window) / (window_length + release)
+        env = edge_envelope(on_q) * edge_envelope(off_q)
+
+        phase = 0.73 * pitch + 1.17 * onset
+        fade = 1.0 - np.exp(-positive_time / 0.12)
+        vibrato = vibrato_depth * fade * np.sin(
+            2.0 * np.pi * vibrato_rate * local_time + phase
+        )
+        scoop = -scoop_depth * np.exp(-positive_time / 0.035)
+        fundamental_bins = (f0 / bin_width) * (1.0 + vibrato + scoop)
+
+        for harmonic, strength in enumerate(profile, 1):
+            harmonic_hz = f0 * harmonic
+            if harmonic_hz >= 7900.0:
+                break
+
+            center = int(np.floor(harmonic_hz / bin_width))
+            lo = max(0, center - 6)
+            hi = min(513, center + 7)
+            bins = np.arange(lo, hi, dtype=np.float64)[:, None]
+            partial_bins = harmonic * fundamental_bins
+            d = bins - partial_bins[None, :]
+            ad = np.abs(d)
+
+            leakage = np.zeros_like(d)
+            near_zero = ad < 1.0e-7
+            leakage[near_zero] = 1.0
+            regular = (ad >= 1.0e-7) & (np.abs(ad - 1.0) > 1.0e-7)
+            dr = d[regular]
+            leakage[regular] = np.abs(
+                np.sin(np.pi * dr)
+                / (np.pi * dr * (1.0 - dr * dr))
+            )
+
+            amplitude = base * strength
+            if instrument == "oboe":
+                amplitude *= 1.0 + 0.50 * np.exp(
+                    -((harmonic_hz - 1500.0) / 550.0) ** 2
+                )
+            elif instrument == "clarinet":
+                amplitude *= 1.0 + 0.22 * np.exp(
+                    -((harmonic_hz - 1400.0) / 500.0) ** 2
+                )
+            elif instrument == "bassoon":
+                amplitude *= 1.0 + 0.12 * np.exp(
+                    -((harmonic_hz - 700.0) / 400.0) ** 2
+                )
+
+            line = amplitude * env[None, :] * leakage
+            power[lo:hi, :] += line * line
+
+    magnitude = np.sqrt(power)
+    spec[:] = np.clip(
+        20.0 * np.log10(np.maximum(magnitude, 0.01) / 100.0),
+        -80.0,
+        0.0,
+    )
+    return spec

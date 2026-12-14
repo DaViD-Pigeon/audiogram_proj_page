@@ -1,0 +1,142 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024.0
+    hop = 64
+    nfr = 1433
+    nbins = 513
+    binhz = sr / nfft
+    grid = np.full((nbins, nfr), -80.0)
+    lin = np.zeros_like(grid)
+
+    notes = [
+        (69, 0.06, 0.762),
+        (67, 0.762, 1.25),
+        (67, 1.25, 1.51),
+        (64, 1.51, 1.76),
+        (65, 1.76, 2.249),
+        (64, 2.249, 2.97),
+        (62, 3.33, 3.844),
+        (65, 3.844, 4.254),
+        (67, 4.254, 4.644),
+        (69, 4.644, 4.905),
+        (62, 4.905, 5.63),
+    ]
+
+    def fw(f):
+        w = 0.9 * np.exp(-(((f - 650.0) / 450.0) ** 2))
+        w = w + 0.6 * np.exp(-(((f - 1750.0) / 520.0) ** 2))
+        w = w + 0.35 * np.exp(-(((f - 2750.0) / 620.0) ** 2))
+        w = w + 0.15 * np.exp(-(((f - 3800.0) / 800.0) ** 2))
+        return w + 0.03
+
+    def envv(t, on, off, atk, rel):
+        if t >= off + rel or t <= on - 0.012:
+            return 0.0
+        e = 1.0
+        if t < on + atk:
+            e = (t - on) / atk
+        if t > off:
+            e2 = 1.0 - (t - off) / rel
+            if e2 < e:
+                e = e2
+        if e < 0.0:
+            e = 0.0
+        if e > 1.0:
+            e = 1.0
+        return e
+
+    def nz(k, t):
+        x = np.sin(k * 12.9898 + t * 78.233) * 43758.5453
+        return x - np.floor(x)
+
+    for idx in range(len(notes)):
+        m = notes[idx][0]
+        on = notes[idx][1]
+        off = notes[idx][2]
+        f0 = 440.0 * np.exp2((m - 69) / 12.0)
+        ph = 0.9 * idx
+        rel = 0.08
+        if idx == len(notes) - 1:
+            rel = 0.05
+        atk = 0.045
+        i0 = int(np.floor((on - 0.02) / 0.004))
+        i1 = int(np.ceil((off + rel) / 0.004))
+        if i0 < 0:
+            i0 = 0
+        if i1 > nfr:
+            i1 = nfr
+        for ti in range(i0, i1):
+            t = ti * 0.004
+            e = envv(t, on, off, atk, rel)
+            if e <= 0.0:
+                continue
+            tn = t - on
+            if tn < 0.0:
+                tn = 0.0
+            vib = 0.26 * np.sin(2.0 * np.pi * 5.3 * tn + ph) * min(1.0, tn / 0.30)
+            f0t = f0 * np.exp2(vib)
+            amp = 95.0 * e
+            for n in range(1, 46):
+                fh = f0t * n
+                if fh > 7900.0:
+                    break
+                kc = fh / binhz
+                a = amp * fw(fh) / (n ** 0.85)
+                sig = 1.0 + 0.13 * n
+                lo = int(np.floor(kc - 2.5 * sig))
+                hi = int(np.ceil(kc + 2.5 * sig))
+                if lo < 1:
+                    lo = 1
+                if hi > nbins - 1:
+                    hi = nbins - 1
+                for k in range(lo, hi + 1):
+                    d = (k - kc) / sig
+                    lin[k, ti] = lin[k, ti] + a * np.exp(-0.5 * d * d)
+            for k in range(6, 420):
+                fbin = k * binhz
+                shp = np.exp(-(((fbin - 2200.0) / 2000.0) ** 2)) * 0.8 + 0.2
+                lin[k, ti] = lin[k, ti] + 3.0 * e * shp * nz(k, ti)
+
+    bursts = [
+        (0.40, 0.11, 11.0, 1300.0, 900.0),
+        (0.762, 0.08, 9.0, 1700.0, 1100.0),
+        (1.25, 0.07, 9.0, 1500.0, 1000.0),
+        (1.51, 0.11, 8.0, 320.0, 220.0),
+        (2.78, 0.15, 15.0, 5600.0, 1900.0),
+        (3.33, 0.06, 11.0, 480.0, 300.0),
+    ]
+    for b in range(len(bursts)):
+        t0b = bursts[b][0]
+        dur = bursts[b][1]
+        lvl = bursts[b][2]
+        fc = bursts[b][3]
+        bw = bursts[b][4]
+        i0 = int(np.floor((t0b - 0.01) / 0.004))
+        i1 = int(np.ceil((t0b + dur) / 0.004))
+        if i0 < 0:
+            i0 = 0
+        if i1 > nfr:
+            i1 = nfr
+        for ti in range(i0, i1):
+            t = ti * 0.004
+            dt = t - t0b
+            if dt < 0.0:
+                continue
+            if dt < 0.02:
+                e = dt / 0.02
+            else:
+                e = 1.0 - (dt - 0.02) / (dur - 0.02)
+                if e < 0.0:
+                    e = 0.0
+            if e <= 0.0:
+                continue
+            for k in range(2, nbins - 1):
+                fbin = k * binhz
+                g = np.exp(-0.5 * (((fbin - fc) / bw) ** 2))
+                base = 0.25 + g
+                lin[k, ti] = lin[k, ti] + lvl * e * base * nz(k + 7, ti)
+
+    lin = np.minimum(lin, 100.0)
+    grid = 20.0 * np.log10(np.maximum(lin, 0.01) / 100.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

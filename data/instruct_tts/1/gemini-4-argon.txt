@@ -1,0 +1,411 @@
+```python
+def draw():
+    T = 1310
+    K = 513
+    freqs = np.linspace(0.0, 8000.0, K)[:, None]
+    t_idx = np.arange(T)[None, :]
+    k_idx = np.arange(K)[:, None]
+
+    # Deterministic Rayleigh-like spectro-temporal speckle for natural noise/frication
+    h1 = np.mod(np.sin(k_idx * 12.9898 + t_idx * 78.233) * 43758.5453, 1.0) - 0.5
+    h2 = np.mod(np.sin(k_idx * 93.9898 + t_idx * 67.345) * 24634.6345, 1.0) - 0.5
+    for _ in range(2):
+        h1 = 0.25 * np.roll(h1, -1, axis=0) + 0.5 * h1 + 0.25 * np.roll(h1, 1, axis=0)
+        h2 = 0.25 * np.roll(h2, -1, axis=0) + 0.5 * h2 + 0.25 * np.roll(h2, 1, axis=0)
+    for _ in range(3):
+        h1 = 0.25 * np.roll(h1, -1, axis=1) + 0.5 * h1 + 0.25 * np.roll(h1, 1, axis=1)
+        h2 = 0.25 * np.roll(h2, -1, axis=1) + 0.5 * h2 + 0.25 * np.roll(h2, 1, axis=1)
+    speckle = np.sqrt(h1 * h1 + h2 * h2)
+    speckle = speckle / (np.mean(speckle) + 1e-8)
+    speckle = 0.35 + 0.65 * np.clip(speckle, 0.0, 2.2)
+
+    # Time-varying acoustic parameter tracks
+    F0 = np.full(T, 112.0)
+    F1 = np.full(T, 500.0)
+    F2 = np.full(T, 1500.0)
+    F3 = np.full(T, 2450.0)
+    F4 = np.full(T, 3450.0)
+
+    B1 = np.full(T, 90.0)
+    B2 = np.full(T, 130.0)
+    B3 = np.full(T, 180.0)
+    B4 = np.full(T, 260.0)
+
+    A1 = np.zeros(T)
+    A2 = np.zeros(T)
+    A3 = np.zeros(T)
+    A4 = np.zeros(T)
+    A_voice = np.zeros(T)
+    A_asp = np.zeros(T)
+    A_fric = np.zeros(T)
+
+    F_fric1 = np.full(T, 2500.0)
+    BW_fric1 = np.full(T, 800.0)
+    G_fric1 = np.zeros(T)
+    F_fric2 = np.full(T, 4500.0)
+    BW_fric2 = np.full(T, 1200.0)
+    G_fric2 = np.zeros(T)
+    F_hp_fric = np.full(T, 1000.0)
+
+    A_nasal = np.zeros(T)
+    F_zero = np.full(T, 1250.0)
+
+    def ramp(n, s, e):
+        if n <= 1:
+            return np.full(max(n, 0), e)
+        return np.linspace(s, e, n)
+
+    def env_shape(n, kind="vowel"):
+        if n <= 0:
+            return np.zeros(0)
+        x = np.linspace(0.0, 1.0, n)
+        if kind == "vowel":
+            return np.minimum(1.0, x / 0.12) * np.minimum(1.0, (1.0 - x) / 0.12)
+        if kind == "vowel_open_left":
+            return np.minimum(1.0, (1.0 - x) / 0.14)
+        if kind == "vowel_open_right":
+            return np.minimum(1.0, x / 0.14)
+        if kind == "vowel_mid":
+            return np.ones(n)
+        if kind == "fade_out":
+            return np.minimum(1.0, x / 0.12) * np.clip((1.0 - x) ** 1.35, 0.0, 1.0)
+        if kind == "burst":
+            return np.exp(-x * 3.2)
+        if kind == "sibilant":
+            return np.sin(np.pi * x) ** 0.55
+        if kind == "cons":
+            return np.minimum(1.0, x / 0.18) * np.minimum(1.0, (1.0 - x) / 0.18)
+        return np.ones(n)
+
+    def set_seg(
+        t0, t1,
+        f0=(112, 112),
+        f1=(500, 500), f2=(1500, 1500), f3=(2450, 2450), f4=(3450, 3450),
+        b1=90, b2=130, b3=180, b4=260,
+        a_form=(1.0, 0.65, 0.35, 0.16),
+        voice=0.0, v_env="vowel",
+        asp=0.0, asp_env="cons",
+        fric=0.0, fric_env="cons",
+        ff1=2500.0, bwf1=800.0, gf1=0.5,
+        ff2=4500.0, bwf2=1200.0, gf2=0.5,
+        f_hp=1000.0,
+        nasal=0.0, fz=1250.0
+    ):
+        n = t1 - t0
+        if n <= 0:
+            return
+        F0[t0:t1] = ramp(n, f0[0], f0[1])
+        F1[t0:t1] = ramp(n, f1[0], f1[1])
+        F2[t0:t1] = ramp(n, f2[0], f2[1])
+        F3[t0:t1] = ramp(n, f3[0], f3[1])
+        F4[t0:t1] = ramp(n, f4[0], f4[1])
+        B1[t0:t1] = b1
+        B2[t0:t1] = b2
+        B3[t0:t1] = b3
+        B4[t0:t1] = b4
+        A1[t0:t1] = a_form[0]
+        A2[t0:t1] = a_form[1]
+        A3[t0:t1] = a_form[2]
+        A4[t0:t1] = a_form[3]
+        A_voice[t0:t1] = voice * env_shape(n, v_env)
+        A_asp[t0:t1] = asp * env_shape(n, asp_env)
+        A_fric[t0:t1] = fric * env_shape(n, fric_env)
+        F_fric1[t0:t1] = ff1
+        BW_fric1[t0:t1] = bwf1
+        G_fric1[t0:t1] = gf1
+        F_fric2[t0:t1] = ff2
+        BW_fric2[t0:t1] = bwf2
+        G_fric2[t0:t1] = gf2
+        F_hp_fric[t0:t1] = f_hp
+        A_nasal[t0:t1] = nasal
+        F_zero[t0:t1] = fz
+
+    # --- 1. "and" (/ae n d/) ---
+    set_seg(30, 56, f0=(110, 116), f1=(630, 560), f2=(1680, 1620), f3=(2420, 2460),
+            a_form=(1.0, 0.72, 0.36, 0.16), voice=42.0, v_env="vowel_open_right", asp=1.8)
+    set_seg(56, 74, f0=(116, 114), f1=(270, 260), f2=(1580, 1650), f3=(2460, 2500),
+            b1=70, b2=190, b3=220, a_form=(1.0, 0.25, 0.18, 0.08),
+            voice=28.0, v_env="vowel_mid", nasal=0.68, fz=1200.0)
+    set_seg(74, 81, f0=(114, 110), f1=(220, 220), f2=(1650, 1600), f3=(2500, 2450),
+            b1=65, a_form=(1.0, 0.08, 0.04, 0.02), voice=9.0, v_env="vowel_mid")
+    set_seg(81, 85, f0=(110, 110), f1=(300, 320), f2=(1600, 1300), f3=(2450, 2300),
+            voice=4.0, fric=10.0, fric_env="burst",
+            ff1=1700, bwf1=700, gf1=0.35, ff2=3600, bwf2=1100, gf2=0.8, f_hp=1500)
+
+    # --- 2. "pull" (/p uh l/) ---
+    set_seg(85, 99, f0=(114, 120), f1=(320, 360), f2=(1100, 920), f3=(2250, 2200), voice=0.0)
+    set_seg(99, 111, f0=(122, 126), f1=(360, 420), f2=(920, 980), f3=(2200, 2260),
+            a_form=(0.4, 0.75, 0.42, 0.20), asp=14.0, asp_env="cons",
+            fric=15.0, fric_env="burst",
+            ff1=750, bwf1=550, gf1=0.85, ff2=1650, bwf2=900, gf2=0.55, f_hp=300)
+    set_seg(111, 133, f0=(126, 122), f1=(420, 440), f2=(980, 1010), f3=(2260, 2340),
+            a_form=(1.0, 0.58, 0.28, 0.14), voice=48.0, v_env="vowel_open_right")
+    set_seg(133, 152, f0=(122, 115), f1=(430, 400), f2=(920, 860), f3=(2420, 2580),
+            b2=160, a_form=(1.0, 0.42, 0.30, 0.12),
+            voice=34.0, v_env="vowel_mid", nasal=0.45, fz=1650.0)
+
+    # --- 3. "your" (/y ao r/) ---
+    set_seg(152, 168, f0=(115, 118), f1=(310, 430), f2=(2080, 1150), f3=(2700, 2250),
+            a_form=(0.95, 0.72, 0.38, 0.16), voice=38.0, v_env="vowel_mid")
+    set_seg(168, 188, f0=(118, 114), f1=(450, 470), f2=(1050, 960), f3=(2180, 1820),
+            a_form=(1.0, 0.62, 0.32, 0.14), voice=44.0, v_env="vowel_mid")
+    set_seg(188, 208, f0=(114, 110), f1=(460, 420), f2=(1020, 1200), f3=(1750, 1620),
+            b3=140, a_form=(0.95, 0.65, 0.52, 0.15), voice=36.0, v_env="vowel_open_left")
+
+    # --- 4. "polka-dotted" (/p ow l k ax d aa dx ih d/) ---
+    set_seg(208, 223, f0=(112, 124), f1=(350, 400), f2=(1050, 900), f3=(2100, 2220), voice=0.0)
+    set_seg(223, 235, f0=(126, 132), f1=(400, 460), f2=(900, 960), f3=(2220, 2300),
+            a_form=(0.4, 0.75, 0.40, 0.18), asp=15.0, asp_env="cons",
+            fric=16.0, fric_env="burst",
+            ff1=720, bwf1=500, gf1=0.85, ff2=1600, bwf2=850, gf2=0.55, f_hp=300)
+    set_seg(235, 260, f0=(132, 124), f1=(470, 410), f2=(960, 840), f3=(2300, 2440),
+            a_form=(1.0, 0.62, 0.28, 0.14), voice=52.0, v_env="vowel_open_right")
+    set_seg(260, 274, f0=(124, 118), f1=(410, 390), f2=(850, 920), f3=(2480, 2560),
+            a_form=(0.95, 0.38, 0.26, 0.10), voice=30.0, v_env="vowel_open_left",
+            nasal=0.45, fz=1650.0)
+    set_seg(274, 288, f0=(118, 116), f1=(320, 360), f2=(1200, 1380), f3=(2200, 2120), voice=0.0)
+    set_seg(288, 300, f0=(116, 116), f1=(360, 460), f2=(1380, 1400), f3=(2120, 2320),
+            a_form=(0.4, 0.80, 0.45, 0.20), asp=13.0, asp_env="cons",
+            fric=16.0, fric_env="burst",
+            ff1=1420, bwf1=380, gf1=0.95, ff2=2450, bwf2=600, gf2=0.55, f_hp=900)
+    set_seg(300, 318, f0=(116, 114), f1=(480, 460), f2=(1400, 1580), f3=(2340, 2460),
+            a_form=(1.0, 0.62, 0.32, 0.14), voice=36.0, v_env="vowel")
+    set_seg(318, 331, f0=(114, 116), f1=(220, 220), f2=(1650, 1700), f3=(2480, 2520),
+            b1=65, a_form=(1.0, 0.10, 0.05, 0.02), voice=10.0, v_env="vowel_mid")
+    set_seg(331, 338, f0=(116, 120), f1=(320, 520), f2=(1700, 1420), f3=(2520, 2460),
+            a_form=(0.75, 0.70, 0.40, 0.20), voice=18.0, v_env="vowel_open_right",
+            fric=15.0, fric_env="burst",
+            ff1=1750, bwf1=600, gf1=0.40, ff2=3800, bwf2=1100, gf2=0.85, f_hp=1800)
+    set_seg(338, 372, f0=(120, 125), f1=(640, 710), f2=(1320, 1180), f3=(2440, 2450),
+            a_form=(1.0, 0.72, 0.34, 0.16), voice=52.0, v_env="vowel")
+    set_seg(372, 383, f0=(122, 116), f1=(250, 250), f2=(1550, 1720), f3=(2460, 2520),
+            b1=70, a_form=(1.0, 0.08, 0.04, 0.02), voice=6.0, v_env="vowel_mid")
+    set_seg(383, 390, f0=(116, 114), f1=(330, 400), f2=(1750, 1820), f3=(2520, 2540),
+            a_form=(0.65, 0.72, 0.42, 0.20), voice=14.0, v_env="vowel_open_right",
+            asp=7.0, fric=14.0, fric_env="burst",
+            ff1=1800, bwf1=600, gf1=0.35, ff2=3900, bwf2=1100, gf2=0.85, f_hp=2000)
+    set_seg(390, 410, f0=(114, 110), f1=(410, 390), f2=(1820, 1760), f3=(2540, 2520),
+            a_form=(1.0, 0.68, 0.35, 0.15), voice=36.0, v_env="vowel")
+    set_seg(410, 420, f0=(110, 108), f1=(220, 220), f2=(1700, 1680), f3=(2500, 2480),
+            b1=65, a_form=(1.0, 0.08, 0.04, 0.02), voice=9.0, v_env="vowel_mid")
+    set_seg(420, 426, f0=(108, 108), f1=(290, 320), f2=(1680, 1800), f3=(2480, 2550),
+            voice=5.0, fric=11.0, fric_env="burst",
+            ff1=1800, bwf1=650, gf1=0.35, ff2=3700, bwf2=1100, gf2=0.80, f_hp=1800)
+
+    # --- 5. "keister" (/k iy s t er/) ---
+    set_seg(426, 442, f0=(112, 124), f1=(280, 280), f2=(2100, 2280), f3=(2700, 2820), voice=0.0)
+    set_seg(442, 458, f0=(126, 134), f1=(280, 285), f2=(2280, 2260), f3=(2820, 2860),
+            a_form=(0.35, 0.85, 0.58, 0.28), asp=16.0, asp_env="cons",
+            fric=18.0, fric_env="burst",
+            ff1=2350, bwf1=380, gf1=0.95, ff2=3100, bwf2=550, gf2=0.75, f_hp=1500)
+    set_seg(458, 496, f0=(134, 128), f1=(285, 300), f2=(2260, 2120), f3=(2860, 2740),
+            b1=75, b2=120, a_form=(1.0, 0.78, 0.52, 0.24), voice=52.0, v_env="vowel")
+    set_seg(496, 524, f0=(126, 120), f1=(310, 320), f2=(1850, 1780), f3=(2620, 2550),
+            voice=0.0, fric=21.0, fric_env="sibilant",
+            ff1=4850, bwf1=850, gf1=0.90, ff2=6300, bwf2=1100, gf2=0.85, f_hp=3700)
+    set_seg(524, 536, f0=(120, 118), f1=(310, 340), f2=(1750, 1680), f3=(2500, 2200), voice=0.0)
+    set_seg(536, 543, f0=(118, 116), f1=(350, 420), f2=(1680, 1450), f3=(2200, 1850),
+            a_form=(0.55, 0.70, 0.45, 0.20), voice=10.0, v_env="vowel_open_right",
+            asp=8.0, fric=16.0, fric_env="burst",
+            ff1=1750, bwf1=600, gf1=0.35, ff2=3950, bwf2=1050, gf2=0.90, f_hp=2000)
+    set_seg(543, 574, f0=(116, 112), f1=(440, 450), f2=(1380, 1280), f3=(1750, 1630),
+            b3=135, a_form=(1.0, 0.68, 0.54, 0.16), voice=42.0, v_env="vowel")
+
+    # --- 6. "out" (/aw t/) ---
+    set_seg(574, 595, f0=(114, 120), f1=(620, 700), f2=(1320, 1240), f3=(2300, 2420),
+            a_form=(1.0, 0.72, 0.34, 0.15), voice=48.0, v_env="vowel_open_right")
+    set_seg(595, 614, f0=(120, 114), f1=(680, 420), f2=(1200, 960), f3=(2420, 2380),
+            a_form=(1.0, 0.62, 0.30, 0.14), voice=42.0, v_env="vowel_open_left")
+    set_seg(614, 626, f0=(114, 110), f1=(300, 300), f2=(1400, 1680), f3=(2400, 2480), voice=0.0)
+    set_seg(626, 632, f0=(110, 110), f1=(340, 440), f2=(1680, 1480), f3=(2480, 2420),
+            a_form=(0.5, 0.65, 0.35, 0.18), asp=7.0, fric=14.0, fric_env="burst",
+            ff1=1750, bwf1=600, gf1=0.35, ff2=3900, bwf2=1100, gf2=0.85, f_hp=2000)
+
+    # --- 7. "of" (/ah v/) ---
+    set_seg(632, 650, f0=(110, 108), f1=(520, 500), f2=(1380, 1180), f3=(2400, 2360),
+            a_form=(1.0, 0.62, 0.30, 0.14), voice=36.0, v_env="vowel")
+    set_seg(650, 666, f0=(108, 106), f1=(310, 300), f2=(1120, 1280), f3=(2340, 2380),
+            b1=80, a_form=(1.0, 0.28, 0.15, 0.08), voice=18.0, v_env="cons",
+            fric=7.5, fric_env="cons",
+            ff1=1900, bwf1=900, gf1=0.60, ff2=4200, bwf2=1600, gf2=0.55, f_hp=1200)
+
+    # --- 8. "the" (/dh ax/) ---
+    set_seg(666, 678, f0=(106, 106), f1=(290, 340), f2=(1450, 1520), f3=(2420, 2440),
+            b1=75, a_form=(1.0, 0.32, 0.18, 0.08), voice=18.0, v_env="cons",
+            fric=6.5, fric_env="cons",
+            ff1=2400, bwf1=900, gf1=0.50, ff2=4500, bwf2=1400, gf2=0.50, f_hp=1500)
+    set_seg(678, 698, f0=(106, 104), f1=(470, 490), f2=(1480, 1320), f3=(2440, 2380),
+            a_form=(1.0, 0.62, 0.30, 0.14), voice=34.0, v_env="vowel")
+
+    # --- 9. "fire." (/f ay er/) ---
+    set_seg(698, 724, f0=(106, 114), f1=(380, 500), f2=(1200, 1180), f3=(2350, 2380),
+            voice=0.0, asp=3.5, fric=12.5, fric_env="cons",
+            ff1=1950, bwf1=950, gf1=0.65, ff2=4300, bwf2=1800, gf2=0.65, f_hp=1200)
+    set_seg(724, 750, f0=(116, 122), f1=(580, 720), f2=(1180, 1280), f3=(2380, 2440),
+            a_form=(1.0, 0.72, 0.34, 0.16), voice=50.0, v_env="vowel_open_right")
+    set_seg(750, 774, f0=(122, 112), f1=(700, 420), f2=(1300, 1920), f3=(2440, 2520),
+            a_form=(1.0, 0.74, 0.38, 0.16), voice=46.0, v_env="vowel_mid")
+    set_seg(774, 814, f0=(112, 88), f1=(420, 450), f2=(1880, 1260), f3=(2420, 1620),
+            b3=135, a_form=(1.0, 0.65, 0.52, 0.15), voice=40.0, v_env="fade_out")
+
+    # --- 814..874: Sentence pause (.) ---
+
+    # --- 10. "You..." (/y uw/) ---
+    set_seg(874, 896, f0=(108, 124), f1=(275, 300), f2=(2180, 1850), f3=(2800, 2480),
+            a_form=(0.95, 0.78, 0.46, 0.20), voice=44.0, v_env="vowel_open_right")
+    set_seg(896, 956, f0=(124, 104), f1=(305, 320), f2=(1800, 940), f3=(2440, 2260),
+            a_form=(1.0, 0.58, 0.28, 0.14), voice=48.0, v_env="fade_out")
+
+    # --- 956..1016: Ellipsis pause (...) ---
+
+    # --- 11. "need" (/n iy d/) ---
+    set_seg(1016, 1038, f0=(112, 122), f1=(265, 265), f2=(1650, 1950), f3=(2480, 2680),
+            b1=70, b2=190, a_form=(1.0, 0.26, 0.18, 0.08),
+            voice=30.0, v_env="vowel_open_right", nasal=0.68, fz=1200.0)
+    set_seg(1038, 1076, f0=(124, 132), f1=(285, 300), f2=(2220, 2140), f3=(2820, 2740),
+            b1=75, b2=120, a_form=(1.0, 0.78, 0.52, 0.24), voice=52.0, v_env="vowel")
+    set_seg(1076, 1086, f0=(126, 116), f1=(220, 220), f2=(1850, 1720), f3=(2600, 2520),
+            b1=65, a_form=(1.0, 0.10, 0.05, 0.02), voice=11.0, v_env="vowel_mid")
+    set_seg(1086, 1092, f0=(116, 112), f1=(300, 420), f2=(1720, 1580), f3=(2520, 2440),
+            a_form=(0.7, 0.65, 0.35, 0.16), voice=16.0, v_env="vowel_open_right",
+            fric=13.0, fric_env="burst",
+            ff1=1750, bwf1=600, gf1=0.35, ff2=3800, bwf2=1100, gf2=0.80, f_hp=1800)
+
+    # --- 12. "a" (/ax/) ---
+    set_seg(1092, 1114, f0=(112, 108), f1=(480, 460), f2=(1520, 1220), f3=(2420, 2340),
+            a_form=(1.0, 0.62, 0.30, 0.14), voice=36.0, v_env="vowel")
+
+    # --- 13. "partner." (/p aa r t n er/) ---
+    set_seg(1114, 1130, f0=(108, 118), f1=(340, 420), f2=(1100, 1020), f3=(2250, 2300), voice=0.0)
+    set_seg(1130, 1144, f0=(120, 124), f1=(440, 580), f2=(1020, 1100), f3=(2300, 2340),
+            a_form=(0.4, 0.78, 0.42, 0.20), asp=15.0, asp_env="cons",
+            fric=16.0, fric_env="burst",
+            ff1=750, bwf1=550, gf1=0.85, ff2=1650, bwf2=900, gf2=0.55, f_hp=300)
+    set_seg(1144, 1174, f0=(124, 118), f1=(640, 710), f2=(1100, 1150), f3=(2340, 2150),
+            a_form=(1.0, 0.72, 0.34, 0.16), voice=52.0, v_env="vowel_open_right")
+    set_seg(1174, 1198, f0=(118, 112), f1=(660, 460), f2=(1160, 1280), f3=(2050, 1630),
+            b3=135, a_form=(1.0, 0.68, 0.54, 0.16), voice=44.0, v_env="vowel_open_left")
+    set_seg(1198, 1210, f0=(112, 108), f1=(300, 300), f2=(1400, 1620), f3=(1800, 2350), voice=0.0)
+    set_seg(1210, 1216, f0=(108, 106), f1=(300, 280), f2=(1620, 1600), f3=(2350, 2440),
+            a_form=(0.5, 0.5, 0.3, 0.15), asp=6.0, fric=14.0, fric_env="burst",
+            ff1=1750, bwf1=600, gf1=0.35, ff2=3850, bwf2=1100, gf2=0.85, f_hp=1900)
+    set_seg(1216, 1234, f0=(106, 102), f1=(265, 275), f2=(1580, 1480), f3=(2440, 2150),
+            b1=70, b2=190, a_form=(1.0, 0.25, 0.18, 0.08),
+            voice=28.0, v_env="vowel_mid", nasal=0.68, fz=1200.0)
+    set_seg(1234, 1274, f0=(102, 85), f1=(420, 450), f2=(1420, 1250), f3=(1950, 1620),
+            b3=135, a_form=(1.0, 0.66, 0.54, 0.15), voice=40.0, v_env="fade_out")
+
+    # Smooth continuous articulatory tracks (formants and pitch)
+    ker_f = np.exp(-0.5 * (np.arange(-5, 6) / 2.0) ** 2)
+    ker_f /= np.sum(ker_f)
+    for arr in (F0, F1, F2, F3, F4, B1, B2, B3, B4):
+        pad = np.pad(arr, 5, mode="edge")
+        arr[:] = np.convolve(pad, ker_f, mode="valid")
+
+    # Add subtle natural male micro-vibrato on F0
+    t_sec = np.arange(T) * 0.004
+    F0 = F0 + 0.75 * np.sin(2.0 * np.pi * 5.1 * t_sec)
+
+    # Slight smoothing on amplitude envelopes (~1 frame) to prevent click artifacts
+    for arr in (A_voice, A_asp, A_fric, A1, A2, A3, A4, A_nasal):
+        pad = np.pad(arr, 1, mode="edge")
+        arr[:] = 0.2 * pad[:-2] + 0.6 * pad[1:-1] + 0.2 * pad[2:]
+
+    # --- Synthesize 2D Spectrogram ---
+    f0_2d = F0[None, :]
+    theta = 2.0 * np.pi * np.cumsum(F0 * 0.004)[None, :]
+
+    # Exact 400-sample Hann window harmonic comb with glottal pulse phase coherence
+    u = freqs / f0_2d
+    n1 = np.maximum(1.0, np.floor(u))
+    n2 = n1 + 1.0
+    x1 = np.minimum(2.0, np.abs(freqs - n1 * f0_2d) / 38.0)
+    x2 = np.minimum(2.0, np.abs(freqs - n2 * f0_2d) / 38.0)
+    w1 = np.cos(0.25 * np.pi * x1) ** 2
+    w2 = np.cos(0.25 * np.pi * x2) ** 2
+
+    coh_mod = np.cos(theta)
+    comb = np.sqrt(np.maximum(0.0, w1 * w1 + w2 * w2 + 2.0 * 0.62 * w1 * w2 * coh_mod))
+    comb = comb + 0.05 * speckle * np.clip((freqs - 1200.0) / 3000.0, 0.0, 1.0)
+
+    # High-pass below 0.72 * F0 to keep sub-F0 bins clean
+    hp_f0 = (freqs / (0.72 * f0_2d)) ** 4
+    hp_f0 = hp_f0 / (1.0 + hp_f0)
+
+    # Vocal tract formant resonances
+    g1 = 0.5 * B1[None, :]
+    g2 = 0.5 * B2[None, :]
+    g3 = 0.5 * B3[None, :]
+    g4 = 0.5 * B4[None, :]
+
+    f1_2d = F1[None, :]
+    f2_2d = F2[None, :]
+    f3_2d = F3[None, :]
+    f4_2d = F4[None, :]
+
+    r1 = (g1 * g1 / ((freqs - f1_2d) ** 2 + g1 * g1)) ** 0.65
+    r2 = (g2 * g2 / ((freqs - f2_2d) ** 2 + g2 * g2)) ** 0.65
+    r3 = (g3 * g3 / ((freqs - f3_2d) ** 2 + g3 * g3)) ** 0.65
+    r4 = (g4 * g4 / ((freqs - f4_2d) ** 2 + g4 * g4)) ** 0.65
+    r5 = (200.0 ** 2 / ((freqs - 4350.0) ** 2 + 200.0 ** 2)) ** 0.65
+
+    vt_env = (
+        A1[None, :] * r1
+        + A2[None, :] * r2
+        + A3[None, :] * r3
+        + A4[None, :] * r4
+        + 0.05 * A3[None, :] * r5
+    )
+
+    # Cascade formant proximity boost (F1-F2 for back vowels, F2-F3 for /r/ and /iy/)
+    prox12 = np.exp(-((f2_2d - f1_2d) / 550.0) ** 2)
+    prox23 = np.exp(-((f3_2d - f2_2d) / 550.0) ** 2)
+    vt_env = vt_env * (1.0 + 0.28 * prox12 * (r1 + r2) + 0.32 * prox23 * (r2 + r3))
+
+    # Nasal and lateral anti-formant spectral notch
+    fz_2d = F_zero[None, :]
+    notch = 1.0 - A_nasal[None, :] * (220.0 ** 2 / ((freqs - fz_2d) ** 2 + 220.0 ** 2))
+    vt_env = vt_env * notch
+
+    # Male glottal spectral tilt
+    tilt = 1.0 / (np.sqrt(1.0 + (freqs / 1900.0) ** 2) * (1.0 + (freqs / 5200.0) ** 3))
+
+    voiced_mag = A_voice[None, :] * comb * vt_env * tilt * hp_f0
+
+    # Aspiration noise (excited through F2, F3, F4 with F1 cutback)
+    ga1 = g1 + 40.0
+    ga2 = g2 + 45.0
+    ga3 = g3 + 55.0
+    ga4 = g4 + 70.0
+    ra1 = (ga1 * ga1 / ((freqs - f1_2d) ** 2 + ga1 * ga1)) ** 0.65
+    ra2 = (ga2 * ga2 / ((freqs - f2_2d) ** 2 + ga2 * ga2)) ** 0.65
+    ra3 = (ga3 * ga3 / ((freqs - f3_2d) ** 2 + ga3 * ga3)) ** 0.65
+    ra4 = (ga4 * ga4 / ((freqs - f4_2d) ** 2 + ga4 * ga4)) ** 0.65
+    asp_env = (
+        0.12 * A1[None, :] * ra1
+        + 0.95 * A2[None, :] * ra2
+        + 1.05 * A3[None, :] * ra3
+        + 0.75 * A4[None, :] * ra4
+    )
+    hp_asp = (freqs / 350.0) ** 2 / (1.0 + (freqs / 350.0) ** 2)
+    asp_mag = A_asp[None, :] * asp_env * speckle * hp_asp / (1.0 + (freqs / 5500.0) ** 3)
+
+    # Frication and burst noise
+    ff1_2d = F_fric1[None, :]
+    bwf1_2d = 0.5 * BW_fric1[None, :]
+    ff2_2d = F_fric2[None, :]
+    bwf2_2d = 0.5 * BW_fric2[None, :]
+
+    rf1 = (bwf1_2d ** 2 / ((freqs - ff1_2d) ** 2 + bwf1_2d ** 2)) ** 0.65
+    rf2 = (bwf2_2d ** 2 / ((freqs - ff2_2d) ** 2 + bwf2_2d ** 2)) ** 0.65
+    fric_shape = G_fric1[None, :] * rf1 + G_fric2[None, :] * rf2
+    hp_fr = (freqs / F_hp_fric[None, :]) ** 3
+    hp_fr = hp_fr / (1.0 + hp_fr)
+    fric_mag = A_fric[None, :] * fric_shape * hp_fr * speckle / (1.0 + (freqs / 7400.0) ** 4)
+
+    # Combine sources in energy domain and convert to dB relative to 100
+    total_mag = np.sqrt(voiced_mag ** 2 + (asp_mag + fric_mag) ** 2)
+    spec_db = 20.0 * np.log10(np.maximum(total_mag, 1e-4) / 100.0)
+    spec_db = np.clip(spec_db, -80.0, 0.0)
+    return spec_db.astype(np.float32)
+```

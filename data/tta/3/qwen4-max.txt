@@ -1,0 +1,89 @@
+```python
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    hop = 64
+    F = 513
+    T = 1210
+
+    f = np.arange(F, dtype=np.float64) * (sr / nfft)
+    fs = np.maximum(f, 12.0)
+    t = (np.arange(T, dtype=np.float64) * hop + 200.0) / sr
+
+    # ---- broadband shape of a running tap: low gurgle + wide hiss ----
+    fc = np.array([0.0, 30.0, 80.0, 160.0, 300.0, 600.0, 1000.0, 1800.0,
+                   2800.0, 4000.0, 5200.0, 6300.0, 7200.0, 8000.0])
+    dc = np.array([-78.0, -62.0, -50.0, -44.5, -41.5, -38.5, -36.0, -34.0,
+                   -33.0, -33.8, -36.5, -42.0, -50.0, -62.0])
+    base = np.interp(f, fc, dc)
+    base[0] = -80.0
+
+    def hash01(n):
+        x = np.sin(np.asarray(n, dtype=np.float64) * 12.9898 + 78.233) * 43758.5453
+        return x - np.floor(x)
+
+    # ---- noise speckle (Rayleigh magnitudes, no random state) ----
+    ii = np.arange(F * T, dtype=np.float64).reshape(F, T) + 1.0
+    u = np.clip(hash01(ii), 1e-7, 1.0 - 1e-7)
+    ray = np.sqrt(-np.log(u))
+    speck = np.clip(20.0 * np.log10(ray / 0.88623), -15.0, 8.0)
+
+    # ---- flow envelope: fast opening, steady run, quick close + trickle ----
+    ramp = np.clip((t - 0.32) / 0.06, 0.0, 1.0) ** 0.55
+    rel = np.clip((t - 4.00) / 0.14, 0.0, 1.0)
+    main = ramp * (1.0 - rel) ** 1.3
+    main = main * (1.0 + 0.18 * np.exp(-((t - 0.42) / 0.09) ** 2))
+    tail = np.where(t > 4.14, 0.10 * np.exp(-np.maximum(t - 4.14, 0.0) / 0.035), 0.0)
+    env = np.maximum(main, tail)
+    envdb = 20.0 * np.log10(np.maximum(env, 1e-8))
+
+    # ---- burbling / turbulence modulation ----
+    w_low = 1.0 / (1.0 + (f / 650.0) ** 2)
+    w_high = 1.0 - w_low
+    b_low = 3.0 * (0.50 * np.sin(2 * np.pi * 2.3 * t) +
+                   0.35 * np.sin(2 * np.pi * 4.1 * t + 0.7) +
+                   0.25 * np.sin(2 * np.pi * 7.7 * t + 2.1))
+    b_high = 1.7 * (0.50 * np.sin(2 * np.pi * 3.7 * t + 1.3) +
+                    0.40 * np.sin(2 * np.pi * 6.3 * t) +
+                    0.30 * np.sin(2 * np.pi * 11.1 * t + 0.4))
+    mod = w_low[:, None] * b_low[None, :] + w_high[:, None] * b_high[None, :]
+    mod = mod + 0.8 * np.sin(2 * np.pi * 0.23 * t)[None, :]
+
+    # ---- splashy bursts in the hiss band ----
+    su = hash01(np.arange(T, dtype=np.float64) * 1.37 + 5.0)
+    sm = np.convolve(su, np.ones(5) / 5.0, mode='same')
+    burst = 3.5 * np.clip((sm - 0.52) / 0.22, 0.0, 1.0)
+    hw = (f / 2500.0) ** 2 / (1.0 + (f / 2500.0) ** 2)
+
+    # ---- opening sputter: extra low-band churn ----
+    sput = 4.0 * np.exp(-((t - 0.36) / 0.05) ** 2)
+
+    db = (base[:, None] + envdb[None, :] + mod +
+          burst[None, :] * hw[:, None] +
+          sput[None, :] * w_low[:, None] + speck)
+
+    p = np.power(10.0, db / 10.0)
+
+    # ---- two faint drips after the tap is closed ----
+    for td, pk, f0 in ((4.33, -44.0, 1250.0), (4.52, -48.0, 1750.0)):
+        for j in range(T):
+            dt = t[j] - td
+            if dt < -0.004 or dt > 0.13:
+                continue
+            if dt < 0.0:
+                e = (dt + 0.004) / 0.004
+            else:
+                e = np.exp(-dt / 0.016)
+            cen = f0 * (1.0 + 3.0 * max(dt, 0.0))
+            lg = np.log(fs / cen)
+            tone = pk - 4.343 * (lg / 0.40) ** 2
+            splash = (pk - 13.0) - 4.343 * (np.log(fs / 2500.0) / 1.1) ** 2
+            edb = 20.0 * np.log10(max(e, 1e-8))
+            col = np.maximum(tone, splash) + edb
+            p[:, j] += np.power(10.0, col / 10.0)
+
+    out = 10.0 * np.log10(np.maximum(p, 1e-16))
+    out = np.clip(out, -80.0, 0.0)
+    out = np.nan_to_num(out, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return out.astype(np.float64)
+```

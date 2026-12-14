@@ -1,0 +1,134 @@
+def draw():
+    sr = 16000.0
+    hop = 64.0
+    freqs = np.arange(513, dtype=np.float64) * (sr / 1024.0)
+    frames = 1080
+    mag = np.zeros((513, frames), dtype=np.float64)
+
+    vowels = dict()
+    vowels["eng"] = [500, 1450, 2500]
+    vowels["i"] = [280, 2250, 3000]
+    vowels["en"] = [500, 1600, 2600]
+    vowels["ue"] = [420, 1850, 2600]
+    vowels["e"] = [500, 1500, 2500]
+    vowels["ei"] = [440, 1900, 2700]
+    vowels["iu"] = [350, 1450, 2450]
+    vowels["shen"] = [470, 1500, 2500]
+    vowels["ui"] = [390, 1400, 2450]
+    vowels["u"] = [350, 900, 2300]
+    vowels["ai"] = [650, 1600, 2550]
+    vowels["a"] = [730, 1250, 2500]
+    vowels["ing"] = [350, 2050, 2800]
+
+    syllables = [
+        ("d", "eng", 0.21, 3),
+        ("n", "i", 0.18, 3),
+        ("zh", "en", 0.20, 1),
+        ("j", "ue", 0.19, 2),
+        ("d", "e", 0.13, 0),
+        ("l", "ei", 0.25, 4),
+        ("l", "e", 0.15, 0),
+        ("n", "i", 0.17, 3),
+        ("j", "iu", 0.20, 4),
+        ("sh", "shen", 0.22, 1),
+        ("t", "i", 0.18, 3),
+        ("h", "ui", 0.21, 4),
+        ("ch", "u", 0.20, 1),
+        ("w", "en", 0.20, 4),
+        ("t", "i", 0.18, 2),
+        ("n", "i", 0.17, 3),
+        ("m", "ing", 0.19, 2),
+        ("b", "ai", 0.21, 0),
+        ("m", "a", 0.27, 5)
+    ]
+
+    start = 0.20
+    for idx in range(len(syllables)):
+        consonant, vowel, duration, tone = syllables[idx]
+        end = start + duration
+        first = int(start * sr / hop)
+        last = min(frames, int(end * sr / hop) + 1)
+        form = vowels[vowel]
+        for t in range(first, last):
+            time = t * hop / sr
+            x = (time - start) / duration
+            if x < 0.0 or x > 1.0:
+                continue
+
+            onset = 0.13
+            if consonant in ("sh", "zh", "ch", "j"):
+                onset = 0.28
+            elif consonant in ("t", "d", "b", "h"):
+                onset = 0.20
+            elif consonant in ("n", "m", "l", "w"):
+                onset = 0.10
+
+            if x < onset:
+                if consonant in ("sh", "zh", "ch", "j", "h", "t", "d", "b"):
+                    if consonant in ("sh", "zh", "ch"):
+                        center = 3200.0
+                        width = 1500.0
+                    elif consonant == "j":
+                        center = 4800.0
+                        width = 1700.0
+                    elif consonant == "h":
+                        center = 2400.0
+                        width = 1800.0
+                    else:
+                        center = 3100.0
+                        width = 2000.0
+                    strength = 0.8
+                    if consonant in ("sh", "ch", "j", "h"):
+                        strength = 2.0
+                    env = np.sin(np.pi * x / onset)
+                    texture = 0.45 + 0.55 * np.abs(np.sin(freqs * 0.039 + t * 1.73) * np.cos(freqs * 0.013 - t * 0.91))
+                    mag[:, t] += strength * env * texture * np.exp(-0.5 * ((freqs - center) / width) ** 2)
+                continue
+
+            y = (x - onset) / (1.0 - onset)
+            attack = min(1.0, y / 0.12)
+            release = min(1.0, (1.0 - y) / 0.14)
+            env = max(0.0, attack * release)
+            if tone == 1:
+                pitch = 133.0 + 3.0 * y
+            elif tone == 2:
+                pitch = 112.0 + 27.0 * y
+            elif tone == 3:
+                pitch = 119.0 - 19.0 * np.sin(np.pi * y) + 8.0 * y
+            elif tone == 4:
+                pitch = 145.0 - 38.0 * y
+            elif tone == 5:
+                pitch = 111.0 + 39.0 * y
+            else:
+                pitch = 116.0 - 5.0 * y
+            pitch += 1.5 * np.sin(2.0 * np.pi * (time * 5.1 + idx * 0.17))
+            f1, f2, f3 = form
+            if vowel == "ei" or vowel == "ai":
+                f1 = f1 - 150.0 * y
+                f2 = f2 + 350.0 * y
+            if vowel == "iu" or vowel == "ui":
+                f2 = f2 - 300.0 * y
+
+            spectral = (
+                0.18
+                + 1.3 * np.exp(-0.5 * ((freqs - f1) / 110.0) ** 2)
+                + 0.95 * np.exp(-0.5 * ((freqs - f2) / 170.0) ** 2)
+                + 0.5 * np.exp(-0.5 * ((freqs - f3) / 240.0) ** 2)
+            )
+            tilt = 1.0 / (1.0 + (freqs / 1700.0) ** 1.35)
+            harmonics = np.zeros_like(freqs)
+            for h in range(1, 65):
+                center = h * pitch
+                if center > 8000.0:
+                    break
+                harmonics += np.exp(-0.5 * ((freqs - center) / 23.0) ** 2)
+            strength = 17.0
+            if tone == 0:
+                strength = 12.5
+            mag[:, t] += strength * env * spectral * tilt * harmonics
+
+        start = end + 0.012
+        if idx in (6, 14):
+            start += 0.13
+
+    return np.clip(20.0 * np.log10(np.maximum(mag, 0.01) / 100.0), -80.0, 0.0).astype(np.float32)

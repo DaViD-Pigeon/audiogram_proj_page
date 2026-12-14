@@ -1,0 +1,593 @@
+def draw():
+    freqs = np.arange(513, dtype=np.float64) * (16000.0 / 1024.0)
+    k_idx = np.arange(513, dtype=np.float64)
+
+    def interp3(vals, n):
+        if n <= 1:
+            v = vals[0] if isinstance(vals, tuple) else vals
+            return np.array([float(v)], dtype=np.float64)
+        if not isinstance(vals, tuple):
+            return np.full(n, float(vals), dtype=np.float64)
+        if len(vals) == 2:
+            return np.linspace(float(vals[0]), float(vals[1]), n, endpoint=False)
+        a, b, c = float(vals[0]), float(vals[1]), float(vals[2])
+        u = np.linspace(0.0, 1.0, n, endpoint=False)
+        return np.where(u < 0.5, a + (b - a) * (2.0 * u), b + (c - b) * (2.0 * (u - 0.5)))
+
+    def cascade_vt(f, f1, f2, f3, b1, b2, b3):
+        f4 = 3450.0 + 0.08 * (f3 - 2500.0)
+        poles = (
+            (f1, b1),
+            (f2, b2),
+            (f3, b3),
+            (f4, 180.0),
+            (4450.0, 240.0),
+            (5450.0, 300.0),
+            (6450.0, 360.0),
+            (7450.0, 420.0),
+        )
+        h = np.ones_like(f, dtype=np.float64)
+        for fp, bp in poles:
+            r = f / fp
+            h /= np.sqrt((1.0 - r * r) ** 2 + (bp * f / (fp * fp)) ** 2)
+        g = (f / (f + 120.0)) / np.sqrt(1.0 + (f / 4200.0) ** 2)
+        return h * g
+
+    def nasal_vt(f, f2, f3, fz):
+        h = np.ones_like(f, dtype=np.float64)
+        for fp, bp in ((260.0, 60.0), (f2, 170.0), (f3, 220.0), (3450.0, 260.0)):
+            r = f / fp
+            h /= np.sqrt((1.0 - r * r) ** 2 + (bp * f / (fp * fp)) ** 2)
+        rz = f / fz
+        bz = 320.0
+        zero_num = np.sqrt((1.0 - rz * rz) ** 2 + (bz * f / (fz * fz)) ** 2)
+        zero_den = 1.0 + rz * rz
+        lp = 1.0 / (1.0 + (f / 850.0) ** 2)
+        g = f / (f + 100.0)
+        return h * (zero_num / zero_den) * lp * g
+
+    def noise_envelope(n_type, f1, f2, f3):
+        if n_type == "h":
+            vt = cascade_vt(freqs, f1, f2, f3, 120.0, 140.0, 180.0)
+            hp = (freqs / 900.0) ** 2 / (1.0 + (freqs / 900.0) ** 2)
+            return vt * hp
+        if n_type == "th":
+            e = (
+                0.50 * np.exp(-0.5 * ((freqs - 2500.0) / 1200.0) ** 2)
+                + 0.80 * np.exp(-0.5 * ((freqs - 5000.0) / 1800.0) ** 2)
+                + 0.60 * np.exp(-0.5 * ((freqs - 6800.0) / 1200.0) ** 2)
+            )
+            return e / (1.0 + (1100.0 / (freqs + 1.0)) ** 4)
+        if n_type == "sh":
+            e = (
+                1.00 * np.exp(-0.5 * ((freqs - 2700.0) / 550.0) ** 2)
+                + 0.85 * np.exp(-0.5 * ((freqs - 3800.0) / 950.0) ** 2)
+                + 0.30 * np.exp(-0.5 * ((freqs - 5400.0) / 1100.0) ** 2)
+            )
+            return e / (1.0 + (1700.0 / (freqs + 1.0)) ** 6)
+        if n_type == "k_burst":
+            e = (
+                1.00 * np.exp(-0.5 * ((freqs - 2300.0) / 550.0) ** 2)
+                + 0.35 * np.exp(-0.5 * ((freqs - 3800.0) / 900.0) ** 2)
+            )
+            return e / (1.0 + (1000.0 / (freqs + 1.0)) ** 4)
+        if n_type == "k_asp":
+            vt = cascade_vt(freqs, f1, f2, f3, 140.0, 160.0, 200.0)
+            hp = (freqs / 1100.0) ** 2 / (1.0 + (freqs / 1100.0) ** 2)
+            return vt * hp
+        if n_type == "t_burst":
+            e = (
+                1.00 * np.exp(-0.5 * ((freqs - 4500.0) / 1400.0) ** 2)
+                + 0.40 * np.exp(-0.5 * ((freqs - 2800.0) / 600.0) ** 2)
+            )
+            return e / (1.0 + (1500.0 / (freqs + 1.0)) ** 4)
+        if n_type == "t_asp":
+            vt = cascade_vt(freqs, f1, f2, f3, 130.0, 150.0, 190.0)
+            hp = (freqs / 1200.0) ** 2 / (1.0 + (freqs / 1200.0) ** 2)
+            boost = 1.0 + 1.4 * np.exp(-0.5 * ((freqs - 4000.0) / 1100.0) ** 2)
+            return vt * hp * boost
+        if n_type == "d_burst":
+            e = (
+                0.90 * np.exp(-0.5 * ((freqs - 4000.0) / 1200.0) ** 2)
+                + 0.50 * np.exp(-0.5 * ((freqs - 2200.0) / 600.0) ** 2)
+            )
+            return e / (1.0 + (1300.0 / (freqs + 1.0)) ** 4)
+        if n_type == "breath":
+            vt = cascade_vt(freqs, f1, f2, f3, 120.0, 140.0, 180.0)
+            hp = (freqs / 2200.0) ** 2 / (1.0 + (freqs / 2200.0) ** 2)
+            return vt * hp
+        return np.zeros_like(freqs)
+
+    def seg(
+        dur_ms,
+        f1=500.0,
+        f2=1500.0,
+        f3=2500.0,
+        b1=65.0,
+        b2=95.0,
+        b3=130.0,
+        f0=140.0,
+        v_rms=0.0,
+        n_rms=0.0,
+        n_type="none",
+        nasal=0.0,
+        nasal_fz=1200.0,
+        voice_bar=False,
+    ):
+        return {
+            "dur_ms": dur_ms,
+            "f1": f1,
+            "f2": f2,
+            "f3": f3,
+            "b1": b1,
+            "b2": b2,
+            "b3": b3,
+            "f0": f0,
+            "v_rms": v_rms,
+            "n_rms": n_rms,
+            "n_type": n_type,
+            "nasal": nasal,
+            "nasal_fz": nasal_fz,
+            "voice_bar": voice_bar,
+        }
+
+    # "Wow, thank you. Hey, I'm sure he would like you too."
+    # Male pitch: initially high & exclamatory on 'Wow,' then slightly elevated male range
+    # with clear upward inflection on 'Hey'.
+    segments = [
+        # Leading silence
+        seg(180),
+        # "Wow," (/w aʊ/) - high exclamatory male pitch (185 -> 226 -> 128 Hz)
+        seg(
+            85,
+            f1=(300, 340, 460),
+            f2=(620, 700, 880),
+            f3=(2300, 2340, 2420),
+            b1=60,
+            b2=85,
+            f0=(185, 206, 216),
+            v_rms=(0.02, 0.16, 0.21),
+        ),
+        seg(
+            155,
+            f1=(460, 750, 700),
+            f2=(880, 1180, 1120),
+            f3=(2420, 2500, 2480),
+            b1=80,
+            b2=100,
+            f0=(216, 226, 204),
+            v_rms=(0.21, 0.25, 0.23),
+        ),
+        seg(
+            95,
+            f1=(700, 480, 380),
+            f2=(1120, 860, 750),
+            f3=(2480, 2400, 2340),
+            b1=65,
+            b2=85,
+            f0=(204, 174, 146),
+            v_rms=(0.23, 0.20, 0.14),
+        ),
+        seg(
+            55,
+            f1=(380, 350, 340),
+            f2=(750, 720, 700),
+            f3=(2340, 2320, 2300),
+            b1=65,
+            b2=85,
+            f0=(146, 134, 128),
+            v_rms=(0.14, 0.06, 0.0),
+        ),
+        # Comma pause
+        seg(170),
+        # "thank" (/θ æ ŋ k/)
+        seg(85, f1=480, f2=1580, f3=2520, n_rms=(0.0, 0.030, 0.024), n_type="th"),
+        seg(
+            120,
+            f1=(520, 680, 600),
+            f2=(1620, 1820, 1950),
+            f3=(2520, 2480, 2380),
+            b1=75,
+            b2=100,
+            f0=(146, 158, 150),
+            v_rms=(0.06, 0.19, 0.17),
+            nasal=(0.0, 0.0, 0.25),
+            nasal_fz=2800.0,
+        ),
+        seg(
+            65,
+            f1=(300, 260, 260),
+            f2=(1950, 1950, 1950),
+            f3=(2350, 2300, 2300),
+            f0=(150, 146, 142),
+            v_rms=(0.14, 0.12, 0.07),
+            nasal=(0.85, 1.0, 1.0),
+            nasal_fz=2800.0,
+        ),
+        seg(55),  # /k/ closure
+        seg(12, f1=360, f2=2100, f3=2450, n_rms=(0.05, 0.072, 0.045), n_type="k_burst"),
+        seg(18, f1=340, f2=2150, f3=2580, n_rms=(0.036, 0.026, 0.010), n_type="k_asp"),
+        # "you." (/j uː/)
+        seg(
+            75,
+            f1=(290, 290, 310),
+            f2=(2250, 2080, 1620),
+            f3=(2900, 2740, 2480),
+            b1=55,
+            b2=90,
+            f0=(145, 143, 140),
+            v_rms=(0.08, 0.16, 0.18),
+        ),
+        seg(
+            140,
+            f1=(310, 320, 315),
+            f2=(1620, 1100, 940),
+            f3=(2480, 2320, 2270),
+            b1=60,
+            b2=85,
+            f0=(140, 132, 122),
+            v_rms=(0.18, 0.17, 0.13),
+        ),
+        seg(
+            55,
+            f1=(315, 310, 310),
+            f2=(940, 910, 900),
+            f3=(2270, 2260, 2260),
+            b1=60,
+            b2=85,
+            f0=(122, 117, 113),
+            v_rms=(0.13, 0.05, 0.0),
+        ),
+        # Period pause
+        seg(270),
+        # "Hey," (/h eɪ/) - clear upward inflection (138 -> 204 Hz)
+        seg(
+            75,
+            f1=(520, 520, 520),
+            f2=(1900, 1920, 1920),
+            f3=(2620, 2620, 2620),
+            n_rms=(0.0, 0.042, 0.032),
+            n_type="h",
+        ),
+        seg(
+            115,
+            f1=(540, 500, 440),
+            f2=(1900, 1980, 2100),
+            f3=(2620, 2680, 2740),
+            b1=65,
+            b2=95,
+            f0=(138, 152, 168),
+            v_rms=(0.08, 0.20, 0.20),
+        ),
+        seg(
+            85,
+            f1=(440, 380, 350),
+            f2=(2100, 2240, 2300),
+            f3=(2740, 2830, 2870),
+            b1=60,
+            b2=90,
+            f0=(168, 183, 195),
+            v_rms=(0.20, 0.18, 0.14),
+        ),
+        seg(
+            55,
+            f1=(350, 340, 335),
+            f2=(2300, 2320, 2330),
+            f3=(2870, 2880, 2890),
+            b1=60,
+            b2=90,
+            f0=(195, 201, 204),
+            v_rms=(0.14, 0.06, 0.0),
+        ),
+        # Comma pause
+        seg(150),
+        # "I'm" (/aɪ m/) - slightly elevated male range
+        seg(
+            95,
+            f1=(720, 740, 640),
+            f2=(1140, 1180, 1420),
+            f3=(2500, 2500, 2540),
+            b1=80,
+            b2=100,
+            f0=(148, 150, 146),
+            v_rms=(0.06, 0.19, 0.19),
+        ),
+        seg(
+            85,
+            f1=(640, 450, 390),
+            f2=(1420, 1920, 1520),
+            f3=(2540, 2640, 2460),
+            b1=65,
+            b2=95,
+            f0=(146, 143, 140),
+            v_rms=(0.19, 0.17, 0.14),
+            nasal=(0.0, 0.0, 0.25),
+            nasal_fz=1000.0,
+        ),
+        seg(
+            70,
+            f1=(280, 250, 250),
+            f2=(1100, 1050, 1050),
+            f3=(2320, 2300, 2300),
+            f0=(140, 138, 136),
+            v_rms=(0.12, 0.11, 0.07),
+            nasal=(0.90, 1.0, 1.0),
+            nasal_fz=1000.0,
+        ),
+        # "sure" (/ʃ ʊ r/)
+        seg(115, f1=420, f2=1450, f3=2300, n_rms=(0.0, 0.095, 0.075), n_type="sh"),
+        seg(
+            175,
+            f1=(420, 460, 450),
+            f2=(1350, 1220, 1250),
+            f3=(2150, 1600, 1540),
+            b1=65,
+            b2=95,
+            b3=110,
+            f0=(148, 164, 146),
+            v_rms=(0.08, 0.20, 0.15),
+        ),
+        # "he" (/h iː/)
+        seg(
+            60,
+            f1=(300, 300, 300),
+            f2=(2240, 2260, 2260),
+            f3=(2920, 2920, 2920),
+            n_rms=(0.01, 0.036, 0.025),
+            n_type="h",
+        ),
+        seg(
+            115,
+            f1=(290, 285, 300),
+            f2=(2260, 2300, 2020),
+            f3=(2920, 2960, 2780),
+            b1=55,
+            b2=90,
+            f0=(144, 148, 142),
+            v_rms=(0.08, 0.16, 0.15),
+        ),
+        # "would" (/w ʊ d/)
+        seg(
+            65,
+            f1=(300, 310, 360),
+            f2=(1400, 700, 850),
+            f3=(2550, 2300, 2320),
+            b1=60,
+            b2=85,
+            f0=(140, 137, 136),
+            v_rms=(0.13, 0.14, 0.16),
+        ),
+        seg(
+            80,
+            f1=(360, 450, 400),
+            f2=(850, 1100, 1480),
+            f3=(2320, 2360, 2480),
+            b1=65,
+            b2=90,
+            f0=(136, 135, 134),
+            v_rms=(0.16, 0.17, 0.11),
+        ),
+        seg(35, f0=(134, 133, 134), v_rms=(0.06, 0.05, 0.04), voice_bar=True),
+        seg(
+            10,
+            f1=360,
+            f2=1550,
+            f3=2550,
+            f0=(134, 135, 136),
+            v_rms=(0.05, 0.06, 0.08),
+            n_rms=(0.03, 0.04, 0.02),
+            n_type="d_burst",
+        ),
+        # "like" (/l aɪ k/)
+        seg(
+            65,
+            f1=(360, 360, 450),
+            f2=(1120, 1100, 1140),
+            f3=(2750, 2780, 2650),
+            b1=60,
+            b2=95,
+            f0=(136, 140, 144),
+            v_rms=(0.11, 0.13, 0.16),
+        ),
+        seg(
+            95,
+            f1=(450, 730, 660),
+            f2=(1140, 1180, 1450),
+            f3=(2650, 2500, 2520),
+            b1=80,
+            b2=100,
+            f0=(146, 162, 158),
+            v_rms=(0.16, 0.21, 0.20),
+        ),
+        seg(
+            80,
+            f1=(660, 440, 380),
+            f2=(1450, 2020, 2150),
+            f3=(2520, 2550, 2400),
+            b1=65,
+            b2=95,
+            f0=(158, 148, 140),
+            v_rms=(0.20, 0.17, 0.08),
+        ),
+        seg(55),  # /k/ closure
+        seg(12, f1=360, f2=2150, f3=2450, n_rms=(0.05, 0.072, 0.045), n_type="k_burst"),
+        seg(18, f1=330, f2=2150, f3=2550, n_rms=(0.036, 0.025, 0.010), n_type="k_asp"),
+        # "you" (/j uː/)
+        seg(
+            65,
+            f1=(290, 290, 310),
+            f2=(2220, 2040, 1580),
+            f3=(2880, 2720, 2480),
+            b1=55,
+            b2=90,
+            f0=(140, 139, 138),
+            v_rms=(0.08, 0.15, 0.17),
+        ),
+        seg(
+            115,
+            f1=(310, 330, 340),
+            f2=(1580, 1100, 1380),
+            f3=(2480, 2320, 2440),
+            b1=60,
+            b2=85,
+            f0=(138, 136, 134),
+            v_rms=(0.17, 0.16, 0.08),
+        ),
+        # "too." (/t uː/)
+        seg(65),  # /t/ closure
+        seg(14, f1=360, f2=1780, f3=2620, n_rms=(0.06, 0.085, 0.05), n_type="t_burst"),
+        seg(
+            52,
+            f1=(360, 340, 330),
+            f2=(1750, 1480, 1280),
+            f3=(2600, 2450, 2360),
+            n_rms=(0.048, 0.038, 0.015),
+            n_type="t_asp",
+        ),
+        seg(
+            155,
+            f1=(330, 315, 310),
+            f2=(1280, 960, 900),
+            f3=(2360, 2280, 2260),
+            b1=60,
+            b2=85,
+            f0=(148, 152, 128),
+            v_rms=(0.10, 0.19, 0.16),
+        ),
+        seg(
+            60,
+            f1=(310, 310, 305),
+            f2=(900, 880, 870),
+            f3=(2260, 2250, 2250),
+            b1=60,
+            b2=85,
+            f0=(128, 117, 109),
+            v_rms=(0.16, 0.07, 0.0),
+        ),
+        # Trailing silence
+        seg(220),
+    ]
+
+    frame_counts = [max(1, int(round(s["dur_ms"] / 4.0))) for s in segments]
+    total_frames = sum(frame_counts)
+
+    f1_arr = np.zeros(total_frames, dtype=np.float64)
+    f2_arr = np.zeros(total_frames, dtype=np.float64)
+    f3_arr = np.zeros(total_frames, dtype=np.float64)
+    b1_arr = np.zeros(total_frames, dtype=np.float64)
+    b2_arr = np.zeros(total_frames, dtype=np.float64)
+    b3_arr = np.zeros(total_frames, dtype=np.float64)
+    f0_arr = np.zeros(total_frames, dtype=np.float64)
+    v_rms_arr = np.zeros(total_frames, dtype=np.float64)
+    n_rms_arr = np.zeros(total_frames, dtype=np.float64)
+    nasal_arr = np.zeros(total_frames, dtype=np.float64)
+    nasal_fz_arr = np.zeros(total_frames, dtype=np.float64)
+    vb_arr = np.zeros(total_frames, dtype=bool)
+    n_type_arr = []
+
+    idx = 0
+    for s, n in zip(segments, frame_counts):
+        sl = slice(idx, idx + n)
+        f1_arr[sl] = interp3(s["f1"], n)
+        f2_arr[sl] = interp3(s["f2"], n)
+        f3_arr[sl] = interp3(s["f3"], n)
+        b1_arr[sl] = interp3(s["b1"], n)
+        b2_arr[sl] = interp3(s["b2"], n)
+        b3_arr[sl] = interp3(s["b3"], n)
+        f0_arr[sl] = interp3(s["f0"], n)
+        v_rms_arr[sl] = interp3(s["v_rms"], n)
+        n_rms_arr[sl] = interp3(s["n_rms"], n)
+        nasal_arr[sl] = interp3(s["nasal"], n)
+        nasal_fz_arr[sl] = interp3(s["nasal_fz"], n)
+        vb_arr[sl] = bool(s["voice_bar"])
+        n_type_arr.extend([s["n_type"]] * n)
+        idx += n
+
+    # Smooth continuous voiced trajectories (without smearing across closures)
+    voiced_mask = (v_rms_arr > 0.0) & (~vb_arr)
+    t = 0
+    while t < total_frames:
+        if voiced_mask[t]:
+            start = t
+            while t < total_frames and voiced_mask[t]:
+                t += 1
+            end = t
+            if end - start > 2:
+                for arr in (f1_arr, f2_arr, f3_arr, f0_arr):
+                    for _ in range(2):
+                        sub = arr[start:end].copy()
+                        arr[start + 1 : end - 1] = (
+                            0.25 * sub[:-2] + 0.50 * sub[1:-1] + 0.25 * sub[2:]
+                        )
+        else:
+            t += 1
+
+    spec = np.full((513, total_frames), -80.0, dtype=np.float64)
+
+    for t in range(total_frames):
+        v_rms = v_rms_arr[t]
+        n_rms = n_rms_arr[t]
+        n_type = n_type_arr[t]
+        is_vb = vb_arr[t]
+
+        if v_rms <= 0.0 and n_rms <= 0.0:
+            continue
+
+        f1 = f1_arr[t]
+        f2 = f2_arr[t]
+        f3 = f3_arr[t]
+        b1 = b1_arr[t]
+        b2 = b2_arr[t]
+        b3 = b3_arr[t]
+
+        v_col = np.zeros(513, dtype=np.float64)
+        if v_rms > 0.0:
+            f0 = f0_arr[t] * (1.0 + 0.006 * np.sin(2.0 * np.pi * 5.2 * (t * 0.004)))
+            max_h = int(7950.0 / f0)
+            if max_h >= 1:
+                harm_f = np.arange(1, max_h + 1, dtype=np.float64) * f0
+                if is_vb:
+                    a_h = (harm_f / (harm_f + 100.0)) / (1.0 + (harm_f / 260.0) ** 4)
+                else:
+                    h_oral = cascade_vt(harm_f, f1, f2, f3, b1, b2, b3)
+                    nm = nasal_arr[t]
+                    if nm > 0.0:
+                        h_nas = nasal_vt(harm_f, f2, f3, nasal_fz_arr[t])
+                        h_oral = h_oral / (np.sqrt(np.sum(h_oral * h_oral)) + 1e-12)
+                        h_nas = h_nas / (np.sqrt(np.sum(h_nas * h_nas)) + 1e-12)
+                        a_h = (1.0 - nm) * h_oral + nm * h_nas
+                    else:
+                        a_h = h_oral
+
+                x = (freqs[:, None] - harm_f[None, :]) / 40.0
+                mask = np.abs(x) < 2.0
+                w = np.zeros_like(x)
+                xm = x[mask]
+                w[mask] = np.sinc(xm) + 0.5 * np.sinc(xm - 1.0) + 0.5 * np.sinc(xm + 1.0)
+                v_col = np.sqrt(np.sum((a_h[None, :] * w) ** 2, axis=1))
+                v_energy = np.sum(v_col * v_col)
+                if v_energy > 1e-18:
+                    v_col *= v_rms * np.sqrt(76800.0 / v_energy)
+
+        if v_rms > 0.08 and (not is_vb) and n_rms <= 0.0:
+            n_type = "breath"
+            n_rms = 0.010 * (v_rms / 0.20)
+
+        n_col = np.zeros(513, dtype=np.float64)
+        if n_rms > 0.0 and n_type != "none":
+            env = noise_envelope(n_type, f1, f2, f3)
+            tex = (
+                1.0
+                + 0.16 * np.sin(k_idx * 12.9898 + t * 78.233)
+                + 0.12 * np.cos(k_idx * 37.719 - t * 53.179)
+            )
+            n_col = env * tex
+            n_energy = np.sum(n_col * n_col)
+            if n_energy > 1e-18:
+                n_col *= n_rms * np.sqrt(76800.0 / n_energy)
+
+        mag = np.sqrt(v_col * v_col + n_col * n_col)
+        db = 20.0 * np.log10(np.maximum(mag, 1e-4) / 100.0)
+        spec[:, t] = np.clip(db, -80.0, 0.0)
+
+    return spec.astype(np.float32)

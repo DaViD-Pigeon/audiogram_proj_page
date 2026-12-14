@@ -1,0 +1,159 @@
+def draw():
+    grid = np.full((513, 2501), -80.0, dtype=np.float64)
+    K = 513
+    T = 2501
+    freq = np.arange(K, dtype=np.float64) * (16000.0 / 1024.0)
+    mag = np.zeros((K, T), dtype=np.float64)
+
+    start_frame = 8
+    frames_per_beat = 15
+
+    def to_hz(m):
+        return 440.0 * np.power(2.0, (float(m) - 69.0) / 12.0)
+
+    def add_brass(midi, beat, dur, amp, bright):
+        s = int(np.rint(start_frame + beat * frames_per_beat))
+        if s >= T:
+            return
+
+        n = int(np.rint(dur * frames_per_beat))
+        n = int(np.minimum(n, T - s))
+        if n <= 0:
+            return
+
+        env = np.ones(n, dtype=np.float64)
+        attack = 2 if n >= 2 else 1
+        env[:attack] = 0.5 * (
+            1.0 - np.cos(np.pi * (np.arange(attack, dtype=np.float64) + 1.0) / attack)
+        )
+
+        release = 4 if n >= 6 else n - 1
+        if release < 1:
+            release = 1
+        if release > 1 and release < n:
+            x = np.arange(release, dtype=np.float64) / (release - 1.0)
+            env[n - release:n] *= 0.5 * (1.0 + np.cos(np.pi * x))
+
+        harmonics = np.arange(1, 24, dtype=np.float64)
+        harmonic_f = to_hz(midi) * harmonics
+        active = harmonic_f < 7800.0
+        harmonics = harmonics[active]
+        harmonic_f = harmonic_f[active]
+
+        partial_amp = amp * np.power(harmonics, -0.85)
+        partial_amp *= np.exp(
+            -harmonic_f / (2600.0 + 1800.0 * bright)
+        )
+        formant = (
+            1.0
+            + 0.65 * np.exp(-0.5 * ((harmonic_f - 1100.0) / 420.0) ** 2)
+            + 0.25 * bright * np.exp(-0.5 * ((harmonic_f - 2500.0) / 650.0) ** 2)
+        )
+        partial_amp *= formant
+
+        sigma = 10.0 + 0.005 * harmonic_f
+        profile = np.zeros(K, dtype=np.float64)
+        for i in range(harmonic_f.shape[0]):
+            profile += partial_amp[i] * np.exp(
+                -0.5 * ((freq - harmonic_f[i]) / sigma[i]) ** 2
+            )
+
+        mag[:, s:s + n] += np.outer(profile, env)
+
+    def add_kick(beat, amp):
+        s = int(np.rint(start_frame + beat * frames_per_beat))
+        if s >= T:
+            return
+
+        high_pass = freq / (freq + 45.0)
+        for j in range(24):
+            idx = s + j
+            if idx >= T:
+                break
+
+            body = amp * np.exp(-float(j) / 2.7)
+            center = 50.0 + 48.0 * np.exp(-float(j) / 2.2)
+            width = 20.0 + 10.0 * np.exp(-float(j) / 3.0)
+
+            drum_body = np.exp(-0.5 * ((freq - center) / width) ** 2)
+            click = (
+                0.22
+                * np.exp(-float(j) / 0.9)
+                * np.exp(-freq / 1500.0)
+                * high_pass
+            )
+            mag[:, idx] += body * (drum_body + click)
+
+    kicks = (
+        (0.0, 38.0), (2.0, 42.0),
+        (4.0, 50.0), (6.0, 54.0),
+        (8.0, 62.0), (9.0, 64.0), (10.0, 66.0), (11.0, 68.0),
+        (12.0, 72.0), (13.0, 74.0), (14.0, 80.0)
+    )
+    for beat, velocity in kicks:
+        add_kick(beat, velocity)
+
+    add_brass(38, 0.0, 4.0, 18.0, 0.55)
+    add_brass(45, 2.0, 2.0, 15.0, 0.65)
+
+    add_brass(38, 4.0, 4.0, 16.0, 0.60)
+    add_brass(50, 4.0, 1.7, 13.0, 0.90)
+    add_brass(53, 4.0, 1.7, 12.0, 0.90)
+    add_brass(57, 4.0, 1.7, 11.0, 0.95)
+    add_brass(62, 4.0, 1.7, 9.0, 1.20)
+
+    add_brass(50, 6.0, 1.7, 13.0, 0.90)
+    add_brass(53, 6.0, 1.7, 12.0, 0.90)
+    add_brass(57, 6.0, 1.7, 11.0, 0.95)
+    add_brass(62, 6.0, 1.7, 8.0, 1.20)
+    add_brass(65, 6.0, 1.7, 9.0, 1.35)
+
+    add_brass(38, 8.0, 0.95, 14.0, 0.60)
+    add_brass(50, 8.0, 0.95, 13.0, 0.90)
+    add_brass(53, 8.0, 0.95, 12.0, 0.90)
+    add_brass(57, 8.0, 0.95, 11.0, 0.95)
+    add_brass(62, 8.0, 0.95, 9.0, 1.20)
+
+    add_brass(46, 9.0, 0.95, 14.0, 0.60)
+    add_brass(53, 9.0, 0.95, 12.0, 0.90)
+    add_brass(58, 9.0, 0.95, 11.0, 0.95)
+    add_brass(62, 9.0, 0.95, 9.0, 1.20)
+
+    add_brass(45, 10.0, 0.95, 14.0, 0.60)
+    add_brass(52, 10.0, 0.95, 12.0, 0.90)
+    add_brass(57, 10.0, 0.95, 11.0, 0.95)
+    add_brass(61, 10.0, 0.95, 9.0, 1.20)
+
+    add_brass(48, 11.0, 0.95, 13.0, 0.80)
+    add_brass(55, 11.0, 0.95, 12.0, 0.90)
+    add_brass(60, 11.0, 0.95, 10.0, 1.10)
+    add_brass(64, 11.0, 0.95, 9.0, 1.25)
+
+    add_brass(38, 12.0, 1.2, 17.0, 0.65)
+    add_brass(50, 12.0, 1.2, 15.0, 0.95)
+    add_brass(53, 12.0, 1.2, 14.0, 0.95)
+    add_brass(57, 12.0, 1.2, 13.0, 1.00)
+    add_brass(62, 12.0, 1.2, 11.0, 1.25)
+    add_brass(65, 12.0, 1.2, 9.0, 1.35)
+
+    add_brass(45, 13.0, 0.8, 15.0, 0.65)
+    add_brass(52, 13.0, 0.8, 13.0, 0.90)
+    add_brass(57, 13.0, 0.8, 12.0, 0.95)
+    add_brass(61, 13.0, 0.8, 10.0, 1.20)
+    add_brass(69, 13.0, 0.8, 8.0, 1.40)
+
+    add_brass(38, 14.0, 1.0, 22.0, 0.70)
+    add_brass(50, 14.0, 1.0, 18.0, 1.00)
+    add_brass(53, 14.0, 1.0, 17.0, 1.00)
+    add_brass(57, 14.0, 1.0, 16.0, 1.05)
+    add_brass(62, 14.0, 1.0, 13.0, 1.30)
+    add_brass(65, 14.0, 1.0, 11.0, 1.40)
+    add_brass(69, 14.0, 1.0, 9.0, 1.50)
+
+    magnitude = np.clip(mag, 0.01, 100.0)
+    grid[:] = np.clip(
+        20.0 * np.log10(magnitude / 100.0),
+        -80.0,
+        0.0
+    )
+    return grid

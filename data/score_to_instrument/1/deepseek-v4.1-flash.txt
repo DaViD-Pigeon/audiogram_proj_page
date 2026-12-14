@@ -1,0 +1,135 @@
+def draw():
+    n_bins = 513
+    n_frames = 1225
+    sr = 16000.0
+    n_fft = 1024.0
+    hop = 64.0
+    hop_time = hop / sr
+    bin_hz = sr / n_fft
+    frame_times = np.arange(n_frames, dtype=np.float64) * hop_time
+
+    grid = np.full((n_bins, n_frames), -80.0, dtype=np.float64)
+    mag = np.zeros_like(grid)
+
+    notes = [
+        (66, 0.025, 0.313),
+        (67, 0.313, 0.443),
+        (69, 0.448, 0.611),
+        (71, 0.617, 0.867),
+        (67, 0.936, 1.168),
+        (66, 1.256, 1.493),
+        (62, 1.569, 1.888),
+        (62, 1.887, 2.457),
+        (66, 2.532, 2.758),
+        (69, 2.805, 3.066),
+        (62, 3.113, 3.434),
+        (62, 3.434, 3.554),
+        (67, 3.583, 3.727),
+        (66, 3.727, 4.054),
+        (66, 4.054, 4.188),
+        (67, 4.188, 4.321),
+        (69, 4.326, 4.610),
+        (66, 4.640, 4.872)
+    ]
+
+    def midi_hz(pitch):
+        return 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+
+    def add_note(pitch, onset, offset):
+        f0 = midi_hz(pitch)
+        dur = offset - onset
+        if dur <= 0.0:
+            return
+
+        max_h = int(np.floor(7600.0 / f0))
+        if max_h < 1:
+            return
+
+        harmonics = []
+        for h in range(1, max_h + 1):
+            f = f0 * h
+            if f >= 7800.0:
+                break
+            amp_h = 1.0 / (h ** 0.72)
+            form = 0.72 + 1.12 * np.exp(-0.5 * ((f - 1150.0) / 720.0) ** 2)
+            form += 0.62 * np.exp(-0.5 * ((f - 2600.0) / 1050.0) ** 2)
+            form *= 1.0 / (1.0 + (f / 5600.0) ** 2)
+            if h % 2 == 0:
+                amp_h *= 0.86
+            amp = 44.0 * amp_h * form
+            if amp < 0.02:
+                continue
+            width = 1.86 + 0.04 * np.sqrt(h)
+            harmonics.append((f, amp, width))
+
+        if not harmonics:
+            return
+
+        attack_time = min(0.018, max(0.006, 0.18 * dur))
+        release_time = min(0.045, max(0.010, 0.30 * dur))
+        t_lo = int(np.floor((onset - 0.01) / hop_time))
+        t_hi = int(np.ceil(offset / hop_time))
+        if t_lo < 0:
+            t_lo = 0
+        if t_hi > n_frames - 1:
+            t_hi = n_frames - 1
+
+        for ti in range(t_lo, t_hi + 1):
+            tt = frame_times[ti]
+            if tt < onset or tt > offset:
+                continue
+
+            local = tt - onset
+
+            at = local / attack_time
+            if at > 1.0:
+                at = 1.0
+            at = at * at * (3.0 - 2.0 * at)
+
+            rt = (offset - tt) / release_time
+            if rt > 1.0:
+                rt = 1.0
+            rt = rt * rt * (3.0 - 2.0 * rt)
+
+            body = 1.0 - 0.12 * (local / dur)
+            if body < 0.72:
+                body = 0.72
+
+            vg = (local - 0.10) / 0.16
+            if vg < 0.0:
+                vg = 0.0
+            if vg > 1.0:
+                vg = 1.0
+
+            vib = 1.0 + 0.035 * np.sin(2.0 * np.pi * 5.3 * local + 0.4) * vg
+            env = at * rt * body * vib
+            if env <= 0.001:
+                continue
+
+            fmod = 1.0 + 0.0035 * np.sin(2.0 * np.pi * 5.0 * local) * vg
+            fmod -= 0.004 * np.exp(-local / 0.030)
+
+            for f, amp0, width in harmonics:
+                center = (f * fmod) / bin_hz
+                if center < 0.0 or center > 512.0:
+                    continue
+                amp = amp0 * env
+                if amp < 0.02:
+                    continue
+                lo = int(np.floor(center - 3.2 * width))
+                hi = int(np.ceil(center + 3.2 * width))
+                if lo < 0:
+                    lo = 0
+                if hi > 512:
+                    hi = 512
+                if hi >= lo:
+                    ks = np.arange(lo, hi + 1, dtype=np.float64)
+                    prof = np.exp(-0.5 * ((ks - center) / width) ** 2)
+                    mag[lo:hi + 1, ti] += amp * prof
+
+    for pitch, onset, offset in notes:
+        add_note(pitch, onset, offset)
+
+    values = 20.0 * np.log10(np.clip(mag, 0.01, 100.0) / 100.0)
+    grid[:, :] = np.clip(values, -80.0, 0.0)
+    return grid

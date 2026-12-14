@@ -1,0 +1,207 @@
+def draw():
+    grid = np.full((513, 1021), -80.0)
+    spec = np.zeros_like(grid)
+    t = np.arange(1021) * 0.004
+    freq = np.arange(513) * 15.625
+
+    notes = [
+        [58, 0.000, 0.220, 13.5, "p",  320,  850,  290,  760, 2400, 0.000, -18],
+        [60, 0.220, 0.460, 14.5, "t",  480, 1050,  430,  850, 2500, 0.070, -12],
+        [62, 0.460, 0.780, 15.0, "ts", 520, 1550,  480, 1400, 2500, 0.060, -10],
+        [63, 0.780, 0.980, 12.5, "m",  500, 1500,  450, 1350, 2500, 0.000,   0],
+        [62, 0.980, 1.230, 15.0, "p",  280, 2300,  420,  800, 2600, 0.000, -16],
+        [63, 1.230, 1.490, 14.5, "x",  300, 2250,  520, 1750, 2700, 0.050,  12],
+        [64, 1.490, 1.760, 15.0, "w",  350,  800,  500, 1400, 2500, 0.060,   5],
+        [63, 1.760, 2.020, 14.5, "r",  480, 1050,  370,  780, 2400, 0.000,  12],
+        [63, 2.020, 2.259, 11.5, "t",  500, 1500,  450, 1300, 2500, 0.000,   0],
+        [58, 2.259, 2.650, 16.0, "w",  350,  750,  480,  950, 2400, 0.000, -12],
+        [58, 2.650, 3.004, 13.5, "m",  500, 1450,  450, 1300, 2500, 0.070,   0],
+        [60, 3.004, 3.480, 14.5, "m",  500, 1450,  450, 1300, 2500, 0.080,   0],
+        [63, 3.770, 4.080, 15.5, "h",  760, 1250,  300, 2200, 2600, 0.000,  16]
+    ]
+
+    delays = dict()
+    delays["p"] = 0.024
+    delays["t"] = 0.024
+    delays["ts"] = 0.047
+    delays["x"] = 0.060
+    delays["h"] = 0.050
+    delays["m"] = 0.004
+    delays["w"] = 0.006
+    delays["r"] = 0.014
+
+    def add_consonant(start, kind):
+        if kind == "m" or kind == "w" or kind == "r":
+            return
+        if kind == "p":
+            dur = 0.026
+            amp = 0.85
+        elif kind == "t":
+            dur = 0.028
+            amp = 1.15
+        elif kind == "ts":
+            dur = 0.058
+            amp = 2.10
+        elif kind == "x":
+            dur = 0.076
+            amp = 2.45
+        else:
+            dur = 0.068
+            amp = 0.95
+        i0 = max(0, int(np.floor(start / 0.004)))
+        i1 = min(1021, int(np.ceil((start + dur) / 0.004)) + 1)
+        if i1 <= i0:
+            return
+        tt = t[i0:i1, None]
+        u = np.clip((tt - start) / dur, 0.0, 1.0)
+        fr = freq[None, :]
+        if kind == "p":
+            profile = (0.65 * np.exp(-0.5 * ((fr - 1200.0) / 900.0) ** 2)
+                       + 0.45 * np.exp(-0.5 * ((fr - 3900.0) / 1800.0) ** 2))
+            env = np.sin(np.pi * u) ** 2
+        elif kind == "t":
+            profile = (np.exp(-0.5 * ((fr - 3400.0) / 1650.0) ** 2)
+                       + 0.30 * np.exp(-0.5 * ((fr - 6300.0) / 1200.0) ** 2))
+            env = np.sin(np.pi * u) ** 2
+        elif kind == "ts":
+            profile = (np.exp(-0.5 * ((fr - 4300.0) / 1350.0) ** 2)
+                       + 0.42 * np.exp(-0.5 * ((fr - 6900.0) / 1000.0) ** 2))
+            env = np.sin(np.pi * u) ** 0.75
+        elif kind == "x":
+            profile = (np.exp(-0.5 * ((fr - 4800.0) / 1450.0) ** 2)
+                       + 0.48 * np.exp(-0.5 * ((fr - 3100.0) / 850.0) ** 2))
+            env = np.sin(np.pi * u) ** 0.70
+        else:
+            profile = (0.50 * np.exp(-0.5 * ((fr - 950.0) / 650.0) ** 2)
+                       + np.exp(-0.5 * ((fr - 2500.0) / 1200.0) ** 2)
+                       + 0.35 * np.exp(-0.5 * ((fr - 4700.0) / 1500.0) ** 2))
+            env = np.sin(np.pi * u) ** 0.80
+        texture = (0.80 + 0.15 * np.sin(fr * 0.063 + tt * 83.0)
+                   + 0.09 * np.cos(fr * 0.137 - tt * 57.0)
+                   + 0.05 * np.sin(fr * 0.311 + tt * 121.0))
+        texture = np.maximum(texture, 0.18)
+        spec[:, i0:i1] += (amp * env * profile * texture).T
+
+    for ni in range(len(notes)):
+        note = notes[ni]
+        midi = note[0]
+        onset = note[1]
+        offset = note[2]
+        level = note[3]
+        kind = note[4]
+        nasal_dur = note[10]
+
+        cstart = onset
+        if ni == 0:
+            cstart = 0.034
+        add_consonant(cstart, kind)
+
+        vs = onset + delays[kind]
+        if ni == 0:
+            vs = 0.058
+        ve = offset - 0.012
+        if ni == len(notes) - 1:
+            ve = 4.015
+
+        i0 = max(0, int(np.ceil(vs / 0.004)))
+        i1 = min(1021, int(np.floor(ve / 0.004)) + 1)
+        if i1 - i0 < 3:
+            continue
+        times = t[i0:i1]
+        n = times.size
+        tau = times - vs
+        p = np.clip((times - vs) / (ve - vs), 0.0, 1.0)
+
+        attack = 0.026
+        if kind == "m" or kind == "w":
+            attack = 0.036
+        release = 0.034
+        if ni == len(notes) - 1:
+            release = 0.048
+        a = np.clip(tau / attack, 0.0, 1.0)
+        r = np.clip((ve - times) / release, 0.0, 1.0)
+        env = np.sin(0.5 * np.pi * np.minimum(a, r)) ** 2
+
+        depth = 12.0 + 1.2 * (ni % 4)
+        if ni == len(notes) - 1:
+            depth = 19.0
+        scoop = 28.0 * np.exp(-np.maximum(tau, 0.0) / 0.038)
+        if ni == 0:
+            scoop = 58.0 * np.exp(-np.maximum(tau, 0.0) / 0.040)
+        vibrato = (depth * (1.0 - np.exp(-np.maximum(tau, 0.0) / 0.090))
+                   * np.sin(2.0 * np.pi * (5.12 + 0.05 * (ni % 3)) * times + 0.71 * ni))
+        cents = vibrato - scoop + note[11] * (p - 0.25)
+        f0 = 440.0 * np.power(2.0, (midi - 69.0 + cents / 100.0) / 12.0)
+
+        q = p * p * (3.0 - 2.0 * p)
+        f1 = note[5] + (note[7] - note[5]) * q
+        f2 = note[6] + (note[8] - note[6]) * q
+        if ni == 4:
+            ql = np.clip(p / 0.45, 0.0, 1.0)
+            ql = ql * ql * (3.0 - 2.0 * ql)
+            qr = np.clip((p - 0.45) / 0.55, 0.0, 1.0)
+            qr = qr * qr * (3.0 - 2.0 * qr)
+            f1 = np.where(p < 0.45, 280.0 + 480.0 * ql, 760.0 - 340.0 * qr)
+            f2 = np.where(p < 0.45, 2300.0 - 1100.0 * ql, 1200.0 - 400.0 * qr)
+
+        nas = np.zeros_like(times)
+        if nasal_dur > 0.0:
+            nas = np.clip((times - (offset - nasal_dur)) / nasal_dur, 0.0, 1.0)
+            f1 = f1 * (1.0 - 0.70 * nas) + 260.0 * (0.70 * nas)
+            f2 = f2 * (1.0 - 0.45 * nas) + 1100.0 * (0.45 * nas)
+
+        base = level * env * (0.93 + 0.07 * np.sin(np.pi * p))
+        base = base * (1.0 + 0.018 * np.sin(2.0 * np.pi * 5.2 * times + ni))
+        base = base * (1.0 - 0.25 * nas)
+
+        if kind == "m":
+            mon = np.exp(-np.maximum(times - onset, 0.0) / 0.025)
+            f1 = f1 * (1.0 - 0.60 * mon) + 250.0 * 0.60 * mon
+            f2 = f2 * (1.0 - 0.40 * mon) + 1000.0 * 0.40 * mon
+            base = base * (1.0 - 0.20 * mon)
+
+        bf = freq[None, :]
+        bt = times[:, None]
+        breath_texture = (0.82 + 0.12 * np.sin(bf * 0.093 + bt * 71.0)
+                          + 0.06 * np.cos(bf * 0.217 - bt * 103.0))
+        breath_profile = ((0.22 + 0.78 * (1.0 - np.exp(-bf / 1700.0)))
+                          * np.exp(-bf / 10500.0))
+        breath = 0.026 * env[:, None] * breath_profile * breath_texture
+        spec[:, i0:i1] += breath.T
+
+        b1 = 88.0 + 0.12 * f1
+        b2 = 135.0 + 0.065 * f2
+        f3 = note[9]
+        hmax = int(7950.0 / np.min(f0)) + 1
+
+        for h in range(1, hmax + 1):
+            fh = f0 * h
+            response = (0.16
+                        + 2.35 * np.exp(-0.5 * ((fh - f1) / b1) ** 2)
+                        + 1.55 * np.exp(-0.5 * ((fh - f2) / b2) ** 2)
+                        + 0.62 * np.exp(-0.5 * ((fh - f3) / 260.0) ** 2)
+                        + 0.38 * np.exp(-0.5 * ((fh - 2950.0) / 520.0) ** 2)
+                        + 0.22 * np.exp(-0.5 * ((fh - 3500.0) / 430.0) ** 2))
+            response = response * np.exp(-fh / 12000.0)
+            amps = base * (h ** (-0.78)) * response
+            amps = amps * (1.0 - 0.42 * nas * (1.0 - np.exp(-fh / 1700.0)))
+            centers = fh / 15.625
+            for j in range(n):
+                if amps[j] < 0.012 or centers[j] >= 512.0:
+                    continue
+                center = centers[j]
+                k0 = max(0, int(np.floor(center - 6.0)))
+                k1 = min(513, int(np.ceil(center + 6.0)) + 1)
+                if k1 <= k0:
+                    continue
+                ks = np.arange(k0, k1)
+                delta = ks - center
+                kernel = (np.exp(-0.5 * (delta / 1.65) ** 2)
+                          + 0.030 * np.exp(-0.5 * (delta / 3.60) ** 2))
+                spec[k0:k1, i0 + j] += amps[j] * kernel
+
+    magnitude = np.maximum(spec, 0.01)
+    grid = 20.0 * np.log10(magnitude / 100.0)
+    grid = np.nan_to_num(grid, nan=-80.0, posinf=0.0, neginf=-80.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid.astype(np.float64)

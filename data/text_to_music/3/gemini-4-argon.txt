@@ -1,0 +1,390 @@
+```python
+def draw():
+    T = 2501
+    K = 513
+    sr = 16000.0
+    n_fft = 1024.0
+    hop_s = 0.004
+    df = sr / n_fft  # 15.625 Hz per bin
+
+    power = np.zeros((K, T), dtype=np.float64)
+    freqs = np.arange(K, dtype=np.float64) * df
+
+    def midi_to_hz(m):
+        return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
+
+    def add_bass_drum(t_onset, vel=1.0, f_base=47.0, is_tom=False):
+        t0 = int(round(t_onset))
+        if t0 >= T or t0 < 0:
+            return
+        dur_frames = 78 if is_tom else 105
+        t1 = min(T, t0 + dur_frames)
+        L = t1 - t0
+        if L <= 2:
+            return
+
+        tau = np.arange(L, dtype=np.float64) * hop_s
+        atk = 1.0 - np.exp(-tau / 0.0045)
+
+        if not is_tom:
+            modes = [
+                (1.00, 1.72, 0.030, 0.145, 54.0),
+                (1.58, 2.28, 0.025, 0.105, 29.0),
+                (1.98, 2.75, 0.024, 0.092, 36.0),
+                (2.32, 3.15, 0.020, 0.075, 22.0),
+                (2.86, 3.80, 0.018, 0.058, 17.5),
+                (3.48, 4.45, 0.016, 0.046, 13.0),
+                (4.18, 5.20, 0.014, 0.038, 9.5),
+                (5.05, 6.10, 0.012, 0.030, 6.5),
+            ]
+        else:
+            modes = [
+                (1.00, 1.48, 0.024, 0.105, 42.0),
+                (1.59, 2.05, 0.020, 0.080, 25.0),
+                (2.00, 2.50, 0.018, 0.070, 28.0),
+                (2.54, 3.05, 0.015, 0.052, 16.0),
+                (3.18, 3.75, 0.014, 0.040, 11.0),
+                (3.92, 4.50, 0.012, 0.032, 7.5),
+            ]
+
+        sigma_k = 0.88
+        for r_end, r_start, tau_f, tau_a, base_amp in modes:
+            f_curve = f_base * (r_end + (r_start - r_end) * np.exp(-tau / tau_f))
+            k_curve = f_curve / df
+            env = vel * base_amp * atk * np.exp(-tau / tau_a)
+            # Smooth tail taper
+            if L > 12:
+                env[-12:] *= np.linspace(1.0, 0.0, 12)
+
+            k_min = max(1, int(np.floor(np.min(k_curve))) - 4)
+            k_max = min(K - 1, int(np.ceil(np.max(k_curve))) + 4)
+            if k_max >= k_min:
+                k_bins = np.arange(k_min, k_max + 1, dtype=np.float64)[:, None]
+                lobe = np.exp(-0.5 * ((k_bins - k_curve[None, :]) / sigma_k) ** 2)
+                power[k_min : k_max + 1, t0:t1] += (env[None, :] * lobe) ** 2
+
+        # Beater impact & drumhead transient (first ~36 ms)
+        L_tr = min(L, 10)
+        tau_tr = np.arange(L_tr, dtype=np.float64) * hop_s
+        # Low-mid felt mallet thud (80 Hz - 550 Hz)
+        env_thud = vel * 11.5 * np.exp(-tau_tr / 0.011)
+        f_sub = freqs[3:42][:, None]
+        thud_spec = np.exp(-0.5 * ((f_sub - 190.0) / 135.0) ** 2)
+        modal_rip = 0.75 + 0.25 * np.cos(0.42 * np.arange(3, 42)[:, None] + 1.1 * np.arange(L_tr)[None, :])
+        power[3:42, t0 : t0 + L_tr] += (thud_spec * modal_rip * env_thud[None, :]) ** 2
+
+        # Crisp leather/skin snap (300 Hz - 2600 Hz)
+        L_sn = min(L, 6)
+        tau_sn = np.arange(L_sn, dtype=np.float64) * hop_s
+        env_snap = vel * (6.2 if not is_tom else 7.2) * np.exp(-tau_sn / 0.0065)
+        k_s = np.arange(18, 175, dtype=np.float64)[:, None]
+        f_s = k_s * df
+        snap_spec = np.exp(-0.5 * ((f_s - 880.0) / 620.0) ** 2)
+        grain = 0.65 + 0.35 * np.sin(1.73 * k_s + 2.9 * np.arange(L_sn)[None, :])
+        power[18:175, t0 : t0 + L_sn] += (snap_spec * grain * env_snap[None, :]) ** 2
+
+    def add_martial_accent(t_onset, vel=0.7):
+        # Tight dry military snare/rim transient to reinforce major war drum hits
+        t0 = int(round(t_onset))
+        if t0 >= T or t0 < 0:
+            return
+        L = min(T - t0, 18)
+        if L <= 2:
+            return
+        tau = np.arange(L, dtype=np.float64) * hop_s
+        # Snare body modes at ~195 Hz and ~310 Hz
+        for f_m, a_m, t_d in [(195.0, 14.0, 0.022), (312.0, 10.5, 0.018)]:
+            k0 = f_m / df
+            k_min = max(1, int(k0) - 3)
+            k_max = min(K - 1, int(k0) + 4)
+            k_bins = np.arange(k_min, k_max + 1, dtype=np.float64)[:, None]
+            lobe = np.exp(-0.5 * ((k_bins - k0) / 0.85) ** 2)
+            env = vel * a_m * (1.0 - np.exp(-tau / 0.003)) * np.exp(-tau / t_d)
+            power[k_min : k_max + 1, t0 : t0 + L] += (env[None, :] * lobe) ** 2
+
+        # Crisp dry snare wire burst (450 Hz - 4200 Hz, fast 22 ms decay)
+        L_w = min(L, 11)
+        tau_w = np.arange(L_w, dtype=np.float64) * hop_s
+        env_w = vel * 4.4 * np.exp(-tau_w / 0.014)
+        k_w = np.arange(28, 275, dtype=np.float64)[:, None]
+        f_w = k_w * df
+        spec_w = np.exp(-0.5 * ((f_w - 1650.0) / 1150.0) ** 2)
+        tex = (
+            0.55
+            + 0.25 * np.sin(2.17 * k_w + 3.4 * np.arange(L_w)[None, :])
+            + 0.20 * np.cos(3.61 * k_w - 2.1 * np.arange(L_w)[None, :])
+        )
+        power[28:275, t0 : t0 + L_w] += (spec_w * tex * env_w[None, :]) ** 2
+
+    def add_brass_note(t_onset, dur_frames, midi_note, dyn=0.9, swell=0.0, staccato=False):
+        t0 = int(round(t_onset))
+        if t0 >= T or t0 < 0:
+            return
+        # Dry release tail: only 9 frames (~36 ms) beyond note-off
+        rel_frames = 7 if staccato else 10
+        total_frames = int(round(dur_frames)) + rel_frames
+        t1 = min(T, t0 + total_frames)
+        L = t1 - t0
+        if L <= 4:
+            return
+
+        f0_target = midi_to_hz(midi_note)
+        tau = np.arange(L, dtype=np.float64) * hop_s
+        note_len = max(2, L - rel_frames)
+
+        # Characteristic brass lip-scoop at onset (~13 cents upward lock in 16 ms) + subtle vibrato on sustains
+        scoop = 1.0 - 0.0075 * np.exp(-tau / 0.007)
+        vib_gate = np.clip((tau - 0.16) / 0.10, 0.0, 1.0)
+        vib = 1.0 + 0.0018 * vib_gate * np.sin(2.0 * np.pi * 5.0 * tau + 0.3 * midi_note)
+        f0_curve = f0_target * scoop * vib
+
+        # Amplitude & nonlinear brass brightness ("blat" / cuivre) envelopes
+        atk_time = 0.011 if staccato else 0.015
+        atk = 1.0 - np.exp(-tau / atk_time)
+        blat_burst = 0.32 * np.exp(-((tau - 0.018) / 0.018) ** 2)
+
+        sustain_env = np.ones(L, dtype=np.float64)
+        if swell > 0.0 and note_len > 15:
+            # Dramatic fp -> crescendo swell for sustained war brass chords
+            dip = 1.0 - 0.28 * np.sin(np.pi * np.clip(tau / (note_len * hop_s), 0.0, 1.0))
+            cresc = np.linspace(0.82, 1.0 + 0.35 * swell, L)
+            sustain_env = dip * cresc
+        else:
+            sustain_env = 0.88 + 0.12 * np.exp(-tau / 0.08)
+
+        # Crisp dry release
+        rel_env = np.ones(L, dtype=np.float64)
+        if L > note_len:
+            r_idx = np.arange(L - note_len, dtype=np.float64)
+            rel_env[note_len:] = np.exp(-r_idx / (2.2 if staccato else 3.0)) * np.linspace(1.0, 0.0, L - note_len)
+
+        amp_env = dyn * atk * (sustain_env + blat_burst) * rel_env
+        bright_env = np.clip(0.62 + 0.55 * blat_burst + (0.38 * swell * (tau / max(0.05, L * hop_s))), 0.45, 1.25)
+
+        # Register-specific brass formant parameters (Tuba, Trombone/Horn, Trumpet)
+        if f0_target < 105.0:
+            # Tuba / Contrabass Trombone
+            f_form1, w_form1, g_form1 = 290.0, 190.0, 1.35
+            f_form2, w_form2, g_form2 = 780.0, 380.0, 0.85
+            max_harm = 20
+            base_gain = 15.5
+        elif f0_target < 235.0:
+            # Trombones & French Horns
+            f_form1, w_form1, g_form1 = 540.0, 310.0, 1.45
+            f_form2, w_form2, g_form2 = 1420.0, 620.0, 1.10
+            max_harm = 22
+            base_gain = 13.5
+        else:
+            # Trumpets
+            f_form1, w_form1, g_form1 = 1080.0, 520.0, 1.55
+            f_form2, w_form2, g_form2 = 2450.0, 920.0, 1.20
+            max_harm = 20
+            base_gain = 13.0
+
+        sigma_k = 0.82
+        for n in range(1, max_harm + 1):
+            fn_mean = n * f0_target
+            if fn_mean >= 7300.0:
+                break
+            fn_curve = n * f0_curve
+            kn_curve = fn_curve / df
+
+            # Spectral formant + harmonic tilt
+            form1 = g_form1 * np.exp(-0.5 * ((fn_mean - f_form1) / w_form1) ** 2)
+            form2 = g_form2 * np.exp(-0.5 * ((fn_mean - f_form2) / w_form2) ** 2)
+            spectral_weight = (0.55 / (n ** 0.55)) + form1 / (n ** 0.35) + form2 / (n ** 0.45)
+
+            # High harmonics bloom nonlinearly on attack blat & high dynamics
+            if n >= 3:
+                hf_factor = (bright_env ** (0.28 * min(n - 2, 8)))
+            else:
+                hf_factor = 1.0
+
+            # Gentle ensemble chorus modulation (simulating 3 players per section voice)
+            chorus_rate = 1.15 + 0.28 * n
+            chorus_phase = 0.73 * midi_note + 1.17 * n
+            chorus_mod = 1.0 + 0.13 * np.cos(2.0 * np.pi * chorus_rate * tau + chorus_phase)
+
+            partial_env = base_gain * spectral_weight * amp_env * hf_factor * chorus_mod
+
+            k_min = max(1, int(np.floor(np.min(kn_curve))) - 4)
+            k_max = min(K - 1, int(np.ceil(np.max(kn_curve))) + 4)
+            if k_max >= k_min:
+                k_bins = np.arange(k_min, k_max + 1, dtype=np.float64)[:, None]
+                lobe = np.exp(-0.5 * ((k_bins - kn_curve[None, :]) / sigma_k) ** 2)
+                power[k_min : k_max + 1, t0:t1] += (partial_env[None, :] * lobe) ** 2
+
+        # Crisp brass lip/tongue attack chiff (first 16 ms around main formant)
+        L_ch = min(L, 5)
+        tau_ch = np.arange(L_ch, dtype=np.float64) * hop_s
+        env_ch = dyn * 2.4 * np.exp(-tau_ch / 0.006)
+        k_c0 = max(6, int(f_form1 / df) - 14)
+        k_c1 = min(220, int((f_form1 + f_form2) * 0.65 / df) + 18)
+        if k_c1 > k_c0:
+            k_c = np.arange(k_c0, k_c1, dtype=np.float64)[:, None]
+            f_c = k_c * df
+            ch_spec = np.exp(-0.5 * ((f_c - f_form1 * 1.2) / (w_form1 * 1.1)) ** 2)
+            ch_rip = 0.65 + 0.35 * np.cos(1.9 * k_c + 0.5 * midi_note)
+            power[k_c0:k_c1, t0 : t0 + L_ch] += (ch_spec * ch_rip * env_ch[None, :]) ** 2
+
+    def add_brass_chord(beat_start, beat_dur, midi_notes, dyn=0.9, swell=0.0, staccato=False):
+        t_onset = t_start + beat_start * beat_frames
+        dur_frames = beat_dur * beat_frames
+        # Slight human section micro-stagger (within 1-2 frames) for realism
+        for idx, m in enumerate(midi_notes):
+            offset = (idx % 3) * 0.6
+            voice_scale = 1.05 if idx == 0 or idx == len(midi_notes) - 1 else 0.92
+            add_brass_note(
+                t_onset + offset,
+                dur_frames,
+                m,
+                dyn=dyn * voice_scale,
+                swell=swell,
+                staccato=staccato,
+            )
+
+    # Tempo & grid setup: 133.9 BPM (1 beat = 112 frames = 0.448s, 20 beats total)
+    t_start = 96  # 0.384 s leading silence
+    beat_frames = 112.0
+
+    # =========================================================================
+    # 1. PROMINENT BASS DRUMS & WAR TOMS (90s War Movie Battle Rhythm)
+    # =========================================================================
+    # Format: (beat, velocity, f_base_hz, is_tom, has_martial_accent)
+    drum_score = [
+        # Bar 1: Martial Call
+        (0.00, 1.04, 46.0, False, True),
+        (0.75, 0.80, 50.0, False, False),
+        (1.00, 0.95, 47.0, False, True),
+        (2.00, 0.98, 46.0, False, False),
+        (2.50, 0.84, 52.0, False, False),
+        (2.75, 0.76, 68.0, True, False),
+        (3.00, 0.95, 47.0, False, True),
+        (3.50, 0.80, 54.0, False, False),
+        (3.75, 0.85, 64.0, True, False),
+
+        # Bar 2: Counter-Attack
+        (4.00, 1.04, 46.0, False, True),
+        (4.50, 0.82, 50.0, False, False),
+        (5.00, 0.96, 47.0, False, True),
+        (5.75, 0.78, 52.0, False, False),
+        (6.00, 0.98, 46.0, False, False),
+        (6.50, 0.86, 50.0, False, False),
+        (6.75, 0.82, 66.0, True, False),
+        (7.00, 0.96, 47.0, False, True),
+        (7.50, 0.84, 50.0, False, False),
+        (7.75, 0.90, 48.0, False, False),
+
+        # Bar 3: Full Scale Assault
+        (8.00, 1.06, 45.0, False, True),
+        (8.50, 0.85, 50.0, False, False),
+        (8.75, 0.88, 48.0, False, False),
+        (9.00, 0.98, 46.0, False, True),
+        (9.50, 0.82, 65.0, True, False),
+        (10.00, 1.00, 46.0, False, False),
+        (10.25, 0.80, 68.0, True, False),
+        (10.50, 0.90, 49.0, False, False),
+        (11.00, 0.98, 46.0, False, True),
+        (11.50, 0.88, 49.0, False, False),
+        (11.75, 0.84, 64.0, True, False),
+
+        # Bar 4: Climax Fanfare & 16th-Note War Drum Barrage
+        (12.00, 1.06, 45.0, False, True),
+        (12.75, 0.85, 50.0, False, False),
+        (13.00, 0.98, 46.0, False, True),
+        (13.50, 0.86, 50.0, False, False),
+        (14.00, 1.00, 46.0, False, True),
+        (14.25, 0.80, 70.0, True, False),
+        (14.50, 0.90, 48.0, False, False),
+        (14.75, 0.84, 65.0, True, False),
+        (15.00, 0.98, 46.0, False, True),
+        (15.25, 0.86, 62.0, True, False),
+        (15.50, 0.94, 48.0, False, False),
+        (15.75, 0.96, 47.0, False, True),
+
+        # Bar 5 / Finale: Final Stingers & Punctuation Boom
+        (16.00, 1.08, 45.0, False, True),
+        (16.50, 0.96, 47.0, False, True),
+        (16.75, 0.88, 50.0, False, False),
+        (17.00, 1.08, 45.0, False, True),
+        (18.75, 0.86, 50.0, False, False),
+        (19.00, 1.08, 45.0, False, True),
+    ]
+
+    for beat_pos, vel, f_b, is_tom, has_acc in drum_score:
+        t_hit = t_start + beat_pos * beat_frames
+        add_bass_drum(t_hit, vel=vel, f_base=f_b, is_tom=is_tom)
+        if has_acc:
+            add_martial_accent(t_hit, vel=0.68 * vel)
+
+    # =========================================================================
+    # 2. DRY BRASS SECTION HARMONIES (Tuba, Trombones, French Horns, Trumpets)
+    # =========================================================================
+    # MIDI reference:
+    # C1=24, F1=29, G1=31, Ab1=32, Bb1=34
+    # C2=36, Db2=37, D2=38, Eb2=39, F2=41, G2=43, Ab2=44, A2=45, Bb2=46
+    # C3=48, Db3=49, D3=50, Eb3=51, E3=52, F3=53, G3=55, Ab3=56, Bb3=58, B3=59
+    # C4=60, Db4=61, D4=62, Eb4=63, E4=64, F4=65, G4=67, Ab4=68
+
+    brass_score = [
+        # --- Bar 1: C Minor Martial Ostinato & Ab Major Heroic/Dark Hold ---
+        (0.00, 0.40, [36, 43, 48, 51, 55, 60], 0.90, 0.0, True),            # Cm stab
+        (0.50, 0.18, [36, 43, 48], 0.58, 0.0, True),                        # Low brass pulse
+        (0.75, 0.20, [36, 43, 48, 51, 55, 60], 0.80, 0.0, True),            # Cm 16th pickup
+        (1.00, 0.82, [36, 44, 48, 53, 56, 60], 0.92, 0.35, False),          # Fm/C marcato hold
+        (2.00, 0.40, [36, 43, 48, 51, 55, 60], 0.88, 0.0, True),            # Cm stab
+        (2.50, 0.40, [34, 41, 46, 50, 53, 58], 0.88, 0.0, True),            # Bb major martial step
+        (3.00, 0.86, [32, 39, 44, 48, 51, 56, 60], 0.94, 0.45, False),      # Ab major sustain
+
+        # --- Bar 2: Upper Brass Fanfare & Phrygian/Dominant Snarl ---
+        (4.00, 0.40, [32, 39, 44, 48, 51, 56, 60, 63], 0.92, 0.0, True),    # Ab major stab
+        (4.50, 0.40, [32, 39, 44, 48, 51, 58, 63, 67], 0.92, 0.0, True),    # Abmaj9 fanfare leap
+        (5.00, 0.65, [31, 38, 43, 47, 50, 55, 59, 62], 0.95, 0.35, False),  # G major dominant
+        (5.75, 0.20, [31, 38, 43, 50, 55, 59, 62], 0.82, 0.0, True),        # G pickup
+        (6.00, 0.40, [29, 36, 41, 44, 48, 53, 56, 60], 0.92, 0.0, True),    # Fm stab
+        (6.50, 0.40, [37, 44, 49, 53, 56, 61, 65], 0.94, 0.0, True),        # Db major Neapolitan
+        (7.00, 0.86, [31, 38, 43, 47, 50, 53, 55, 59, 62], 0.96, 0.55, False),  # G7 dominant snarl
+
+        # --- Bar 3: Relentless Syncopated Assault ---
+        (8.00, 0.40, [36, 43, 48, 51, 55, 60, 63, 67], 0.96, 0.0, True),    # Cm high fortissimo stab
+        (8.50, 0.20, [36, 43, 48, 51, 55, 60, 63], 0.85, 0.0, True),        # 16th brass double-tongue 1
+        (8.75, 0.20, [36, 43, 48, 51, 55, 60, 63], 0.90, 0.0, True),        # 16th brass double-tongue 2
+        (9.00, 0.84, [32, 39, 44, 48, 51, 56, 60, 63, 68], 0.96, 0.45, False),  # Ab major soaring chord
+        (10.00, 0.40, [29, 36, 41, 44, 48, 53, 56, 60, 65], 0.94, 0.0, True),   # Fm chord
+        (10.50, 0.40, [34, 41, 46, 49, 53, 58, 61, 65], 0.94, 0.0, True),   # Bbm dark modal chord
+        (11.00, 0.86, [36, 43, 48, 52, 55, 58, 60, 64, 67], 0.98, 0.55, False), # C7 dramatic twist
+
+        # --- Bar 4: Climactic Brass Fanfare ---
+        (12.00, 0.66, [29, 36, 41, 44, 48, 53, 56, 60, 65], 0.98, 0.40, False), # Fm climax arrival
+        (12.75, 0.20, [29, 36, 41, 48, 53, 56, 60, 63], 0.88, 0.0, True),   # Fm7 pickup
+        (13.00, 0.84, [37, 44, 49, 53, 56, 61, 65, 68], 0.98, 0.50, False), # Db major epic fanfare peak
+        (14.00, 0.40, [38, 45, 50, 53, 56, 60, 62, 65], 0.95, 0.0, True),   # Dm7b5 war tension
+        (14.50, 0.40, [31, 38, 43, 47, 50, 53, 55, 62, 67], 0.96, 0.0, True),   # G7 dominant
+        (15.00, 0.40, [31, 38, 43, 47, 50, 53, 56, 59, 65], 0.98, 0.0, True),   # G7b9 piercing stab
+        (15.50, 0.40, [31, 38, 43, 47, 50, 53, 59, 62, 67], 1.00, 0.0, True),   # G7 high pickup
+
+        # --- Bar 5 / Finale: Tutti Stingers & Final Swell to Dry Cutoff ---
+        (16.00, 0.40, [24, 36, 43, 48, 51, 55, 60, 63, 67], 1.02, 0.0, True),   # Cm tutti stinger 1
+        (16.50, 0.40, [24, 36, 43, 48, 51, 55, 60, 63, 67], 0.98, 0.0, True),   # Cm tutti stinger 2
+        (17.00, 2.12, [24, 36, 43, 48, 51, 55, 60, 63, 67], 1.02, 0.85, False), # Final swell & dry cutoff
+    ]
+
+    for b_start, b_dur, notes, dyn, sw, stac in brass_score:
+        add_brass_chord(b_start, b_dur, notes, dyn=dyn, swell=sw, staccato=stac)
+
+    # Convert accumulated power to linear STFT magnitude and then dB in [-80, 0]
+    mag = np.sqrt(power)
+
+    # Clean leading and trailing silence envelopes
+    fade_in = np.clip((np.arange(T, dtype=np.float64) - 80.0) / 14.0, 0.0, 1.0)
+    fade_out = np.clip((2360.0 - np.arange(T, dtype=np.float64)) / 35.0, 0.0, 1.0)
+    mag *= (fade_in * fade_out)[None, :]
+
+    # DC and Nyquist subtle taper for clean Griffin-Lim reconstruction
+    mag[0, :] *= 0.25
+    mag[-1, :] = 0.0
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-4) / 100.0)
+    db = np.clip(db, -80.0, 0.0).astype(np.float32)
+    return db
+```

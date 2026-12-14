@@ -1,0 +1,226 @@
+def draw():
+    grid = np.full((513, 1375), -80.0)
+    power = np.zeros_like(grid)
+    time = np.arange(1375) * 0.004
+    freq = np.arange(513)[:, None] * 15.625
+    tau = 2.0 * np.pi
+
+    notes = [
+        (71, 0.025, 0.177, 1.00, 0.023, -3.0, -29,  8, 5.35),
+        (72, 0.176, 0.315, 0.94, 0.015,  2.0, -14,  9, 5.60),
+        (74, 0.379, 0.571, 1.08, 0.023,  4.0, -24, 13, 5.45),
+        (71, 0.634, 0.930, 0.98, 0.026, -2.0, -19, 17, 5.25),
+        (69, 0.983, 1.825, 1.02, 0.031, -3.0, -32, 26, 5.32),
+        (67, 1.865, 1.975, 0.82, 0.018, -4.0, -21,  6, 5.60),
+        (71, 1.987, 2.167, 1.01, 0.018,  3.0, -25, 11, 5.50),
+        (69, 2.173, 3.067, 0.99, 0.018, -2.0,   9, 27, 5.58),
+        (67, 3.125, 3.241, 0.85, 0.020, -5.0, -25,  7, 5.40),
+        (71, 3.275, 3.420, 1.04, 0.019,  2.0, -30,  9, 5.65),
+        (69, 3.426, 3.815, 0.96, 0.017, -3.0,  11, 21, 5.38),
+        (74, 4.373, 4.623, 1.07, 0.027, -1.0, -33, 14, 5.28),
+        (74, 4.663, 4.936, 1.01, 0.021,  3.0, -18, 16, 5.55),
+        (76, 4.976, 5.098, 0.96, 0.019,  1.0, -23,  7, 5.50),
+        (78, 5.104, 5.238, 1.01, 0.015,  4.0, -17,  8, 5.65),
+        (79, 5.238, 5.469, 1.08, 0.015,  1.0, -16, 15, 5.45)
+    ]
+
+    spectra = {
+        67: [-1.8, 0.0, -4.6, -10.8, -14.5, -13.1, -18.2, -21.7,
+             -24.0, -25.4, -30.8, -32.0, -34.5, -39.2, -37.5, -40.3,
+             -44.5, -46.4, -48.0, -50.0],
+        69: [-0.6, -0.3, -6.3, -10.4, -14.7, -15.6, -19.5, -24.5,
+             -23.4, -29.8, -32.2, -34.8, -36.7, -39.5, -41.8, -44.7,
+             -46.5, -49.0],
+        71: [0.0, -1.9, -7.1, -12.7, -12.2, -18.9, -23.8, -24.6,
+             -29.5, -32.7, -35.5, -38.8, -41.7, -43.5, -46.2, -49.7],
+        72: [0.0, -2.8, -5.9, -11.6, -14.4, -20.7, -25.6, -25.1,
+             -30.0, -33.1, -37.3, -39.5, -43.4, -46.2, -49.0],
+        74: [0.0, -3.1, -8.6, -10.9, -17.4, -22.8, -23.7, -30.2,
+             -33.8, -37.0, -40.5, -44.5, -47.2, -51.0],
+        76: [0.0, -3.8, -9.8, -13.1, -20.0, -22.5, -28.6, -32.6,
+             -38.2, -41.3, -45.9, -49.5],
+        78: [-0.2, -4.4, -9.1, -16.7, -19.8, -25.0, -30.6, -36.4,
+             -41.5, -46.2, -50.1],
+        79: [0.0, -3.6, -9.7, -16.3, -20.0, -23.8, -31.0, -36.6,
+             -42.1, -47.0]
+    }
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def texture(a, b):
+        v = np.sin(1731.73 * np.sin(a * np.arange(513)[:, None] +
+                                    b * np.arange(1375)[None, :] + 0.73))
+        v = np.pad(v, ((2, 2), (1, 1)))
+        v = v[:, :-2] + 2.0 * v[:, 1:-1] + v[:, 2:]
+        return (v[:-4] + 4.0 * v[1:-3] + 6.0 * v[2:-2] +
+                4.0 * v[3:-1] + v[4:]) / np.sqrt(420.0)
+
+    grain = texture(1.9327, 0.7531) ** 2 + texture(0.7189, 2.1473) ** 2
+    grain = 0.12 + 0.88 * grain
+
+    air_shape = (
+        0.10 + 0.50 * np.exp(-((freq - 850.0) / 620.0) ** 2) +
+        0.86 * np.exp(-((freq - 2170.0) / 1280.0) ** 2) +
+        0.54 * np.exp(-((freq - 4340.0) / 2180.0) ** 2)
+    ) * (1.0 - np.exp(-(freq / 240.0) ** 2))
+    tongue_shape = (
+        0.68 * np.exp(-((freq - 1150.0) / 860.0) ** 2) +
+        0.83 * np.exp(-((freq - 3000.0) / 1950.0) ** 2) +
+        0.29 * np.exp(-((freq - 5750.0) / 1900.0) ** 2)
+    )
+    key_shape = (
+        0.73 * np.exp(-((freq - 365.0) / 175.0) ** 2) +
+        0.62 * np.exp(-((freq - 1120.0) / 340.0) ** 2) +
+        0.27 * np.exp(-((freq - 2370.0) / 720.0) ** 2)
+    )
+
+    for i, note in enumerate(notes):
+        midi, onset, offset, level, attack, tuning, scoop, depth, rate = note
+        dur = offset - onset
+        prev_gap = onset - notes[i - 1][2] if i else 1.0
+        next_gap = notes[i + 1][1] - offset if i + 1 < len(notes) else 1.0
+        slur_in = prev_gap < 0.017
+        slur_out = next_gap < 0.017
+        left = max(0, int(np.floor((onset - 0.018) / 0.004)))
+        right = min(1375, int(np.ceil((offset + 0.058) / 0.004)))
+        t = time[left:right]
+        u = t - onset
+        age = np.maximum(u, 0.0)
+        remain = offset - t
+        pos = np.clip(u / dur, 0.0, 1.0)
+        phase = 0.83 + i * 2.317
+        release = 0.011 if slur_out else (0.034 if dur > 0.35 else 0.024)
+        release_start = 0.008 if slur_out else (0.039 if dur > 0.35 else 0.020)
+        opening = smooth((u + 0.004) / (attack + 0.004))
+        closing = smooth((remain + release) / (release_start + release))
+        env = opening * closing
+
+        if i == 4:
+            contour = np.interp(pos, [0, .075, .25, .48, .70, .85, 1.0],
+                                [.88, 1.02, .89, .93, 1.01, .96, .72])
+        elif i == 7:
+            contour = np.interp(pos, [0, .07, .23, .42, .66, .84, 1.0],
+                                [.96, 1.01, .92, .88, .98, 1.03, .74])
+        elif i == 10:
+            contour = np.interp(pos, [0, .14, .39, .69, .87, 1.0],
+                                [.94, 1.04, .94, .88, .79, .64])
+        elif i == 15:
+            contour = np.interp(pos, [0, .18, .56, .83, 1.0],
+                                [.91, 1.01, 1.04, .96, .81])
+        else:
+            contour = np.interp(pos, [0, .16, .39, .72, 1.0],
+                                [.88, 1.03, .98, .94, .87 if slur_out else .79])
+
+        vibrato_phase = tau * (
+            rate * age + 0.17 * age * age +
+            0.026 * np.sin(tau * 1.85 * age + phase)
+        ) + phase
+        vibrato_rise = smooth((age - 0.030) / min(0.245, 0.65 * dur))
+        vibrato = vibrato_rise * (
+            np.sin(vibrato_phase) + 0.105 * np.sin(2.0 * vibrato_phase - 0.7)
+        )
+        vibrato *= 0.90 + 0.10 * np.sin(tau * 1.62 * age + phase)
+        drift = (2.6 * np.sin(tau * 2.35 * age + phase * 0.7) +
+                 1.35 * np.sin(tau * 8.43 * age + phase) +
+                 0.72 * np.sin(tau * 15.71 * age + 1.7 * phase) +
+                 0.39 * np.sin(tau * 28.6 * age + 0.4 * phase))
+        cents = tuning + drift + depth * vibrato
+        cents += scoop * np.exp(-age / (0.014 if slur_in else 0.025))
+        cents += (3.5 if slur_in else 5.5) * np.exp(-((age - 0.044) / 0.029) ** 2)
+        if not slur_out:
+            cents -= (14.0 if dur > 0.30 else 8.0) * smooth(
+                (0.052 - remain) / 0.070)
+        else:
+            direction = notes[i + 1][0] - midi
+            cents += 3.2 * direction * smooth((0.013 - remain) / 0.024)
+
+        fundamental = 440.0 * np.exp2((midi - 69.0) / 12.0 + cents / 1200.0)
+        pressure = (1.0 + 0.028 * vibrato_rise * np.sin(vibrato_phase - 0.77) +
+                    0.013 * np.sin(tau * 10.7 * age + phase) +
+                    0.009 * np.sin(tau * 17.93 * age + 2.1 * phase) +
+                    0.006 * np.sin(tau * 31.43 * age + 0.32 * phase))
+        body = level * contour * pressure
+        strength = 0.216 * env * body
+        bite = np.exp(-((age - attack - 0.010) / 0.032) ** 2)
+        color = (5.7 * (body - 0.91) + (0.51 if slur_in else 0.87) * bite +
+                 0.27 * vibrato_rise * np.sin(vibrato_phase + 0.43) +
+                 0.17 * np.sin(tau * 3.25 * age + 1.4 * phase) -
+                 0.85 * (1.0 - closing))
+        local_grain = grain[:, left:right]
+        spectrum = spectra[midi]
+
+        for j, db in enumerate(spectrum):
+            h = j + 1
+            center = h * fundamental
+            if np.min(center) > 8200.0:
+                continue
+            lo = max(0, int(np.floor((np.min(center) - 610.0) / 15.625)))
+            hi = min(513, int(np.ceil((np.max(center) + 610.0) / 15.625)) + 1)
+            if hi <= lo:
+                continue
+            hp = np.log2(float(h))
+            partial_motion = (
+                (0.26 + 0.15 * hp) * np.sin(tau * (3.8 + 0.39 * h) * age +
+                                              phase * 1.23 + 2.43 * h) +
+                (0.12 + 0.10 * hp) * np.sin(tau * (12.5 + 0.87 * h) * age +
+                                              phase * 0.58 + 1.67 * h) +
+                0.16 * np.sin(tau * (23.0 + 0.41 * h) * age + h * 3.73) +
+                0.46 * np.sin(1.53 * h + phase * 0.79)
+            )
+            if h == 1:
+                partial_motion *= 0.46
+            if h == 2:
+                partial_motion += 0.65 * np.sin(tau * 2.15 * age + phase * 0.41)
+            articulation = smooth((u + 0.004 - 0.0014 * hp) /
+                                  (attack + 0.004 + 0.0016 * hp))
+            harmonic_env = closing * articulation
+            amp = 0.216 * body * harmonic_env * np.power(
+                10.0, (db + hp * color + partial_motion) / 20.0)
+            amp *= 1.0 - smooth((center - 7610.0) / 430.0)
+
+            delta = freq[lo:hi] - center[None, :]
+            x = delta / 40.0
+            window = np.sinc(x) + 0.5 * (np.sinc(x - 1.0) + np.sinc(x + 1.0))
+            skirt_width = 69.0 + 5.4 * h
+            skirt_level = (0.011 + 0.0048 * h +
+                           0.019 * bite + 0.019 * (1.0 - harmonic_env))
+            skirt = np.exp(-0.5 * (delta / skirt_width) ** 2)
+            partial_power = window * window
+            partial_power += (skirt * skirt_level[None, :] ** 2 *
+                              local_grain[lo:hi])
+            power[lo:hi, left:right] += partial_power * amp[None, :] ** 2
+
+        breath_gate = smooth((u + 0.011) / 0.019) * smooth((remain + 0.037) / 0.045)
+        breath = 0.00087 * level * breath_gate * (
+            0.77 + 0.23 * contour + 0.09 * np.sin(tau * 7.03 * age + phase) +
+            0.055 * np.sin(tau * 19.73 * age + 1.48 * phase))
+        chiff = (0.00092 if slur_in else 0.00275) * level * np.exp(
+            -((u - 0.009) / (0.011 if slur_in else 0.016)) ** 2)
+        chiff *= smooth((u + 0.014) / 0.012)
+        key = (0.0012 + 0.0004 * np.sin(phase)) * np.exp(
+            -((u - 0.001) / 0.0085) ** 2)
+        key += 0.00061 * np.exp(-((remain - 0.002) / 0.009) ** 2)
+        air_power = ((air_shape * breath[None, :]) ** 2 +
+                     (tongue_shape * chiff[None, :]) ** 2 +
+                     (key_shape * key[None, :]) ** 2)
+        power[:, left:right] += air_power * local_grain
+
+    p = np.pad(power, ((0, 0), (2, 2)))
+    dry = (0.025 * p[:, :-4] + 0.185 * p[:, 1:-3] +
+           0.580 * p[:, 2:-2] + 0.185 * p[:, 3:-1] + 0.025 * p[:, 4:])
+    mixed = dry.copy()
+    damping = 1.0 / (1.0 + (freq / 4700.0) ** 2)
+    for delay, gain in [(4, 0.067), (7, 0.052), (11, 0.042), (16, 0.032)]:
+        mixed[:, delay:] += gain * gain * damping * dry[:, :-delay]
+    for delay in range(9, 83, 2):
+        gain2 = 0.00136 * np.exp(-(delay - 9) / 9.7)
+        mixed[:, delay:] += gain2 * damping * damping * dry[:, :-delay]
+
+    boundary = smooth((time - 0.006) / 0.011) * smooth((5.492 - time) / 0.025)
+    mixed *= boundary[None, :] ** 2
+    magnitude = np.sqrt(np.maximum(mixed, 0.0)) * 100.0
+    grid[:] = np.clip(20.0 * np.log10(np.maximum(magnitude / 100.0, 0.0001)),
+                      -80.0, 0.0)
+    return grid

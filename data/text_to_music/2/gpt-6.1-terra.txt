@@ -1,0 +1,82 @@
+def draw():
+    grid = np.full((513, 2501), -80.0)
+    mag = np.zeros((513, 2501))
+    dt = 0.004
+    freqs = np.arange(513) * 15.625
+
+    def note(midi, start, duration, strength, bright=1.0):
+        f0 = 440.0 * 2.0 ** ((midi - 69.0) / 12.0)
+        a = max(0, int(start / dt))
+        b = min(2501, int((start + duration + 0.12) / dt))
+        if b <= a:
+            return
+        t = np.arange(a, b) * dt - start
+        attack = np.clip(t / 0.012, 0.0, 1.0)
+        decay = np.exp(-np.maximum(t, 0.0) / (0.22 + duration * 0.5))
+        release = np.clip((duration + 0.10 - t) / 0.10, 0.0, 1.0)
+        env = attack * decay * release
+        for h in range(1, min(28, int(8000.0 / f0)) + 1):
+            center = f0 * h
+            width = 13.0 + center * 0.0015
+            lo = max(0, int((center - 3.0 * width) / 15.625))
+            hi = min(513, int((center + 3.0 * width) / 15.625) + 1)
+            shape = np.exp(-0.5 * ((freqs[lo:hi] - center) / width) ** 2)
+            overtone = h ** (-1.12) * np.exp(-h / (9.0 * bright))
+            overtone *= 0.78 + 0.22 * np.cos(h * 1.73 + midi * 0.17)
+            harmonic_env = env * np.exp(-np.maximum(t, 0.0) * h * 0.35)
+            mag[lo:hi, a:b] += strength * overtone * shape[:, None] * harmonic_env[None, :]
+
+    def brush(start, strength):
+        a = max(0, int(start / dt))
+        b = min(2501, a + 15)
+        t = np.arange(b - a) * dt
+        env = np.exp(-t / 0.018)
+        color = (freqs / 900.0) * np.exp(-freqs / 1500.0)
+        color *= 0.7 + 0.3 * np.cos(freqs * 0.013) ** 2
+        mag[:, a:b] += strength * color[:, None] * env[None, :]
+
+    chords = [
+        [45, 52, 57, 60, 64],
+        [43, 50, 55, 59, 62],
+        [41, 48, 53, 57, 60],
+        [40, 47, 52, 56, 59],
+    ]
+    beat = 0.4
+    beginning = 0.32
+    for i in range(24):
+        chord = chords[(i // 4) % 4]
+        base = beginning + i * beat
+        note(chord[0] - 12, base, 0.25, 11.5 if i % 4 == 0 else 8.5, 0.8)
+        note(chord[0], base, 0.24, 8.0, 0.8)
+        for subdivision in range(2):
+            onset = base + subdivision * 0.2
+            if i == 23 and subdivision == 1:
+                continue
+            up = subdivision == 1
+            level = 7.0 if not up else 5.0
+            if i % 4 == 0 and not up:
+                level *= 1.2
+            brush(onset, 2.3 if not up else 1.5)
+            for j in range(1, 5):
+                idx = 5 - j if up else j
+                delay = (j - 1) * 0.009
+                note(chord[idx], onset + delay, 0.19 if up else 0.24,
+                     level * (0.85 + 0.08 * j), 1.15)
+
+    melody = [
+        69, 72, 76, 77, 76, 72, 71, 67,
+        67, 71, 74, 76, 74, 71, 69, 67,
+        69, 72, 77, 76, 72, 69, 72, 74,
+        76, 77, 76, 74, 72, 71, 68, 71,
+        69, 72, 76, 81, 79, 76, 72, 69,
+        71, 74, 76, 74, 72, 71, 68, 69
+    ]
+    for j in range(48):
+        start = beginning + j * 0.2 + 0.025
+        length = 0.16 if j % 4 != 3 else 0.23
+        if j == 47:
+            length = 0.17
+        note(melody[j], start, length, 7.2 if j % 4 == 0 else 5.8, 1.2)
+
+    grid[:] = np.clip(20.0 * np.log10(np.maximum(mag, 0.01) / 100.0), -80.0, 0.0)
+    return grid

@@ -1,0 +1,108 @@
+def draw():
+    sr = 16000
+    hop = 64
+    T = 1171
+    nb = 513
+    freqs = np.arange(nb) * 16000.0 / 1024.0
+    t = np.arange(T) * hop / sr
+
+    notes = [
+        (66, 0.0, 1.45, 'a'),
+        (59, 1.8, 2.777, 'e'),
+        (71, 2.777, 3.417, 'e'),
+        (69, 3.417, 4.084, 'v'),
+        (68, 4.084, 4.341, 'r'),
+        (68, 4.341, 4.681, 'u'),
+    ]
+    vowels = {
+        'a': (850, 1220, 2810),
+        'e': (610, 2330, 2990),
+        'v': (550, 1700, 2600),
+        'r': (500, 1350, 1700),
+        'u': (370, 950, 2670),
+    }
+
+    f0 = np.zeros(T)
+    F = np.zeros((T, 3))
+    env = np.zeros(T)
+    last_f0 = 440.0
+    last_F = np.array(vowels['a'], dtype=float)
+    for i in range(T):
+        ti = t[i]
+        idx = -1
+        for j, n in enumerate(notes):
+            if n[1] <= ti < n[2]:
+                idx = j
+                break
+        if idx >= 0:
+            p, on, off, v = notes[idx]
+            last_f0 = 440.0 * 2 ** ((p - 69) / 12.0)
+            last_F = np.array(vowels[v], dtype=float)
+            f0[i] = last_f0
+            F[i] = last_F
+            a = min(1.0, (ti - on) / 0.03)
+            r = min(1.0, (off - ti) / 0.03)
+            # legato: do not dip between connected notes
+            if idx > 0 and abs(notes[idx - 1][2] - on) < 1e-3:
+                a = 1.0
+            if idx < len(notes) - 1 and abs(notes[idx + 1][1] - off) < 1e-3:
+                r = 1.0
+            env[i] = max(0.0, min(a, r))
+        else:
+            f0[i] = last_f0
+            F[i] = last_F
+            env[i] = 0.0
+
+    # fill f0/F during gaps with next note values for smoothness
+    for i in range(T):
+        if env[i] == 0.0:
+            for j, n in enumerate(notes):
+                if n[1] > t[i]:
+                    f0[i] = 440.0 * 2 ** ((n[0] - 69) / 12.0)
+                    F[i] = np.array(vowels[n[3]], dtype=float)
+                    break
+
+    def smooth(x, w):
+        k = np.ones(w) / w
+        pad = w // 2
+        xp = np.concatenate([np.full(pad, x[0]), x, np.full(pad, x[-1])])
+        return np.convolve(xp, k, mode='valid')[:len(x)]
+
+    f0 = smooth(f0, 15)
+    for c in range(3):
+        F[:, c] = smooth(F[:, c], 25)
+    env = smooth(env, 5)
+
+    spec = np.full((nb, T), 1e-4)
+    bws = [90.0, 120.0, 170.0]
+    hts = [1.0, 0.55, 0.35]
+    sig = 22.0
+    for i in range(T):
+        if env[i] < 0.01:
+            continue
+        tt = t[i]
+        # vibrato after onset of long notes
+        vib = 1.0 + 0.012 * np.sin(2 * np.pi * 5.5 * tt) * min(1.0, tt / 0.5)
+        f = f0[i] * vib
+        nh = int(7800 // f)
+        h = np.arange(1, nh + 1)
+        hf = h * f
+        gain = np.zeros(nh)
+        for c in range(3):
+            gain += hts[c] / (1.0 + ((hf - F[i, c]) / bws[c]) ** 2)
+        # singer's formant-ish boost
+        gain += 0.12 / (1.0 + ((hf - 3000.0) / 500.0) ** 2)
+        amp = 0.45 * env[i] * gain / (h ** 0.7)
+        d = (freqs[:, None] - hf[None, :]) / sig
+        spec[:, i] += (amp[None, :] * np.exp(-0.5 * d * d)).sum(axis=1)
+        # breath noise floor
+        spec[:, i] += env[i] * 0.003 * (1.0 + 2.0 / (1.0 + ((freqs - 3500) / 2000.0) ** 2))
+
+    # short "f" fricative at start and "w"/"y" hints
+    for i in range(T):
+        if t[i] < 0.06:
+            spec[:, i] += 0.02 * (freqs > 3000) * (freqs < 7500) * (1 - t[i] / 0.06)
+
+    db = 20.0 * np.log10(spec)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)

@@ -1,0 +1,334 @@
+def draw():
+    n_bins = 513
+    n_frames = 1451
+    df = 15.625
+    dt_sec = 0.004
+
+    def _u01(idx, ch):
+        x = (np.asarray(idx, dtype=np.int64) & 0xFFFFFFFF) ^ (
+            (np.int64(ch) * 0x9E3779B9) & 0xFFFFFFFF
+        )
+        x = ((x ^ (x >> 16)) * 0x45D9F3B) & 0xFFFFFFFF
+        x = (x ^ ((np.int64(ch) * 0x85EBCA6B) & 0xFFFFFFFF)) & 0xFFFFFFFF
+        x = ((x ^ (x >> 16)) * 0x45D9F3B) & 0xFFFFFFFF
+        x = (x ^ (x >> 16)) & 0xFFFFFFFF
+        return (x.astype(np.float64) + 0.5) / 4294967296.0
+
+    def _gauss2d(ch_a, ch_b):
+        idx = np.arange(n_bins * n_frames, dtype=np.int64)
+        u1 = _u01(idx, ch_a)
+        u2 = _u01(idx, ch_b)
+        rad = np.sqrt(-2.0 * np.log(u1))
+        ang = 2.0 * np.pi * u2
+        g1 = (rad * np.cos(ang)).reshape(n_bins, n_frames)
+        g2 = (rad * np.sin(ang)).reshape(n_bins, n_frames)
+        return g1, g2
+
+    def _smooth2d(arr, gk, gt):
+        rk = len(gk) // 2
+        rt = len(gt) // 2
+        pad_k = np.pad(arr, ((rk, rk), (0, 0)), mode="reflect")
+        tmp = np.zeros_like(arr)
+        for i in range(len(gk)):
+            tmp += gk[i] * pad_k[i : i + n_bins, :]
+        pad_t = np.pad(tmp, ((0, 0), (rt, rt)), mode="reflect")
+        out = np.zeros_like(arr)
+        for j in range(len(gt)):
+            out += gt[j] * pad_t[:, j : j + n_frames]
+        return out
+
+    dk = np.arange(-5, 6, dtype=np.float64)
+    gk = np.exp(-0.5 * (dk / 1.72) ** 2)
+    gk /= np.sqrt(np.sum(gk ** 2))
+
+    dt_kern = np.arange(-4, 5, dtype=np.float64)
+    gt = np.exp(-0.5 * (dt_kern / 1.25) ** 2)
+    gt /= np.sqrt(np.sum(gt ** 2))
+
+    raw_u, raw_v = _gauss2d(11, 12)
+    u_field = _smooth2d(raw_u, gk, gt) * np.sqrt(0.5)
+    v_field = _smooth2d(raw_v, gk, gt) * np.sqrt(0.5)
+    v_field[0, :] = 0.0
+    v_field[-1, :] = 0.0
+
+    k_idx = np.arange(n_bins, dtype=np.float64)
+    freqs = k_idx * df
+    t_idx = np.arange(n_frames, dtype=np.float64)
+    t_sec = t_idx * dt_sec
+
+    hp = (freqs / (freqs + 125.0)) ** 2.2
+    hp[0] = 0.0
+    hp[1] *= 0.25
+    hp[2] *= 0.65
+    pink_slope = (1200.0 / (freqs + 450.0)) ** 0.35
+    canopy_bump = 1.0 + 0.55 * np.exp(
+        -0.5 * (np.log((freqs + 50.0) / 2400.0) / 0.80) ** 2
+    )
+    ground_body = 1.0 + 0.22 * np.exp(-0.5 * ((freqs - 410.0) / 230.0) ** 2)
+    air_lp = 1.0 / (1.0 + (freqs / 5800.0) ** 2.6)
+    nyq_taper = 1.0 - 0.35 * np.exp(-(((n_bins - 1) - k_idx) / 10.0) ** 2)
+
+    s_bed = hp * pink_slope * canopy_bump * ground_body * air_lp * nyq_taper
+    s_bed /= np.sqrt(np.mean(s_bed ** 2))
+
+    rise = np.clip((t_idx - 82.0) / 103.0, 0.0, 1.0)
+    fall = np.clip((1368.0 - t_idx) / 103.0, 0.0, 1.0)
+    env_bed = ((0.5 - 0.5 * np.cos(np.pi * rise)) ** 1.15) * (
+        (0.5 - 0.5 * np.cos(np.pi * fall)) ** 1.15
+    )
+
+    gust1 = (
+        0.45 * np.sin(2.0 * np.pi * 0.27 * t_sec + 0.6)
+        + 0.35 * np.sin(2.0 * np.pi * 0.63 * t_sec + 2.1)
+        + 0.20 * np.sin(2.0 * np.pi * 1.18 * t_sec + 4.0)
+    )
+    gust2 = (
+        0.40 * np.sin(2.0 * np.pi * 0.39 * t_sec + 1.4)
+        + 0.35 * np.sin(2.0 * np.pi * 0.87 * t_sec + 3.5)
+        + 0.25 * np.sin(2.0 * np.pi * 1.71 * t_sec + 0.3)
+    )
+
+    fl_idx = np.arange(n_frames, dtype=np.int64)
+    fl_raw = np.sqrt(-2.0 * np.log(_u01(fl_idx, 701))) * np.cos(
+        2.0 * np.pi * _u01(fl_idx, 702)
+    )
+    k_fl = np.exp(-0.5 * (np.arange(-12, 13, dtype=np.float64) / 5.5) ** 2)
+    k_fl /= np.sqrt(np.sum(k_fl ** 2))
+    pad_fl = np.pad(fl_raw, (12, 12), mode="reflect")
+    flutter = np.zeros(n_frames, dtype=np.float64)
+    for j in range(len(k_fl)):
+        flutter += k_fl[j] * pad_fl[j : j + n_frames]
+
+    high_w = np.clip((freqs - 600.0) / 3500.0, 0.0, 1.0)[:, None]
+    mod_tf = (
+        1.0
+        + 0.14 * gust1[None, :] * (1.0 - 0.5 * high_w)
+        + 0.21 * gust2[None, :] * high_w
+    ) * np.clip(1.0 + 0.09 * flutter[None, :], 0.72, 1.35)
+
+    bed_amp = 1.18 * s_bed[:, None] * env_bed[None, :] * mod_tf
+    p_stoch = bed_amp ** 2
+    d_re = np.zeros((n_bins, n_frames), dtype=np.float64)
+    d_im = np.zeros((n_bins, n_frames), dtype=np.float64)
+
+    n_mid = 580
+    m_idx = np.arange(n_mid, dtype=np.int64)
+    m_t0 = 78.0 + 1292.0 * _u01(m_idx, 101)
+    m_keep = _u01(m_idx, 102)
+    m_ufc = _u01(m_idx, 103)
+    m_ubw = _u01(m_idx, 104)
+    m_utau = _u01(m_idx, 105)
+    m_uamp = _u01(m_idx, 106)
+
+    mid_lp = 1.0 / (1.0 + (freqs / 6200.0) ** 2.5)
+    mid_lp[0] = 0.0
+
+    for i in range(n_mid):
+        t0 = m_t0[i]
+        p_keep = min(1.0, (t0 - 75.0) / 70.0) * min(1.0, (1374.0 - t0) / 70.0)
+        if m_keep[i] > p_keep:
+            continue
+        t_lo = max(75, int(t0) - 4)
+        t_hi = min(1376, int(t0) + 11)
+        if t_hi <= t_lo:
+            continue
+        env_m = min(1.0, (t0 - 74.0) / 55.0) * min(1.0, (1375.0 - t0) / 55.0)
+        gust_m = 1.0 + 0.18 * gust2[int(t0)]
+        fc = 420.0 * ((5200.0 / 420.0) ** m_ufc[i])
+        bw = 0.48 + 0.42 * m_ubw[i]
+        tau = 1.6 + 2.6 * m_utau[i]
+        amp = (0.65 + 2.15 * (m_uamp[i] ** 2.0)) * env_m * gust_m
+
+        dt = np.arange(t_lo, t_hi, dtype=np.float64) - t0
+        et = np.where(
+            dt < 0.0, np.exp(-0.5 * (dt / 1.45) ** 2), np.exp(-dt / tau)
+        )
+        ek = (
+            np.exp(-0.5 * (np.log((freqs + 70.0) / fc) / bw) ** 2)
+            + 0.35
+            * np.exp(-0.5 * (np.log((freqs + 70.0) / (1.9 * fc)) / (0.75 * bw)) ** 2)
+        ) * mid_lp
+        ek /= max(float(np.max(ek)), 1e-6)
+        p_stoch[:, t_lo:t_hi] += ((amp * ek)[:, None] * et[None, :]) ** 2
+
+    n_fg_max = 220
+    f_idx = np.arange(n_fg_max, dtype=np.int64)
+    fg_ugap = _u01(f_idx, 301)
+    fg_ukeep = _u01(f_idx, 302)
+    fg_ucoal = _u01(f_idx, 303)
+    fg_udist = _u01(f_idx, 304)
+    fg_usurf = _u01(f_idx, 305)
+    fg_uf1 = _u01(f_idx, 306)
+    fg_uf2 = _u01(f_idx, 307)
+    fg_utau = _u01(f_idx, 308)
+    fg_uphi = _u01(f_idx, 309)
+    fg_ubdel = _u01(f_idx, 310)
+    fg_ubfreq = _u01(f_idx, 311)
+    fg_ubchirp = _u01(f_idx, 312)
+    fg_ubamp = _u01(f_idx, 313)
+    fg_ubphi = _u01(f_idx, 314)
+
+    cur_t = 76.5
+    for j in range(n_fg_max):
+        cur_t += 1.8 + 8.8 * (-np.log(fg_ugap[j]))
+        if cur_t >= 1372.0:
+            break
+        p_keep_fg = min(1.0, 0.32 + (cur_t - 76.0) / 48.0) * min(
+            1.0, 0.28 + (1373.0 - cur_t) / 52.0
+        )
+        if fg_ukeep[j] > p_keep_fg:
+            continue
+
+        env_fg = (0.35 + 0.65 * min(1.0, (cur_t - 76.0) / 60.0)) * (
+            0.30 + 0.70 * min(1.0, (1373.0 - cur_t) / 65.0)
+        )
+        is_coal = (155.0 < cur_t < 1295.0) and (fg_ucoal[j] < 0.075)
+        if is_coal:
+            amp_imp_pk = (6.8 + 3.6 * fg_udist[j]) * env_fg
+        else:
+            amp_imp_pk = (2.1 + 7.8 * (fg_udist[j] ** 2.35)) * env_fg
+
+        u_surf = fg_usurf[j]
+        uf1 = fg_uf1[j]
+        uf2 = fg_uf2[j]
+        utau = fg_utau[j]
+        phi_imp = 2.0 * np.pi * fg_uphi[j]
+
+        if is_coal or u_surf < 0.38:
+            f_pk1 = 850.0 + 1750.0 * uf1
+            f_pk2 = 2300.0 + 2900.0 * uf2
+            f_roll = 6300.0
+            hw_imp = 3.10
+            tau_sp = (4.0 + 3.0 * utau) if is_coal else (2.3 + 2.7 * utau)
+            f_sp = 2100.0 + 2100.0 * uf2
+            sp_gain = 0.52 if is_coal else 0.45
+            has_bubble = True
+        elif u_surf < 0.74:
+            f_pk1 = 800.0 + 1600.0 * uf1
+            f_pk2 = 2800.0 + 3000.0 * uf2
+            f_roll = 4600.0 + 2100.0 * uf1
+            hw_imp = 2.95
+            tau_sp = 1.9 + 2.3 * utau
+            f_sp = 2600.0 + 2400.0 * uf2
+            sp_gain = 0.44
+            has_bubble = False
+        else:
+            f_pk1 = 340.0 + 640.0 * uf1
+            f_pk2 = 1250.0 + 1750.0 * uf2
+            f_roll = 3600.0 + 1100.0 * uf2
+            hw_imp = 3.30
+            tau_sp = 2.1 + 2.0 * utau
+            f_sp = 1350.0 + 1650.0 * uf1
+            sp_gain = 0.38
+            has_bubble = False
+
+        ti0 = max(75, int(cur_t) - 4)
+        ti1 = min(1376, int(cur_t) + 5)
+        if ti1 > ti0:
+            dt_i = np.arange(ti0, ti1, dtype=np.float64) - cur_t
+            et_imp = (
+                0.5
+                * (1.0 + np.cos(np.pi * np.clip(dt_i / hw_imp, -1.0, 1.0)))
+                * (np.abs(dt_i) < hw_imp)
+            )
+            ek_imp = (
+                ((freqs / (freqs + 240.0)) ** 1.45)
+                * (
+                    0.55
+                    * np.exp(
+                        -0.5 * (np.log((freqs + 60.0) / f_pk1) / 0.72) ** 2
+                    )
+                    + 0.65
+                    * np.exp(
+                        -0.5 * (np.log((freqs + 60.0) / f_pk2) / 0.64) ** 2
+                    )
+                )
+                / (1.0 + (freqs / f_roll) ** 2.6)
+            )
+            if is_coal:
+                ek_imp += 0.45 * np.exp(
+                    -0.5 * ((freqs - 460.0) / 200.0) ** 2
+                )
+            ek_imp[0] = 0.0
+            ek_imp /= max(float(np.max(ek_imp)), 1e-6)
+
+            patch_imp = (amp_imp_pk * ek_imp)[:, None] * et_imp[None, :]
+            p_stoch[:, ti0:ti1] += 0.55 * (patch_imp ** 2)
+            coh_imp = np.sqrt(0.45) * patch_imp
+            d_re[:, ti0:ti1] += coh_imp * np.cos(phi_imp)
+            d_im[:, ti0:ti1] += coh_imp * np.sin(phi_imp)
+
+        ts0 = max(75, int(cur_t) - 2)
+        ts1 = min(1376, int(cur_t) + 16)
+        if ts1 > ts0:
+            dt_s = np.arange(ts0, ts1, dtype=np.float64) - cur_t
+            et_sp = np.where(
+                dt_s < 0.0,
+                np.exp(-0.5 * (dt_s / 1.30) ** 2),
+                np.exp(-dt_s / tau_sp),
+            )
+            ek_sp = (
+                ((freqs / (freqs + 500.0)) ** 1.7)
+                * np.exp(-0.5 * (np.log((freqs + 90.0) / f_sp) / 0.78) ** 2)
+                / (1.0 + (freqs / 6500.0) ** 2.8)
+            )
+            ek_sp[0] = 0.0
+            ek_sp /= max(float(np.max(ek_sp)), 1e-6)
+            amp_sp = sp_gain * amp_imp_pk
+            p_stoch[:, ts0:ts1] += ((amp_sp * ek_sp)[:, None] * et_sp[None, :]) ** 2
+
+        if has_bubble:
+            t_bub = cur_t + 0.75 + 1.25 * fg_ubdel[j]
+            if is_coal:
+                f_bub = 680.0 * ((1450.0 / 680.0) ** fg_ubfreq[j])
+            else:
+                f_bub = 1050.0 * ((4800.0 / 1050.0) ** fg_ubfreq[j])
+            chirp = 0.07 + 0.10 * fg_ubchirp[j]
+            tau_bub = 1.45 + 1.85 * (1100.0 / f_bub)
+            sig_k = 1.85 + 0.75 * (f_bub / 3200.0)
+            amp_bub = min(13.5, amp_imp_pk * (0.75 + 0.65 * fg_ubamp[j]))
+            phi_bub = 2.0 * np.pi * fg_ubphi[j]
+
+            tb0 = max(75, int(t_bub) - 4)
+            tb1 = min(1376, int(t_bub) + int(4.5 * tau_bub) + 4)
+            kb0 = max(1, int(f_bub / df) - 10)
+            kb1 = min(n_bins - 1, int(f_bub * (1.0 + chirp) / df) + 11)
+            if tb1 > tb0 and kb1 > kb0:
+                dt_b = np.arange(tb0, tb1, dtype=np.float64)[None, :] - t_bub
+                et_b = np.where(
+                    dt_b < 0.0,
+                    np.exp(-0.5 * (dt_b / 1.30) ** 2),
+                    np.exp(-dt_b / tau_bub),
+                )
+                f_inst = f_bub * (
+                    1.0 + chirp * (1.0 - np.exp(-np.maximum(0.0, dt_b) / 2.0))
+                )
+                k_inst = f_inst / df
+                k_sub = np.arange(kb0, kb1, dtype=np.float64)[:, None]
+                ek_b = np.exp(-0.5 * ((k_sub - k_inst) / sig_k) ** 2)
+                patch_b = amp_bub * ek_b * et_b
+                d_re[kb0:kb1, tb0:tb1] += patch_b * np.cos(phi_bub)
+                d_im[kb0:kb1, tb0:tb1] += patch_b * np.sin(phi_bub)
+
+    p_stoch[0, :] = 0.0
+    d_re[0, :] = 0.0
+    d_im[0, :] = 0.0
+    d_im[-1, :] = 0.0
+
+    sig_stoch = np.sqrt(p_stoch)
+    x_re = sig_stoch * u_field + d_re
+    x_im = sig_stoch * v_field + d_im
+    mag = np.sqrt(x_re ** 2 + x_im ** 2)
+
+    gate = np.zeros(n_frames, dtype=np.float64)
+    gate[75:1376] = 1.0
+    ramp_len = 8
+    ramp = 0.5 - 0.5 * np.cos(
+        np.pi * np.arange(1, ramp_len + 1, dtype=np.float64) / (ramp_len + 1)
+    )
+    gate[75 : 75 + ramp_len] = ramp
+    gate[1376 - ramp_len : 1376] = ramp[::-1]
+    mag *= gate[None, :]
+
+    db = 20.0 * np.log10(np.maximum(mag, 1e-2) / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(np.float32)

@@ -1,0 +1,194 @@
+def draw():
+    grid = np.full((513, 1433), -80.0)
+    work = np.zeros_like(grid)
+
+    cfg = dict()
+    cfg["frames"] = 1433
+    cfg["sample_rate"] = 16000
+    cfg["hop"] = 64
+    cfg["bin_hz"] = 15.625
+    cfg["sigma"] = 22.0
+    cfg["base_magnitude"] = 24.0
+    cfg["max_harmonic"] = 27
+
+    freq = np.arange(513) * cfg["bin_hz"]
+    time = np.arange(cfg["frames"]) * cfg["hop"] / cfg["sample_rate"]
+
+    notes = [
+        (0.06, 0.762, 69),
+        (0.762, 1.25, 67),
+        (1.25, 1.51, 67),
+        (1.51, 1.76, 64),
+        (1.76, 2.249, 65),
+        (2.249, 2.97, 64),
+        (3.33, 3.844, 62),
+        (3.844, 4.254, 65),
+        (4.254, 4.644, 67),
+        (4.644, 4.905, 69),
+        (4.905, 5.63, 62)
+    ]
+
+    f0 = np.zeros(cfg["frames"])
+    gate = np.zeros(cfg["frames"])
+
+    attack_delta = [-0.012, -0.008, -0.004, 0.0, 0.004, 0.008]
+    attack_value = [0.0, 0.15, 0.55, 0.80, 0.98, 1.0]
+    release_delta = [-0.008, -0.004, 0.0, 0.004, 0.008, 0.012]
+    release_value = [1.0, 0.98, 0.80, 0.55, 0.15, 0.0]
+
+    for i in range(cfg["frames"]):
+        ti = time[i]
+        for j in range(len(notes)):
+            on, off, midi_note = notes[j]
+            if on <= ti < off:
+                midi = float(midi_note)
+
+                if j > 0 and abs(notes[j - 1][1] - on) < 1e-9 and ti - on < 0.05:
+                    previous_midi = float(notes[j - 1][2])
+                    current_midi = float(midi_note)
+                    midi = previous_midi + (current_midi - previous_midi) * ((ti - on) / 0.05)
+
+                f0[i] = 440.0 * np.power(2.0, (midi - 69.0) / 12.0)
+
+                if j == 0 or notes[j - 1][1] < on - 1e-9:
+                    gate[i] = np.interp(ti - on, attack_delta, attack_value)
+                else:
+                    gate[i] = 1.0
+
+                if j == len(notes) - 1 or notes[j + 1][0] > off + 1e-9:
+                    gate[i] = gate[i] * np.interp(ti - off, release_delta, release_value)
+
+                break
+
+    for i in range(cfg["frames"]):
+        ti = time[i]
+        for j in range(len(notes)):
+            on, off, midi_note = notes[j]
+            start_gap = j == 0 or notes[j - 1][1] < on - 1e-9
+            end_gap = j == len(notes) - 1 or notes[j + 1][0] > off + 1e-9
+            base_f0 = 440.0 * np.power(2.0, (float(midi_note) - 69.0) / 12.0)
+
+            if start_gap and on - 0.012 <= ti < on:
+                candidate = np.interp(ti - on, attack_delta, attack_value)
+                gate[i] = np.maximum(gate[i], candidate)
+                if f0[i] == 0.0:
+                    f0[i] = base_f0
+
+            if end_gap and off <= ti < off + 0.012:
+                candidate = np.interp(ti - off, release_delta, release_value)
+                gate[i] = np.maximum(gate[i], candidate)
+                if f0[i] == 0.0:
+                    f0[i] = base_f0
+
+    vibrato_ramp = np.clip((time - 0.20) / 0.12, 0.0, 1.0)
+    f0 = f0 * (1.0 + 0.009 * vibrato_ramp * np.sin(2.0 * np.pi * 5.5 * time))
+
+    f1 = np.zeros_like(time)
+    f2 = np.zeros_like(time)
+    f3 = np.zeros_like(time)
+    voicing_target = np.zeros_like(time)
+
+    segments = [
+        (0.060, 0.460, 350.0, 2500.0, 3000.0, 1.00),
+        (0.460, 0.540, 500.0, 1600.0, 2600.0, 0.55),
+        (0.540, 0.700, 520.0, 1500.0, 2500.0, 0.95),
+        (0.700, 0.762, 300.0, 1200.0, 2400.0, 0.80),
+        (0.762, 0.840, 350.0, 850.0, 2400.0, 0.85),
+        (0.840, 1.170, 620.0, 1900.0, 2700.0, 1.00),
+        (1.170, 1.250, 300.0, 1300.0, 2400.0, 0.80),
+        (1.250, 1.360, 220.0, 1500.0, 2600.0, 0.50),
+        (1.360, 1.510, 520.0, 1500.0, 2500.0, 0.95),
+        (1.510, 1.590, 300.0, 1000.0, 2300.0, 0.75),
+        (1.590, 1.660, 380.0, 2100.0, 2800.0, 0.85),
+        (1.660, 1.760, 350.0, 850.0, 2400.0, 0.95),
+        (1.760, 1.850, 450.0, 1800.0, 2600.0, 0.55),
+        (1.850, 2.720, 400.0, 2200.0, 2800.0, 1.00),
+        (2.720, 2.800, 0.0, 0.0, 0.0, 0.00),
+        (2.800, 2.970, 0.0, 0.0, 0.0, 0.00),
+        (3.330, 3.380, 0.0, 0.0, 0.0, 0.00),
+        (3.380, 3.440, 600.0, 1000.0, 2400.0, 0.45),
+        (3.440, 5.500, 630.0, 1050.0, 2450.0, 1.00),
+        (5.500, 5.630, 300.0, 1200.0, 2400.0, 0.75)
+    ]
+
+    for i in range(cfg["frames"]):
+        ti = time[i]
+        for start, end, a, b, c, v in segments:
+            if start <= ti < end:
+                f1[i] = a
+                f2[i] = b
+                f3[i] = c
+                voicing_target[i] = v
+                break
+
+    kernel = np.hanning(7)
+    kernel = kernel / kernel.sum()
+
+    f1 = np.convolve(f1, kernel, "same")
+    f2 = np.convolve(f2, kernel, "same")
+    f3 = np.convolve(f3, kernel, "same")
+    voicing_target = np.convolve(voicing_target, kernel, "same")
+    voicing = gate * voicing_target
+
+    freq_column = freq[:, np.newaxis]
+    f0_row = f0[np.newaxis, :]
+    vox_row = voicing[np.newaxis, :]
+    f1_row = f1[np.newaxis, :]
+    f2_row = f2[np.newaxis, :]
+    f3_row = f3[np.newaxis, :]
+
+    for h in range(1, cfg["max_harmonic"] + 1):
+        harmonic_freq = f0 * float(h)
+        active = np.logical_and(voicing > 0.002, harmonic_freq < 8050.0)
+        fc = np.where(active, harmonic_freq, 0.0)[np.newaxis, :]
+
+        d1 = np.clip(fc - f1_row, -800.0, 800.0)
+        d2 = np.clip(fc - f2_row, -1000.0, 1000.0)
+        d3 = np.clip(fc - f3_row, -1200.0, 1200.0)
+
+        formant = 1.0
+        formant = formant + 3.0 * np.exp(-(d1 / 130.0) ** 2)
+        formant = formant + 2.3 * np.exp(-(d2 / 190.0) ** 2)
+        formant = formant + 1.0 * np.exp(-(d3 / 270.0) ** 2)
+        formant = formant * np.exp(-fc / 6500.0)
+
+        peak = cfg["base_magnitude"] * vox_row * np.power(float(h), -1.08) * formant
+        peak = np.where(active[np.newaxis, :], peak, 0.0)
+
+        distance = np.clip(freq_column - fc, -200.0, 200.0)
+        lobe = np.exp(-0.5 * (distance / cfg["sigma"]) ** 2)
+        work = np.maximum(work, peak * lobe)
+
+    noises = [
+        (0.062, 0.100, 3500.0, 2000.0, 1.2),
+        (0.460, 0.540, 1000.0, 700.0, 3.5),
+        (0.460, 0.540, 3000.0, 1400.0, 1.0),
+        (1.250, 1.360, 4000.0, 1700.0, 5.0),
+        (1.760, 1.850, 5600.0, 1600.0, 7.0),
+        (2.790, 2.840, 1900.0, 650.0, 7.0),
+        (2.790, 2.840, 3400.0, 900.0, 2.0),
+        (2.800, 2.970, 6500.0, 1800.0, 14.0),
+        (3.380, 3.440, 1200.0, 500.0, 8.0),
+        (3.380, 3.440, 2400.0, 700.0, 3.0)
+    ]
+
+    noise_levels = [0.0, 0.25, 1.0, 1.0, 0.25, 0.0]
+
+    for start, end, center, bandwidth, amplitude in noises:
+        noise_points = [
+            start - 0.010,
+            start - 0.003,
+            start + 0.005,
+            end - 0.005,
+            end + 0.003,
+            end + 0.010
+        ]
+        time_envelope = np.clip(np.interp(time, noise_points, noise_levels), 0.0, 1.0)
+        noise_distance = np.clip(freq - center, -4.0 * bandwidth, 4.0 * bandwidth)
+        spectral_shape = np.exp(-(noise_distance / bandwidth) ** 2)
+        work = work + amplitude * np.outer(spectral_shape, time_envelope)
+
+    safe_magnitude = np.maximum(work, 0.01)
+    grid[:] = 20.0 * np.log10(safe_magnitude / 100.0)
+    grid[:] = np.clip(grid, -80.0, 0.0)
+    return grid

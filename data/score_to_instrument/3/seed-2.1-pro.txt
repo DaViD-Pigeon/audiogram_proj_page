@@ -1,0 +1,216 @@
+def draw():
+    grid = np.full((513, 1390), -80.0, dtype=np.float64)
+    mag = np.zeros_like(grid)
+
+    n_fft = 1024
+    sample_rate = 16000
+    window_len = 400
+    frame_rate = 250.0
+    bin_hz = sample_rate / n_fft
+    radius = 20
+    fractions = 64
+
+    offsets = np.arange(-radius, radius + 1, dtype=np.float64)
+    spectral_shift = n_fft / window_len
+
+    def dirichlet(distance):
+        return (
+            window_len
+            * np.sinc(window_len * distance / n_fft)
+            / np.sinc(distance / n_fft)
+        )
+
+    kernel = np.zeros((fractions, 2 * radius + 1), dtype=np.float64)
+    for q in range(fractions):
+        distance = offsets - q / fractions
+        window_spectrum = (
+            0.5 * dirichlet(distance)
+            + 0.25 * dirichlet(distance - spectral_shift)
+            + 0.25 * dirichlet(distance + spectral_shift)
+        )
+        kernel[q] = np.abs(window_spectrum) / (window_len / 2.0)
+
+    profiles = {
+        "flute": (
+            (1, 1.00), (2, 0.18), (3, 0.08), (4, 0.04),
+            (5, 0.025), (6, 0.015)
+        ),
+        "clarinet": (
+            (1, 1.00), (2, 0.08), (3, 0.48), (4, 0.06),
+            (5, 0.28), (6, 0.04), (7, 0.18), (8, 0.03),
+            (9, 0.12), (10, 0.025), (11, 0.08), (12, 0.02),
+            (13, 0.05)
+        ),
+        "oboe": (
+            (1, 1.00), (2, 0.52), (3, 0.36), (4, 0.25),
+            (5, 0.18), (6, 0.13), (7, 0.09), (8, 0.065),
+            (9, 0.045), (10, 0.035), (11, 0.025), (12, 0.018)
+        ),
+        "bassoon": (
+            (1, 1.00), (2, 0.62), (3, 0.48), (4, 0.38),
+            (5, 0.30), (6, 0.24), (7, 0.20), (8, 0.16),
+            (9, 0.13), (10, 0.11), (11, 0.09), (12, 0.075),
+            (13, 0.065), (14, 0.055), (15, 0.045), (16, 0.04)
+        )
+    }
+
+    params = {
+        "flute": {
+            "level": 0.32, "attack": 0.030, "release": 0.050,
+            "vibrato": 0.0035, "rate": 5.1, "tremolo": 0.025
+        },
+        "clarinet": {
+            "level": 0.28, "attack": 0.025, "release": 0.050,
+            "vibrato": 0.0018, "rate": 4.7, "tremolo": 0.018
+        },
+        "oboe": {
+            "level": 0.24, "attack": 0.020, "release": 0.045,
+            "vibrato": 0.0060, "rate": 5.8, "tremolo": 0.035
+        },
+        "bassoon": {
+            "level": 0.26, "attack": 0.030, "release": 0.065,
+            "vibrato": 0.0022, "rate": 4.3, "tremolo": 0.020
+        }
+    }
+
+    score = [
+        (67, 0.025, 1.058, "clarinet"),
+        (79, 0.066, 0.759, "flute"),
+        (72, 0.078, 0.791, "oboe"),
+        (60, 0.095, 0.810, "bassoon"),
+        (76, 0.107, 0.738, "flute"),
+        (76, 0.738, 1.109, "flute"),
+        (79, 0.759, 1.128, "flute"),
+        (72, 0.790, 1.143, "oboe"),
+        (60, 0.810, 1.156, "bassoon"),
+        (64, 1.064, 1.261, "clarinet"),
+        (76, 1.110, 1.487, "flute"),
+        (79, 1.128, 1.544, "flute"),
+        (72, 1.143, 1.541, "oboe"),
+        (60, 1.155, 1.516, "bassoon"),
+        (64, 1.262, 1.503, "clarinet"),
+        (76, 1.486, 2.870, "flute"),
+        (64, 1.502, 2.841, "clarinet"),
+        (60, 1.517, 2.858, "bassoon"),
+        (72, 1.541, 2.817, "oboe"),
+        (79, 1.544, 2.919, "flute"),
+        (64, 2.841, 3.589, "clarinet"),
+        (72, 2.847, 3.509, "oboe"),
+        (60, 2.858, 3.654, "bassoon"),
+        (76, 2.870, 3.718, "flute"),
+        (79, 2.919, 3.485, "flute"),
+        (72, 3.532, 4.618, "oboe"),
+        (55, 4.269, 5.556, "bassoon"),
+        (62, 4.304, 5.531, "clarinet"),
+        (74, 4.629, 4.879, "oboe"),
+        (70, 4.902, 5.192, "oboe"),
+        (69, 5.191, 5.556, "oboe")
+    ]
+
+    def render_note(pitch, onset, offset, instrument):
+        p = params[instrument]
+        partials = profiles[instrument]
+        duration = offset - onset
+        f0 = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
+
+        n0 = int(np.ceil(onset * frame_rate - 1e-9))
+        release_end = min(offset + p["release"], 5.556)
+        n1 = int(np.ceil(release_end * frame_rate - 1e-9))
+        n0 = max(n0, 0)
+        n1 = min(n1, 1390)
+        if n1 <= n0:
+            return
+
+        idx = np.arange(n0, n1, dtype=np.int64)
+        t = idx.astype(np.float64) / frame_rate
+        age = t - onset
+
+        attack = min(p["attack"], duration * 0.35)
+        release = p["release"]
+        release_start = release_end - release
+
+        gain = np.zeros_like(t)
+        attack_mask = age < attack
+        gain[attack_mask] = (
+            0.5 - 0.5 * np.cos(np.pi * age[attack_mask] / attack)
+        )
+
+        sustain_mask = (~attack_mask) & (t < release_start)
+        gain[sustain_mask] = 1.0
+
+        release_mask = (
+            (~attack_mask)
+            & (t >= release_start)
+            & (t < release_end)
+        )
+        release_phase = (release_end - t[release_mask]) / release
+        gain[release_mask] = (
+            0.5 - 0.5 * np.cos(np.pi * release_phase)
+        )
+
+        vibrato_gain = np.clip((age - 0.12) / 0.18, 0.0, 1.0)
+        phase = float(pitch) * 0.437 + onset * 0.713
+        vibrato = (
+            p["vibrato"]
+            * vibrato_gain
+            * np.sin(2.0 * np.pi * p["rate"] * age + phase)
+        )
+        tremolo = (
+            1.0
+            + p["tremolo"]
+            * vibrato_gain
+            * np.sin(
+                2.0 * np.pi * (p["rate"] + 0.63) * age
+                + phase * 1.21
+            )
+        )
+        gain = gain * tremolo
+
+        level_mag = 100.0 * p["level"]
+
+        for harmonic, harmonic_amp in partials:
+            bin_position = f0 * harmonic * (1.0 + vibrato) / bin_hz
+            frame_amp = gain * level_mag * harmonic_amp
+
+            for j in range(idx.shape[0]):
+                center_bin = bin_position[j]
+                if center_bin <= 0.0 or center_bin >= 512.0:
+                    continue
+
+                base_bin = int(np.floor(center_bin))
+                if base_bin < 0 or base_bin > 511:
+                    continue
+
+                fractional = center_bin - base_bin
+                q = int(np.floor(fractional * fractions))
+                if q < 0:
+                    q = 0
+                elif q >= fractions:
+                    q = fractions - 1
+
+                low = base_bin - radius
+                high = base_bin + radius + 1
+                kernel_low = 0
+                kernel_high = 2 * radius + 1
+
+                if low < 0:
+                    kernel_low = -low
+                    low = 0
+                if high > 513:
+                    kernel_high -= high - 513
+                    high = 513
+                if high <= low:
+                    continue
+
+                mag[low:high, idx[j]] += (
+                    frame_amp[j] * kernel[q, kernel_low:kernel_high]
+                )
+
+    for note in score:
+        render_note(*note)
+
+    mag = np.clip(mag, 0.0, 100.0)
+    audible = mag >= 0.01
+    grid[audible] = 20.0 * np.log10(mag[audible] / 100.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

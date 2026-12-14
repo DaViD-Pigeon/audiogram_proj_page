@@ -1,0 +1,236 @@
+def draw():
+    grid = np.full((513, 1225), -80.0)
+    time = np.arange(1225) * 0.004
+    freq = np.arange(513) * 15.625
+    power = np.zeros((513, 1225))
+    air = np.zeros((513, 1225))
+    pi = np.pi
+
+    notes = [
+        (66, 0.025, 0.313, 1.00, 1.5),
+        (67, 0.313, 0.443, 0.91, -2.0),
+        (69, 0.448, 0.611, 0.97, 1.0),
+        (71, 0.617, 0.867, 1.07, 3.0),
+        (67, 0.936, 1.168, 0.97, -1.5),
+        (66, 1.256, 1.493, 0.95, 1.0),
+        (62, 1.569, 1.888, 1.01, -2.5),
+        (62, 1.887, 2.457, 0.96, -1.0),
+        (66, 2.532, 2.758, 1.01, 1.0),
+        (69, 2.805, 3.066, 1.05, 2.5),
+        (62, 3.113, 3.434, 0.99, -2.0),
+        (62, 3.434, 3.554, 0.85, -1.5),
+        (67, 3.583, 3.727, 0.98, 0.5),
+        (66, 3.727, 4.054, 1.01, 1.5),
+        (66, 4.054, 4.188, 0.88, 0.0),
+        (67, 4.188, 4.321, 0.94, -1.5),
+        (69, 4.326, 4.610, 1.06, 2.0),
+        (66, 4.640, 4.872, 0.95, -1.0)
+    ]
+
+    spectra = {
+        62: [-2.6, 0.0, -4.0, -7.1, -11.8, -15.2, -13.0,
+             -15.1, -18.5, -21.7, -23.5, -27.0, -25.4, -29.4,
+             -32.7, -31.4, -35.8, -38.2, -37.3, -40.6, -43.4,
+             -42.3, -46.8, -48.4, -49.7, -52.5, -54.0],
+        66: [-0.9, 0.0, -5.1, -9.0, -14.6, -12.1, -16.2,
+             -21.0, -23.6, -24.8, -29.5, -32.1, -31.2, -35.9,
+             -37.1, -39.7, -42.6, -44.5, -46.2, -49.0, -52.0],
+        67: [-0.7, -1.0, -4.7, -10.2, -13.1, -14.3, -17.6,
+             -22.7, -22.0, -27.2, -31.6, -30.7, -34.3, -38.3,
+             -40.2, -42.4, -45.0, -47.1, -49.0, -52.0],
+        69: [0.0, -1.6, -5.6, -11.9, -11.7, -16.7, -21.6,
+             -22.9, -27.3, -30.8, -31.7, -35.4, -38.8, -41.6,
+             -44.2, -47.3, -49.3, -53.0],
+        71: [0.0, -2.4, -7.1, -11.6, -14.6, -20.0, -22.5,
+             -28.1, -30.8, -32.7, -37.4, -40.0, -42.8, -45.7,
+             -49.4, -52.5]
+    }
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def bell(x):
+        return np.exp(-x * x)
+
+    def hann_lobe(x):
+        return np.sinc(x) + 0.5 * (np.sinc(x - 1.0) + np.sinc(x + 1.0))
+
+    def field(seed):
+        a = np.arange(513)[:, None]
+        b = np.arange(1225)[None, :]
+        z = 2.0 * np.mod(np.sin(a * 127.13 + b * 311.73 +
+                              seed * 91.37 + a * b * 0.0179) *
+                         43758.5453, 1.0) - 1.0
+        z = (z + 0.70 * (np.roll(z, 1, axis=0) + np.roll(z, -1, axis=0))
+             + 0.24 * (np.roll(z, 2, axis=0) + np.roll(z, -2, axis=0)))
+        z = (z + 0.67 * (np.roll(z, 1, axis=1) + np.roll(z, -1, axis=1))
+             + 0.19 * (np.roll(z, 2, axis=1) + np.roll(z, -2, axis=1)))
+        return z
+
+    texture = 0.13 + 0.54 * np.hypot(field(1.0), field(4.7))
+    f = freq[:, None]
+    breath_color = (
+        0.13 * bell((f - 460.0) / 360.0)
+        + 0.52 * bell((f - 1350.0) / 850.0)
+        + 0.72 * bell((f - 2780.0) / 1350.0)
+        + 0.45 * bell((f - 4500.0) / 1850.0)
+        + 0.15 * bell((f - 6400.0) / 1400.0)
+    ) * smooth(f / 310.0)
+    tongue_color = (
+        0.66 * bell((f - 680.0) / 450.0)
+        + 0.84 * bell((f - 1700.0) / 1050.0)
+        + 0.57 * bell((f - 3500.0) / 1850.0)
+    ) * smooth(f / 200.0)
+
+    for i, (pitch, on, off, level, tuning) in enumerate(notes):
+        dur = off - on
+        connected = i > 0 and on - notes[i - 1][2] < 0.014
+        repeated = connected and notes[i - 1][0] == pitch
+        follows = i + 1 < len(notes) and notes[i + 1][1] - off < 0.014
+        repeat_next = follows and notes[i + 1][0] == pitch
+
+        left = max(0, int((on - 0.021) / 0.004))
+        right = min(1225, int((off + 0.044) / 0.004) + 1)
+        sl = slice(left, right)
+        t = time[sl]
+        x = t - on
+        y = off - t
+        u = np.clip(x / dur, 0.0, 1.0)
+        age = np.maximum(x, 0.0)
+        phase = 1.37 * i + 0.43 * np.sin(i * 2.36)
+
+        attack = 0.027 + 0.003 * np.sin(i * 1.73)
+        if connected:
+            attack = 0.016 if not repeated else 0.021
+        if dur < 0.155:
+            attack *= 0.84
+        release = 0.033 if not follows else 0.021
+        endpad = 0.014 if not follows else 0.008
+        if repeat_next:
+            release = 0.025
+            endpad = 0.002
+        if i == len(notes) - 1:
+            release = 0.043
+            endpad = 0.012
+
+        rise = smooth((x + 0.004) / attack)
+        fall = smooth((y + endpad) / release)
+        env = rise * fall
+        pressure = (
+            0.965 + 0.085 * bell((x - 0.043) / 0.033)
+            + 0.040 * np.sin(pi * u)
+            + 0.021 * np.sin(2.0 * pi * 3.0 * x + phase)
+            + 0.012 * np.sin(2.0 * pi * 8.3 * x + 0.7 * phase)
+            - (0.050 if follows else 0.105) * smooth((u - 0.70) / 0.30)
+        )
+        if dur > 0.45:
+            pressure += 0.076 * bell((u - 0.59) / 0.26) - 0.044 * u
+        if i == len(notes) - 1:
+            pressure -= 0.085 * smooth((u - 0.44) / 0.56)
+
+        vib_phase = (2.0 * pi * (5.13 * age + 0.26 * age * age)
+                     + phase + 0.15 * np.sin(2.0 * pi * 2.1 * age + phase))
+        vib_depth = 2.1 + (11.0 if dur < 0.4 else 16.2) * smooth(
+            (age - 0.048) / (0.186 if dur < 0.4 else 0.245))
+        cents = (
+            tuning
+            + vib_depth * np.sin(vib_phase)
+            + 1.45 * np.sin(2.0 * pi * 11.7 * t + phase)
+            + 0.71 * np.sin(2.0 * pi * 23.6 * t + 1.2 * phase)
+            + 0.37 * np.sin(2.0 * pi * 38.1 * t + 0.4)
+            + 2.8 * np.sin(pi * u)
+        )
+        scoop = -22.0 - 5.0 * np.cos(phase)
+        if connected:
+            scoop = -8.0 if repeated else 7.0 * np.sign(notes[i - 1][0] - pitch)
+        cents += scoop * np.exp(-age / 0.019)
+        cents += 4.1 * bell((age - 0.036) / 0.018)
+        if follows and not repeat_next:
+            cents += 7.0 * np.sign(notes[i + 1][0] - pitch) * smooth(
+                (0.024 - y) / 0.029)
+        else:
+            cents -= (7.0 if follows else 15.0) * smooth((0.037 - y) / 0.048)
+        base = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+        fundamental = base * np.exp2(cents / 1200.0)
+        motion = np.gradient(fundamental)
+        vibrato_gain = 1.0 + 0.022 * np.sin(vib_phase - 0.85)
+        strength = 0.193 * level * pressure * vibrato_gain
+
+        brightness = (
+            0.6 * np.sin(2.0 * pi * 3.7 * t + phase)
+            + 0.38 * np.sin(2.0 * pi * 7.6 * t + 0.5 * phase)
+            + 1.55 * bell((x - 0.045) / 0.028)
+            + 8.0 * (pressure - 0.99)
+            + 4.7 * (level - 0.98)
+            - 2.3 * smooth((u - 0.77) / 0.23)
+        )
+
+        for j, db in enumerate(spectra[pitch]):
+            h = j + 1
+            center = h * fundamental
+            hf = h * base
+            tilt = np.minimum(1.65, (hf / 2700.0) ** 0.78)
+            delay = 0.0053 * tilt
+            henv = smooth((x + 0.004 - delay) / (attack + 0.004 * tilt))
+            henv *= smooth((y + endpad - 0.004 * tilt) /
+                           (release + 0.005 * tilt))
+            ripple = (
+                (0.26 + 0.40 * tilt) *
+                np.sin(2.0 * pi * (3.1 + 0.17 * h) * age + h * 2.07 + phase)
+                + (0.13 + 0.24 * tilt) *
+                np.sin(2.0 * pi * (12.3 + 0.71 * h) * t + 0.56 * h)
+                + 0.48 * np.sin(h * 1.74 + phase) * (0.55 + tilt)
+            )
+            harmonic_gain = 10.0 ** ((db + brightness * tilt + ripple) / 20.0)
+            amp = strength * henv * harmonic_gain
+            lo = max(0, int((np.min(center) - 345.0) / 15.625))
+            hi = min(513, int((np.max(center) + 345.0) / 15.625) + 2)
+            if hi <= lo:
+                continue
+            band = slice(lo, hi)
+            delta = freq[band, None] - center[None, :]
+            z = delta * 0.025
+            main = hann_lobe(z)
+            shift = np.minimum(0.83, np.abs(h * motion) * 0.033)
+            shape = (0.72 * main * main
+                     + 0.14 * hann_lobe(z - shift) ** 2
+                     + 0.14 * hann_lobe(z + shift) ** 2)
+            power[band, sl] += amp[None, :] ** 2 * shape
+
+            spread = 76.0 + 0.011 * hf
+            rough = (0.0075 + 0.010 * tilt
+                     + 0.022 * bell((x - 0.013) / 0.017)
+                     + 0.010 * bell(y / 0.020))
+            skirt = bell(delta / spread) + 0.23 * bell(delta / (2.15 * spread))
+            air[band, sl] += (amp[None, :] * rough[None, :] * skirt) ** 2
+
+        breath_env = smooth((x + 0.012) / 0.025) * smooth((y + 0.025) / 0.048)
+        breath_env *= (0.90 + 0.11 * np.sin(2.0 * pi * 6.2 * t + phase)
+                       + 0.08 * np.sin(2.0 * pi * 14.7 * t + 0.3 * phase))
+        breath_amp = 0.00061 * level * breath_env
+        tongue = (0.00105 if connected else 0.00195)
+        if repeated:
+            tongue = 0.00165
+        puff = tongue * bell((x - 0.008) / 0.013)
+        puff += (0.00043 if follows else 0.00074) * bell((y - 0.002) / 0.016)
+        key = (0.00175 if not repeated else 0.00073) * bell((x + 0.001) / 0.007)
+        key_color = (bell((f - 380.0 - 65.0 * np.sin(phase)) / 215.0)
+                     + 0.33 * bell((f - 1130.0) / 460.0))
+        air[:, sl] += ((breath_color * breath_amp[None, :]) ** 2
+                       + (tongue_color * puff[None, :]) ** 2
+                       + (key_color * key[None, :]) ** 2)
+
+    power += air * texture ** 2
+    room = np.zeros(513)
+    decay = np.exp(-0.004 / 0.028)
+    dry = power.copy()
+    for k in range(3, 1225):
+        room = decay * room + (1.0 - decay) * dry[:, k - 3]
+        power[:, k] += 0.012 * room
+
+    gate = smooth((time - 0.007) / 0.009) * smooth((4.891 - time) / 0.016)
+    magnitude = 100.0 * np.sqrt(np.maximum(power, 0.0)) * gate[None, :]
+    grid[:] = np.clip(20.0 * np.log10(np.maximum(magnitude / 100.0, 0.0001)),
+                      -80.0, 0.0)
+    return grid

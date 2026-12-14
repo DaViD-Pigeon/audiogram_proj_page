@@ -1,0 +1,95 @@
+def draw():
+    grid = np.full((513, 1210), -80.0)
+    freq = np.arange(513, dtype=np.float64) * 15.625
+    frames = np.arange(1210, dtype=np.float64)
+    seconds = frames * 0.004
+
+    rise = np.clip((frames - 38.0) / 16.0, 0.0, 1.0)
+    fall = np.clip((1162.0 - frames) / 34.0, 0.0, 1.0)
+    envelope = rise * fall
+
+    spectrum = -18.0 - 20.0 * np.log10(1.0 + freq / 650.0)
+    spectrum = spectrum + 7.0 * np.exp(-((freq - 2600.0) / 1900.0) ** 2)
+
+    slow = 1.8 * np.sin(2.0 * np.pi * 1.7 * seconds)
+    slow = slow + 1.3 * np.sin(2.0 * np.pi * 4.3 * seconds + 0.4)
+    slow = slow + 0.8 * np.sin(2.0 * np.pi * 9.1 * seconds + 1.2)
+
+    texture = 2.2 * np.sin(
+        freq[:, None] * 0.013
+        + frames[None, :] * 0.91
+        + 0.7 * np.sin(frames[None, :] * 0.047)
+    )
+    texture = texture + 1.7 * np.sin(
+        freq[:, None] * 0.061 - frames[None, :] * 1.37
+    )
+    texture = texture + 0.9 * np.sin(
+        freq[:, None] * 0.173 + frames[None, :] * 2.11
+    )
+    texture = texture + 1.4 * np.sin(
+        freq[:, None] * 0.0027 + frames[None, :] * 0.083
+    )
+
+    body = spectrum[:, None] + slow[None, :] + texture
+    body = body + 20.0 * np.log10(np.maximum(envelope, 0.0001))[None, :]
+    grid = np.maximum(grid, body)
+
+    low_surge = 4.5 * np.exp(-((freq - 170.0) / 150.0) ** 2)
+    surge_time = 0.55 + 0.45 * np.sin(seconds * 13.0 + 0.8 * np.sin(seconds * 3.1))
+    grid += low_surge[:, None] * surge_time[None, :] * envelope[None, :]
+
+    onset = 12.0 * np.exp(-((frames - 48.0) / 7.0) ** 2)
+    grid += onset[None, :] * np.exp(-freq[:, None] / 9000.0)
+    pipe_age = np.maximum(frames - 43.0, 0.0)
+    pipe_env = np.exp(-pipe_age / 9.0) * (frames >= 43.0) * (frames < 75.0)
+    pipe_profile = np.exp(-0.5 * ((freq - 230.0) / 65.0) ** 2)
+    pipe_profile += 0.45 * np.exp(-0.5 * ((freq - 480.0) / 90.0) ** 2)
+    grid += 5.0 * pipe_profile[:, None] * pipe_env[None, :]
+
+    def splash(start, amplitude, life, center, width):
+        stop = min(1210, start + int(life * 5.0) + 1)
+        age = np.arange(stop - start, dtype=np.float64)
+        decay = np.exp(-age / life)
+        profile = np.exp(-0.5 * ((freq[:, None] - center) / width) ** 2)
+        profile += 0.35 * np.exp(-freq[:, None] / 5000.0)
+        grid[:, start:stop] += amplitude * profile * decay[None, :]
+
+    def drop(start, pitch, amplitude, life, width):
+        stop = min(1210, start + int(life * 5.0) + 1)
+        age = np.arange(stop - start, dtype=np.float64)
+        decay = np.exp(-age / life)
+        instantaneous = pitch + 170.0 * (1.0 - np.exp(-age / 4.0))
+        ridge = np.exp(
+            -0.5 * ((freq[:, None] - instantaneous[None, :]) / width) ** 2
+        )
+        click = 0.28 * np.exp(-freq[:, None] / 6500.0)
+        click = click * np.exp(-age[None, :] / 1.7)
+        grid[:, start:stop] += amplitude * (ridge * decay[None, :] + click)
+
+    splash(70, 8.0, 7.0, 1700.0, 1700.0)
+    splash(224, 5.5, 5.0, 2400.0, 1900.0)
+    splash(417, 7.0, 8.0, 1300.0, 1300.0)
+    splash(575, 5.0, 5.0, 3100.0, 1700.0)
+    splash(789, 7.5, 7.0, 1900.0, 1800.0)
+    splash(944, 5.5, 6.0, 2800.0, 1600.0)
+    splash(1077, 6.0, 5.0, 1600.0, 1400.0)
+
+    drop(112, 1350.0, 12.0, 4.0, 75.0)
+    drop(197, 2150.0, 10.0, 3.2, 85.0)
+    drop(286, 980.0, 13.0, 5.0, 65.0)
+    drop(379, 1750.0, 11.0, 3.8, 80.0)
+    drop(492, 2450.0, 9.0, 3.0, 95.0)
+    drop(608, 1220.0, 13.0, 4.8, 70.0)
+    drop(735, 1980.0, 10.0, 3.5, 85.0)
+    drop(862, 850.0, 12.0, 5.5, 60.0)
+    drop(1004, 1560.0, 11.0, 4.0, 75.0)
+    drop(1091, 2250.0, 8.0, 3.0, 90.0)
+
+    drop(158, 330.0, 7.0, 7.0, 42.0)
+    drop(341, 410.0, 6.0, 8.0, 48.0)
+    drop(531, 280.0, 7.5, 7.0, 38.0)
+    drop(704, 460.0, 6.0, 6.0, 50.0)
+    drop(913, 350.0, 7.0, 7.0, 44.0)
+
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid.astype(np.float32)

@@ -1,0 +1,176 @@
+```python
+def draw():
+    sr = 16000.0
+    hop = 64
+    T = 1021
+    nb = 513
+    df = sr / 1024.0
+    freqs = np.arange(nb, dtype=np.float64) * df
+    mag = np.zeros((nb, T), dtype=np.float64)
+
+    def u01(x):
+        s = np.sin(x * 12.9898 + 78.233) * 43758.5453
+        return s - np.floor(s)
+
+    def lor(f, fc, bw, g):
+        d = f - fc
+        return g * (bw * bw) / (d * d + bw * bw)
+
+    def form_gain(f, F):
+        return (0.25 + lor(f, F[0], 95.0, 1.0) + lor(f, F[1], 130.0, 0.8)
+                + lor(f, F[2], 190.0, 0.5) + lor(f, 3000.0, 240.0, 0.45)
+                + lor(f, 4300.0, 350.0, 0.12))
+
+    def smooth(x):
+        if x <= 0.0:
+            return 0.0
+        if x >= 1.0:
+            return 1.0
+        return x * x * (3.0 - 2.0 * x)
+
+    U = (330.0, 800.0, 2200.0)
+    O = (450.0, 880.0, 2450.0)
+    A = (760.0, 1250.0, 2600.0)
+    E = (520.0, 1550.0, 2500.0)
+    I = (300.0, 2250.0, 3000.0)
+    X = (620.0, 1750.0, 2550.0)
+    N = (280.0, 1100.0, 2200.0)
+    R = (350.0, 1150.0, 1650.0)
+
+    def path_at(path, u):
+        if u <= path[0][0]:
+            return path[0][1]
+        for j in range(len(path) - 1):
+            p0, v0 = path[j]
+            p1, v1 = path[j + 1]
+            if u <= p1:
+                w = (u - p0) / max(p1 - p0, 1e-6)
+                w = w * w * (3.0 - 2.0 * w)
+                return (v0[0] + (v1[0] - v0[0]) * w,
+                        v0[1] + (v1[1] - v0[1]) * w,
+                        v0[2] + (v1[2] - v0[2]) * w)
+        return path[-1][1]
+
+    def add_harm(col, f0, F, amp, tilt, lp, t):
+        h = 1
+        while f0 * h < 7600.0:
+            fh = f0 * h
+            a = amp * (h ** (-tilt)) * form_gain(fh, F)
+            if lp > 0.0:
+                a *= 1.0 / (1.0 + (fh / lp) ** 2)
+            a *= 0.92 + 0.16 * float(u01(h * 3.7 + t * 57.0))
+            if a > 1e-4:
+                sig = 15.0 + 0.0075 * fh
+                c = int(fh / df)
+                span = int(4.0 * sig / df) + 1
+                lo = max(0, c - span)
+                hi = min(nb - 1, c + span + 1)
+                if hi >= lo:
+                    d = (freqs[lo:hi + 1] - fh) / sig
+                    col[lo:hi + 1] += a * np.exp(-0.5 * d * d)
+            h += 1
+
+    consdur = {'b': 0.030, 'd': 0.028, 'z': 0.055, 'm': 0.045,
+               'x': 0.065, 'w': 0.040, 'r': 0.045, 'h': 0.050}
+
+    notes = [
+        (58, 0.000, 0.220, 'b', [(0.0, U), (1.0, U)], 1.00),
+        (60, 0.220, 0.460, 'd', [(0.0, O), (0.60, O), (1.0, N)], 1.00),
+        (62, 0.460, 0.780, 'z', [(0.0, E), (0.65, E), (1.0, N)], 1.05),
+        (63, 0.780, 0.980, 'm', [(0.0, E), (1.0, E)], 0.95),
+        (62, 0.980, 1.230, 'b', [(0.0, I), (0.30, I), (0.62, A), (1.0, O)], 1.00),
+        (63, 1.230, 1.490, 'x', [(0.0, I), (0.25, I), (0.60, X), (1.0, N)], 1.05),
+        (64, 1.490, 1.760, 'w', [(0.0, U), (0.35, U), (0.70, E), (1.0, N)], 1.10),
+        (63, 1.760, 2.020, 'r', [(0.0, R), (0.35, R), (1.0, U)], 1.00),
+        (63, 2.020, 2.259, 'd', [(0.0, E), (1.0, E)], 0.90),
+        (58, 2.259, 2.650, 'w', [(0.0, U), (0.35, U), (1.0, O)], 1.00),
+        (58, 2.650, 3.004, 'm', [(0.0, E), (0.65, E), (1.0, N)], 0.95),
+        (60, 3.004, 3.480, 'm', [(0.0, E), (0.70, E), (1.0, N)], 1.00),
+        (63, 3.770, 4.080, 'h', [(0.0, A), (0.60, A), (1.0, I)], 1.10),
+    ]
+
+    last = len(notes) - 1
+    for idx in range(len(notes)):
+        midi, on, off, cons, path, gain = notes[idx]
+        f0base = 440.0 * 2.0 ** ((midi - 69) / 12.0)
+        cs = on + (0.030 if idx == 0 else 0.0)
+        cd = consdur[cons]
+        vs = cs + cd * 0.75
+        ve = 3.990 if idx == last else off - 0.045
+        if ve < vs + 0.05:
+            ve = vs + 0.05
+        i0 = max(0, int((cs - 0.030) / 0.004))
+        i1 = min(T - 1, int((ve + 0.070) / 0.004) + 1)
+        nasal_end = (path[-1][1] == N)
+        for i in range(i0, i1 + 1):
+            t = i * 0.004
+            col = mag[:, i]
+            tc = t - cs
+            if -0.005 <= tc <= cd + 0.020:
+                if cons == 'b' or cons == 'd':
+                    e = float(np.exp(-((tc - 0.014) / 0.009) ** 2))
+                    if cons == 'b':
+                        shape = lor(freqs, 700.0, 500.0, 1.0) + 0.30 * lor(freqs, 1800.0, 900.0, 1.0)
+                        amp = 4.5
+                    else:
+                        shape = lor(freqs, 3200.0, 1700.0, 1.0) + 0.25 * lor(freqs, 1200.0, 800.0, 1.0)
+                        amp = 6.0
+                    col += amp * gain * e * shape * (0.4 + 1.2 * u01(freqs * 0.21 + t * 613.0))
+                elif cons == 'z' or cons == 'x' or cons == 'h':
+                    e = smooth(tc / 0.020) * smooth((cd - tc) / 0.020)
+                    if cons == 'z':
+                        shape = lor(freqs, 5600.0, 1800.0, 1.0) + 0.30 * lor(freqs, 3500.0, 1500.0, 1.0)
+                        amp = 5.0
+                    elif cons == 'x':
+                        shape = lor(freqs, 4700.0, 2000.0, 1.0) + 0.35 * lor(freqs, 2800.0, 1400.0, 1.0)
+                        amp = 5.5
+                    else:
+                        shape = lor(freqs, 1800.0, 1400.0, 1.0) + 0.40 * lor(freqs, 3200.0, 1600.0, 1.0)
+                        amp = 2.5
+                    if e > 0.0:
+                        col += amp * gain * e * shape * (0.4 + 1.2 * u01(freqs * 0.17 + t * 457.0))
+                else:
+                    e = smooth(tc / 0.020) * smooth((cd + 0.015 - tc) / 0.020)
+                    if e > 0.0:
+                        if cons == 'm':
+                            Fc = (280.0, 1000.0, 2200.0)
+                            lp = 1200.0
+                        elif cons == 'w':
+                            Fc = (300.0, 700.0, 2200.0)
+                            lp = 2500.0
+                        else:
+                            Fc = (350.0, 1150.0, 1650.0)
+                            lp = 3000.0
+                        add_harm(col, f0base, Fc, 26.0 * gain * e, 1.30, lp, t)
+            env = smooth((t - vs) / 0.038) * smooth((ve + 0.030 - t) / 0.055)
+            if env > 0.001:
+                u = (t - vs) / max(ve - vs, 1e-3)
+                if u < 0.0:
+                    u = 0.0
+                if u > 1.0:
+                    u = 1.0
+                F = path_at(path, u)
+                vib = 0.008 * smooth((t - on - 0.10) / 0.18)
+                f0 = f0base * (1.0 + vib * float(np.sin(2.0 * np.pi * 5.2 * (t - on)))
+                               + 0.003 * float(np.sin(2.0 * np.pi * 0.6 * t))
+                               - 0.018 * float(np.exp(-max(t - vs, 0.0) / 0.035)))
+                amp = 48.0 * gain * env * (1.0 + 0.05 * float(np.sin(2.0 * np.pi * 4.3 * t)))
+                lp = 1500.0 if (nasal_end and u > 0.65) else 0.0
+                add_harm(col, f0, F, amp, 0.95, lp, t)
+                col += (env * 0.70
+                        * (lor(freqs, 2800.0, 1500.0, 1.0) + 0.35 * lor(freqs, 1000.0, 800.0, 1.0))
+                        * (0.4 + 1.1 * u01(freqs * 0.13 + t * 331.0)))
+
+    b0 = int(3.540 / 0.004)
+    b1 = int(3.710 / 0.004)
+    for i in range(b0, min(b1, T - 1) + 1):
+        t = i * 0.004
+        e = float(np.sin(np.pi * (t - 3.540) / 0.170) ** 2)
+        shape = lor(freqs, 1100.0, 900.0, 1.0) + 0.50 * lor(freqs, 2600.0, 1500.0, 1.0)
+        mag[:, i] += 0.80 * e * shape * (0.4 + 1.2 * u01(freqs * 0.19 + t * 701.0))
+
+    mag = np.maximum(mag, 0.0)
+    db = 20.0 * np.log10(np.maximum(mag, 1e-4) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db.astype(np.float64)
+```

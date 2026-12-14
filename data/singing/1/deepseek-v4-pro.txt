@@ -1,0 +1,106 @@
+def draw():
+    sr = 16000.0
+    hop = 64.0
+    nfft = 1024.0
+    bin_hz = sr / nfft
+    fps = sr / hop
+
+    grid = np.full((513, 1021), -80.0)
+
+    notes = list()
+    notes.append(dict(pitch=58, onset=0.0, offset=0.22, lyric='不'))
+    notes.append(dict(pitch=60, onset=0.22, offset=0.46, lyric='懂'))
+    notes.append(dict(pitch=62, onset=0.46, offset=0.78, lyric='怎'))
+    notes.append(dict(pitch=63, onset=0.78, offset=0.98, lyric='么'))
+    notes.append(dict(pitch=62, onset=0.98, offset=1.23, lyric='表'))
+    notes.append(dict(pitch=63, onset=1.23, offset=1.49, lyric='现'))
+    notes.append(dict(pitch=64, onset=1.49, offset=1.76, lyric='温'))
+    notes.append(dict(pitch=63, onset=1.76, offset=2.02, lyric='柔'))
+    notes.append(dict(pitch=63, onset=2.02, offset=2.259, lyric='的'))
+    notes.append(dict(pitch=58, onset=2.259, offset=2.65, lyric='我'))
+    notes.append(dict(pitch=58, onset=2.65, offset=3.004, lyric='们'))
+    notes.append(dict(pitch=60, onset=3.004, offset=3.48, lyric='们'))
+    notes.append(dict(pitch=63, onset=3.77, offset=4.08, lyric='还'))
+
+    formants = dict()
+    formants['不'] = (340.0, 800.0, 2400.0)
+    formants['懂'] = (450.0, 900.0, 2400.0)
+    formants['怎'] = (500.0, 1500.0, 2500.0)
+    formants['么'] = (500.0, 1500.0, 2500.0)
+    formants['表'] = (600.0, 1700.0, 2600.0)
+    formants['现'] = (500.0, 2000.0, 2800.0)
+    formants['温'] = (450.0, 1400.0, 2500.0)
+    formants['柔'] = (400.0, 800.0, 2400.0)
+    formants['的'] = (500.0, 1500.0, 2500.0)
+    formants['我'] = (400.0, 800.0, 2400.0)
+    formants['们'] = (500.0, 1500.0, 2500.0)
+    formants['还'] = (700.0, 1400.0, 2500.0)
+
+    def midi_to_hz(m):
+        return 440.0 * np.power(2.0, (m - 69.0) / 12.0)
+
+    def envelope(t, onset, offset):
+        attack = 0.05
+        release = 0.07
+        if t <= onset or t >= offset:
+            return 0.0
+        if t < onset + attack:
+            return (t - onset) / attack
+        if t > offset - release:
+            return (offset - t) / release
+        return 1.0
+
+    def gauss(f, center, width):
+        x = (f - center) / width
+        return np.exp(-0.5 * x * x)
+
+    for idx, note in enumerate(notes):
+        f0 = midi_to_hz(note['pitch'])
+        f1, f2, f3 = formants[note['lyric']]
+        onset = note['onset']
+        offset = note['offset']
+        i0 = int(np.floor(onset * fps + 0.5))
+        i1 = int(np.floor(offset * fps + 0.5)) - 1
+        if i0 < 0:
+            i0 = 0
+        if i1 > 1020:
+            i1 = 1020
+        if i1 < i0:
+            continue
+        phase = float(idx) * 0.71
+        for i in range(i0, i1 + 1):
+            t = i / fps
+            env = envelope(t, onset, offset)
+            if env <= 0.0001:
+                continue
+            env_db = 20.0 * np.log10(env + 1e-8)
+            f0_vib = f0 * (1.0 + 0.005 * np.sin(2.0 * np.pi * 5.0 * t + phase))
+            for h in range(1, 45):
+                f_h = f0_vib * float(h)
+                if f_h > 6500.0:
+                    break
+                bin_c = f_h / bin_hz
+                if bin_c > 511.0:
+                    break
+                envelope_lin = 1.0 + 1.2 * gauss(f_h, f1, 110.0) + 0.9 * gauss(f_h, f2, 240.0) + 0.5 * gauss(f_h, f3, 500.0)
+                amp_db = -3.0 - 6.0 * np.log2(float(h)) + 20.0 * np.log10(envelope_lin + 1e-8)
+                center_db = amp_db + env_db
+                if center_db < -80.0:
+                    continue
+                bw = 2.0
+                j0 = int(np.floor(bin_c - 5.0))
+                j1 = int(np.ceil(bin_c + 5.0))
+                if j0 < 0:
+                    j0 = 0
+                if j1 > 512:
+                    j1 = 512
+                for j in range(j0, j1 + 1):
+                    d = (float(j) - bin_c) / bw
+                    val = center_db - 4.3429 * d * d
+                    if val > 0.0:
+                        val = 0.0
+                    if val < -80.0:
+                        val = -80.0
+                    if val > grid[j, i]:
+                        grid[j, i] = val
+    return grid

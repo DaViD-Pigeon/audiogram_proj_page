@@ -1,0 +1,142 @@
+def draw():
+    T = 1021
+    NF = 513
+    fr = np.arange(NF) * 15.625
+    hop = 0.004
+
+    def tm(t):
+        return 0.04 + t * 0.95
+
+    U = np.array([320., 800., 2300.])
+    O = np.array([500., 880., 2500.])
+    E = np.array([520., 1350., 2500.])
+    EE = np.array([470., 1150., 2600.])
+    A = np.array([750., 1250., 2600.])
+    I = np.array([280., 2250., 3000.])
+    EH = np.array([550., 1800., 2600.])
+    AI = np.array([400., 2000., 2700.])
+    R = np.array([420., 1150., 1700.])
+
+    notes = [
+        (58, 0.0, 0.22, 'b', [U], 0),
+        (60, 0.22, 0.46, 'd', [O, U], 2),
+        (62, 0.46, 0.78, 'z', [E], 1),
+        (63, 0.78, 0.98, 'm', [EE], 0),
+        (62, 0.98, 1.23, 'b', [I, A, O], 0),
+        (63, 1.23, 1.49, 'x', [I, EH], 1),
+        (64, 1.49, 1.76, 'w', [U, E], 1),
+        (63, 1.76, 2.02, 'r', [R, O, U], 0),
+        (63, 2.02, 2.259, 'd', [EE], 0),
+        (58, 2.259, 2.65, 'w', [U, O], 0),
+        (58, 2.65, 3.004, 'm', [E], 1),
+        (60, 3.004, 3.48, '-', [E], 1),
+        (63, 3.77, 4.08, 'h', [A, A, AI], 0),
+    ]
+    cons = {'b': 0.025, 'd': 0.025, 'z': 0.07, 'x': 0.08, 'h': 0.05,
+            'm': 0.05, 'w': 0.03, 'r': 0.05, '-': 0.0}
+
+    midi = np.full(T, 58.0)
+    vamp = np.zeros(T)
+    Fm = np.zeros((T, 3))
+    Fm[:] = E
+    nas = np.zeros(T)
+    namp = np.zeros(T)
+    nlo = np.full(T, 2000.0)
+    nhi = np.full(T, 6000.0)
+
+    for idx, (p, on, off, c, vs, nz) in enumerate(notes):
+        s = tm(on)
+        e = tm(off)
+        i0 = int(round(s / hop))
+        i1 = min(int(round(e / hop)), T)
+        ic = i0 + int(round(cons[c] / hop))
+        midi[i0:] = p
+        for i in range(i0, min(ic, T)):
+            if c == 'b' or c == 'd':
+                vamp[i] = 0.0
+                if i >= ic - 2:
+                    namp[i] = 0.03
+                    if c == 'b':
+                        nlo[i] = 200.0; nhi[i] = 3000.0
+                    else:
+                        nlo[i] = 1500.0; nhi[i] = 5500.0
+            elif c == 'z':
+                namp[i] = 0.04; nlo[i] = 3500.0; nhi[i] = 7800.0
+            elif c == 'x':
+                namp[i] = 0.04; nlo[i] = 2500.0; nhi[i] = 7200.0
+            elif c == 'h':
+                namp[i] = 0.025; nlo[i] = 400.0; nhi[i] = 3500.0
+            elif c == 'm':
+                vamp[i] = 0.35; Fm[i] = [250., 1100., 2300.]; nas[i] = 1.0
+            elif c == 'w':
+                vamp[i] = 0.6; Fm[i] = [300., 650., 2300.]
+            elif c == 'r':
+                vamp[i] = 0.5; Fm[i] = R
+                namp[i] = 0.006; nlo[i] = 2000.0; nhi[i] = 4500.0
+        nv = i1 - ic
+        L = len(vs)
+        for i in range(ic, i1):
+            u = (i - ic) / max(nv - 1, 1)
+            if L == 1:
+                f = vs[0].copy()
+            else:
+                pos = u * (L - 1)
+                k = min(int(pos), L - 2)
+                q = pos - k
+                f = vs[k] * (1 - q) + vs[k + 1] * q
+            nw = 0.0
+            if nz and u > 0.65:
+                nw = (u - 0.65) / 0.35
+                tgt = np.array([280., 1500. if nz == 1 else 1000., 2500.])
+                f = f * (1 - nw) + tgt * nw
+            Fm[i] = f
+            nas[i] = nw
+            vamp[i] = 1.0 * (1 - 0.4 * nw)
+        last = (idx == len(notes) - 1) or (notes[idx + 1][1] > off + 0.05)
+        if last:
+            n = 10
+            for j in range(n):
+                k = i1 - n + j
+                if 0 <= k < T:
+                    vamp[k] *= (1 - (j + 1) / (n + 1))
+
+    def smooth(x, n):
+        k = np.ones(n) / n
+        return np.convolve(np.pad(x, (n // 2, n - 1 - n // 2), mode='edge'), k, mode='valid')
+
+    midi_s = smooth(midi, 9)
+    vamp_s = smooth(vamp, 3)
+    nas_s = smooth(nas, 5)
+    Fs = np.stack([smooth(Fm[:, j], 5) for j in range(3)], axis=1)
+
+    t = np.arange(T) * hop
+    vib = 0.22 * np.sin(2 * np.pi * 5.5 * t)
+    f0 = 440.0 * 2 ** ((midi_s + vib - 69) / 12.0)
+
+    S = np.zeros((NF, T))
+    for i in range(T):
+        if vamp_s[i] > 1e-3:
+            nh = int(7600 / f0[i])
+            h = np.arange(1, nh + 1) * f0[i]
+            F1, F2, F3 = Fs[i]
+            nw = nas_s[i]
+            env = (1.0 / (1 + ((h - F1) / 70.0) ** 2)
+                   + 0.5 * (1 - 0.6 * nw) / (1 + ((h - F2) / 90.0) ** 2)
+                   + 0.25 * (1 - 0.6 * nw) / (1 + ((h - F3) / 120.0) ** 2)
+                   + 0.12 * (1 - 0.5 * nw) / (1 + ((h - 3000.0) / 250.0) ** 2)
+                   + 0.4 * nw / (1 + ((h - 250.0) / 60.0) ** 2)
+                   + 0.01)
+            src = 1.0 / (1 + h / 500.0)
+            a = 0.25 * vamp_s[i] * env * src
+            S[:, i] += (a[:, None] * np.exp(-0.5 * ((fr[None, :] - h[:, None]) / 26.0) ** 2)).sum(0)
+            band = 1 / (1 + np.exp(-(fr - 1500.0) / 300.0)) / (1 + np.exp((fr - 6000.0) / 600.0))
+            S[:, i] += 0.003 * vamp_s[i] * band
+        if namp[i] > 0:
+            band = 1 / (1 + np.exp(-(fr - nlo[i]) / 200.0)) / (1 + np.exp((fr - nhi[i]) / 400.0))
+            ripple = 1 + 0.3 * np.sin(fr * 0.0137 + i * 1.7) * np.sin(fr * 0.0031 + i * 0.9)
+            S[:, i] += namp[i] * band * ripple
+
+    dB = 20 * np.log10(np.maximum(S, 1e-4))
+    dB = np.clip(dB, -80.0, 0.0)
+    dB = np.nan_to_num(dB, nan=-80.0, posinf=0.0, neginf=-80.0)
+    return dB.astype(float)

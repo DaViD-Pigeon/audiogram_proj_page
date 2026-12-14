@@ -1,0 +1,286 @@
+def draw():
+    grid = np.full((513, 1390), -80.0)
+    power = np.zeros_like(grid)
+    real = np.zeros_like(grid)
+    imag = np.zeros_like(grid)
+    air = np.zeros_like(grid)
+    times = np.arange(1390) * 0.004
+    bins = np.arange(513) * 15.625
+    pi = np.pi
+    tau = 2.0 * pi
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def bell(x):
+        return np.exp(-0.5 * x * x)
+
+    def texture(x, y):
+        return np.mod(np.sin(x * 127.13 + y * 311.71 + 17.39) * 43758.5453, 1.0)
+
+    def field(nf, nt):
+        x = np.arange(513)[:, None] / nf
+        y = np.arange(1390)[None, :] / nt
+        ix = np.floor(x)
+        iy = np.floor(y)
+        a = smooth(x - ix)
+        b = smooth(y - iy)
+        v0 = texture(ix, iy) * (1.0 - a) + texture(ix + 1.0, iy) * a
+        v1 = texture(ix, iy + 1.0) * (1.0 - a) + texture(ix + 1.0, iy + 1.0) * a
+        return (v0 * (1.0 - b) + v1 * b) - 0.5
+
+    spectra = {
+        67: [0, -16, -8.5, -20, -16, -23, -20, -28, -25, -31, -30, -34, -33, -39, -38, -43, -44, -48, -50, -54],
+        64: [0, -23, -8, -24, -13.5, -25, -18, -27, -23, -29, -27, -33, -31, -36, -34, -40, -39, -45, -44, -48, -49, -53, -55, -58],
+        62: [0, -25, -7, -24, -12.5, -25, -17, -27, -21.5, -30, -26, -33, -31, -35, -33, -38, -36, -42, -41, -46, -44, -49, -48, -52, -53, -57, -59],
+        60: [0, -1.8, -8.2, -11.5, -14, -18, -22, -23, -26, -27, -31, -31, -34, -36, -35, -39, -41, -43, -43, -46, -47, -49, -51, -51, -54, -55, -57, -59, -62, -64],
+        55: [0, -0.7, -3.5, -9, -13.5, -13, -17, -21, -22, -25, -23.5, -26, -30, -30, -33, -35, -34, -37, -40, -39, -42, -43, -45, -45, -47, -48, -50, -51, -52, -53, -55, -56, -57, -59, -60, -61, -63, -64, -65, -66],
+        72: [0, -1.3, -5.1, -10.3, -15.7, -17.8, -21.8, -25.5, -28, -31, -34, -38, -40, -45, -49],
+        74: [0, -2.5, -6.6, -12.3, -16.8, -20, -23.8, -26.5, -30.5, -33.5, -38, -42, -47],
+        70: [0, -0.5, -3.3, -9, -13, -16.5, -19.5, -22, -26, -28, -31, -34, -37, -39, -44, -47, -51],
+        69: [0, 0.3, -2.9, -8, -12.5, -15, -19.8, -21.6, -25, -26.7, -30.5, -33, -35, -38, -41, -44, -48, -52],
+        76: [0, -10.3, -18.5, -24, -28, -31.5, -36, -38, -43, -47, -50, -55],
+        79: [0, -12.6, -20.7, -26, -30.5, -35.5, -39, -43.5, -48, -53]
+    }
+
+    parts = [
+        ("clarinet", 67, 0.025, 1.058, 1.01, 0.8),
+        ("clarinet", 64, 1.064, 1.261, 0.94, -2.3),
+        ("clarinet", 64, 1.262, 1.503, 0.99, -1.7),
+        ("clarinet", 64, 1.502, 2.841, 1.05, -2.5),
+        ("clarinet", 64, 2.841, 3.589, 0.95, -1.6),
+        ("clarinet", 62, 4.304, 5.531, 1.02, 0.4),
+        ("bassoon", 60, 0.095, 0.810, 1.00, -2.6),
+        ("bassoon", 60, 0.810, 1.156, 0.95, -2.0),
+        ("bassoon", 60, 1.155, 1.516, 0.98, -2.8),
+        ("bassoon", 60, 1.517, 2.858, 1.05, -2.2),
+        ("bassoon", 60, 2.858, 3.654, 0.97, -2.9),
+        ("bassoon", 55, 4.269, 5.556, 1.05, -1.3),
+        ("oboe", 72, 0.078, 0.791, 0.96, 1.8),
+        ("oboe", 72, 0.790, 1.143, 0.93, 2.3),
+        ("oboe", 72, 1.143, 1.541, 0.97, 1.4),
+        ("oboe", 72, 1.541, 2.817, 1.01, 2.0),
+        ("oboe", 72, 2.847, 3.509, 0.96, 1.6),
+        ("oboe", 72, 3.532, 4.618, 1.10, 2.1),
+        ("oboe", 74, 4.629, 4.879, 1.09, 2.8),
+        ("oboe", 70, 4.902, 5.192, 1.04, 0.6),
+        ("oboe", 69, 5.191, 5.556, 1.00, 0.2),
+        ("flute", 76, 0.107, 0.738, 0.99, -1.8),
+        ("flute", 76, 0.738, 1.109, 0.92, -0.7),
+        ("flute", 76, 1.110, 1.487, 0.96, -1.4),
+        ("flute", 76, 1.486, 2.870, 1.05, -1.2),
+        ("flute", 76, 2.870, 3.718, 0.96, -1.5),
+        ("flute", 79, 0.066, 0.759, 1.00, 2.3),
+        ("flute", 79, 0.759, 1.128, 0.94, 1.7),
+        ("flute", 79, 1.128, 1.544, 0.98, 2.4),
+        ("flute", 79, 1.544, 2.919, 1.04, 2.0),
+        ("flute", 79, 2.919, 3.485, 0.94, 1.6)
+    ]
+
+    for j, (kind, midi, onset, offset, velocity, tuning) in enumerate(parts):
+        dur = offset - onset
+        start = max(0, int(np.floor((onset - 0.012) / 0.004)))
+        stop = min(1390, int(np.ceil((offset + 0.078) / 0.004)) + 1)
+        t = times[start:stop]
+        u = t - onset
+        age = np.maximum(u, 0.0)
+        left = offset - t
+        pos = np.clip(u / dur, 0.0, 1.0)
+        seed = 1.731 * j + 0.271 * midi
+        f0 = 440.0 * np.exp2((midi - 69.0) / 12.0)
+
+        if kind == "clarinet":
+            level = 0.147 if midi != 67 else 0.136
+            attack = 0.036
+            release = 0.045
+            vibrate = 4.65
+            depth = 2.6
+            ampv = 0.014
+            scoop = 8.0
+            brightness = 0.38
+            hiss = 0.00021
+            breath = (0.25 * bell((bins - 650) / 510)
+                      + 0.72 * bell((bins - 2100) / 1200)
+                      + 0.36 * bell((bins - 4200) / 1700))
+            tongue = 0.00097
+        elif kind == "bassoon":
+            level = 0.120 if midi == 60 else 0.128
+            attack = 0.049
+            release = 0.058
+            vibrate = 4.83
+            depth = 5.0
+            ampv = 0.027
+            scoop = 13.0
+            brightness = 0.41
+            hiss = 0.00024
+            breath = (0.76 * bell((bins - 720) / 570)
+                      + 0.64 * bell((bins - 1750) / 850)
+                      + 0.24 * bell((bins - 3550) / 1600))
+            tongue = 0.00128
+        elif kind == "oboe":
+            level = 0.089 if midi >= 72 else 0.086
+            attack = 0.033
+            release = 0.042
+            vibrate = 5.43
+            depth = 11.7 if midi == 72 else 10.1
+            ampv = 0.043
+            scoop = 10.0
+            brightness = 0.49
+            hiss = 0.00030
+            breath = (0.48 * bell((bins - 1220) / 690)
+                      + 0.67 * bell((bins - 2490) / 950)
+                      + 0.48 * bell((bins - 4380) / 1510))
+            tongue = 0.00125
+        else:
+            level = 0.110 if midi == 76 else 0.103
+            attack = 0.043 if midi == 76 else 0.038
+            release = 0.054
+            vibrate = 5.12 if midi == 76 else 5.57
+            depth = 13.4 if midi == 76 else 12.3
+            ampv = 0.055
+            scoop = 16.0
+            brightness = 0.57
+            hiss = 0.00052
+            breath = (0.26 * bell((bins - 1150) / 770)
+                      + 0.66 * bell((bins - 2940) / 1330)
+                      + 0.64 * bell((bins - 5110) / 1640)
+                      + 0.18 * bell((bins - 6900) / 1150))
+            tongue = 0.00141
+
+        attack *= (0.95 + 0.11 * np.sin(seed)) * (0.83 + 0.17 * min(1.0, dur / 0.5))
+        release *= 0.9 + 0.1 * np.cos(seed * 1.9)
+        if offset > 5.5:
+            release = 0.075
+        elif 3.45 < offset < 3.75 and midi != 72:
+            release *= 1.45
+
+        rise = smooth((u + 0.004) / attack)
+        fall = 1.0 / (1.0 + np.exp(np.clip(-(left - 0.39 * release) / (release * 0.205), -60.0, 60.0)))
+        gate = rise * fall * smooth((left + 0.074) / 0.040)
+        phase = (tau * (vibrate + 0.11 * np.sin(seed)) * age
+                 + 0.23 * np.sin(8.1 * age + seed)
+                 + 0.15 * np.sin(3.1 * t + seed * 0.6)
+                 + seed)
+        vstrength = (0.16 + 0.84 * smooth((age - 0.035) / 0.205))
+        vstrength *= (0.92 + 0.15 * np.sin(5.8 * t + 1.3 * seed))
+        vstrength *= 0.65 + 0.35 * smooth((left + 0.02) / 0.11)
+        vibrato = vstrength * (np.sin(phase) + 0.10 * np.sin(2.0 * phase + 0.42))
+        drift = (1.06 * np.sin(6.7 * t + seed)
+                 + 0.57 * np.sin(15.8 * t + 0.31 * seed)
+                 + 0.29 * np.sin(37.4 * t + seed * 1.3)
+                 + 0.16 * np.sin(79.2 * t + seed * 2.1))
+        cents = tuning + depth * vibrato + drift
+        cents += (-scoop * np.exp(-age / 0.024)
+                  + 2.3 * bell((age - 0.062) / 0.028)
+                  - 4.7 * (1.0 - fall))
+        freq = f0 * np.exp2(cents / 1200.0)
+
+        accent = 0.115 * bell((age - attack * 1.42) / (0.027 + 0.20 * attack))
+        body = (0.925 + accent + 0.056 * np.sin(pi * pos)
+                - 0.065 * pos + 0.032 * np.sin(4.8 * age + seed))
+        if dur > 1.0:
+            body += 0.052 * np.sin(2.0 * pi * pos - 1.19)
+            body += 0.036 * np.sin(3.0 * pi * pos + seed)
+        if kind == "oboe" and onset > 3.5:
+            body += 0.064 * np.sin(pi * pos) - 0.03 * pos
+        flutter = (0.012 * np.sin(29.3 * t + seed)
+                   + 0.008 * np.sin(65.1 * t + 0.61 * seed)
+                   + 0.0045 * np.sin(122.2 * t + 1.14 * seed))
+        pressure = body * (1.0 + ampv * vstrength * np.sin(phase - 0.44) + flutter)
+        fundamental = level * velocity * gate * pressure
+        color = (0.55 * np.sin(phase - 0.9) * vstrength
+                 + 0.31 * np.sin(10.7 * t + seed)
+                 + 0.17 * np.sin(24.7 * t + seed * 0.84)
+                 + 0.70 * bell((age - 0.046) / 0.038))
+
+        for h, db in enumerate(spectra[midi], 1):
+            center = freq * h
+            if center.min() > 8130:
+                break
+            harmonic = h * f0
+            lower = max(0, int(np.floor((center.min() - 345.0) / 15.625)))
+            upper = min(513, int(np.ceil((center.max() + 345.0) / 15.625)) + 1)
+            if lower >= upper:
+                continue
+            high = min(1.0, (h - 1.0) / 6.0)
+            shape = 0.0
+            if h > 1:
+                shape = (0.48 * np.sin(h * 4.71 + seed)
+                         + 0.27 * np.sin(h * 2.23 + seed * 0.43)
+                         + (0.44 + 1.08 * high) * color
+                         + (0.15 + 0.28 * high) * np.sin(17.2 * t + h * 1.63 + seed))
+            if kind == "clarinet" and h % 2 == 0:
+                shape += 0.62 * np.sin(7.6 * t + seed) + 0.65 * color
+            if kind == "flute" and h > 1:
+                shape += 1.4 * color + 0.62 * np.sin(phase + h * 0.31)
+            if kind == "bassoon" and h > 3:
+                shape += 0.65 * np.sin(11.5 * t + h * 0.74 + seed)
+            if kind == "oboe" and h > 1:
+                shape += 0.78 * np.sin(phase + 0.5 * h) * vstrength
+
+            tilt = brightness * min(2.1, np.log2(float(h)) * 0.58)
+            amp = fundamental * np.power(10.0, (db + shape) / 20.0)
+            amp *= np.power(np.maximum(0.0, gate * pressure), tilt)
+            amp *= (1.0 - 0.77 * smooth((center - 7400.0) / 700.0))
+            if h > 1:
+                amp *= 0.50 + 0.50 * smooth((age + 0.001) / (0.009 + 0.016 * high))
+
+            delta = center[None, :] - bins[lower:upper, None]
+            z = delta / 40.0
+            kernel = np.sinc(z) + 0.5 * (np.sinc(z + 1.0) + np.sinc(z - 1.0))
+            line = kernel * amp[None, :]
+            region = (slice(lower, upper), slice(start, stop))
+            power[region] += line * line
+
+            phase0 = (seed * h + 1.37 * np.sin(2.17 * h + seed)
+                      + 0.52 * np.sin(h * 0.94 + midi))
+            residual = tau * 0.004 * (
+                np.cumsum(delta, axis=1) - 0.5 * delta
+                + start * delta[:, :1]
+            ) + phase0
+            real[region] += line * np.cos(residual)
+            imag[region] += line * np.sin(residual)
+
+        breath *= smooth(bins / 230.0) * (1.0 - 0.76 * smooth((bins - 6800.0) / 1250.0))
+        airgate = smooth((u + 0.009) / 0.021) * smooth((left + 0.042) / 0.060)
+        wind = hiss * velocity * airgate * (
+            0.71 + 0.29 * gate + 0.18 * np.sin(phase + 0.5) * vstrength
+            + 0.085 * np.sin(48.0 * t + seed)
+        )
+        puff = tongue * velocity * (
+            bell((u - 0.012) / (0.0085 + 0.12 * attack))
+            + 0.34 * bell((u - 0.034) / 0.017)
+            + 0.18 * bell((left - 0.007) / 0.013)
+        )
+        puff *= smooth((u + 0.010) / 0.010) * smooth((left + 0.048) / 0.025)
+        attackshape = (0.34 * breath
+                       + 0.68 * bell((bins - f0 * 1.38) / (0.55 * f0 + 190.0))
+                       + 0.38 * bell((bins - 1750.0) / 1000.0))
+        attackshape *= smooth(bins / 140.0)
+        air[:, start:stop] += (breath[:, None] * wind[None, :]) ** 2
+        air[:, start:stop] += (attackshape[:, None] * puff[None, :]) ** 2
+
+    direct = 0.37 * power + 0.63 * (real * real + imag * imag)
+    grain = 0.88 * field(2.55, 2.15) + 0.39 * field(6.3, 5.5) + 0.21 * field(1.2, 1.0)
+    air *= np.exp(2.35 * grain - 0.15)
+    direct += air
+
+    shade = 1.0 / (1.0 + (bins / 4300.0) ** 1.65)
+    room = np.zeros_like(grid)
+    room[:, 5:] += 0.0095 * direct[:, :-5]
+    room[:, 9:] += 0.0060 * direct[:, :-9]
+    room[:, 14:] += 0.0038 * direct[:, :-14]
+    diffuse = np.zeros_like(grid)
+    diffuse[1:-1, :] = (0.18 * direct[:-2, :] + 0.64 * direct[1:-1, :]
+                        + 0.18 * direct[2:, :])
+    decay = np.exp(-0.004 / (0.033 + 0.020 * shade))
+    trail = np.zeros(513)
+    for n in range(7, 1390):
+        trail = decay * trail + (1.0 - decay) * diffuse[:, n - 7]
+        room[:, n] += 0.023 * trail
+    total = direct + shade[:, None] * room
+    edge = smooth((times - 0.010) / 0.012) * smooth((5.543 - times) / 0.060)
+    magnitude = 100.0 * np.sqrt(np.maximum(total, 0.0)) * edge[None, :]
+    grid[:] = np.clip(20.0 * np.log10(np.maximum(magnitude, 0.01) / 100.0), -80.0, 0.0)
+    return grid

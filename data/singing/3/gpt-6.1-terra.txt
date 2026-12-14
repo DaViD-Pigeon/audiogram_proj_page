@@ -1,0 +1,97 @@
+def draw():
+    grid = np.full((513, 1171), -80.0)
+    mag = np.zeros_like(grid)
+    freq = np.arange(513) * 15.625
+    times = np.arange(1171) * 0.004
+
+    vowels = dict()
+    vowels["a"] = [850.0, 1450.0, 2850.0]
+    vowels["r"] = [450.0, 1250.0, 1750.0]
+    vowels["e"] = [600.0, 2050.0, 2800.0]
+    vowels["w"] = [350.0, 850.0, 2400.0]
+    vowels["u"] = [330.0, 950.0, 2500.0]
+    vowels["i"] = [300.0, 2350.0, 3000.0]
+
+    def blend(a, b, x):
+        x = np.clip(x, 0.0, 1.0)
+        return a * (1.0 - x) + b * x
+
+    def formants(t):
+        if t < 0.18:
+            return vowels["a"]
+        if t < 1.05:
+            return vowels["a"]
+        if t < 1.4:
+            x = (t - 1.05) / 0.35
+            return [blend(vowels["a"][j], vowels["r"][j], x) for j in range(3)]
+        if t < 1.9:
+            return vowels["w"]
+        if t < 2.12:
+            x = (t - 1.9) / 0.22
+            return [blend(vowels["w"][j], vowels["e"][j], x) for j in range(3)]
+        if t < 2.55:
+            return vowels["e"]
+        if t < 2.85:
+            x = (t - 2.55) / 0.3
+            return [blend(vowels["e"][j], vowels["r"][j], x) for j in range(3)]
+        if t < 3.15:
+            x = (t - 2.85) / 0.3
+            return [blend(vowels["r"][j], vowels["e"][j], x) for j in range(3)]
+        if t < 3.55:
+            return vowels["e"]
+        if t < 3.82:
+            x = (t - 3.55) / 0.27
+            return [blend(vowels["e"][j], vowels["r"][j], x) for j in range(3)]
+        if t < 4.34:
+            return vowels["r"]
+        if t < 4.48:
+            x = (t - 4.34) / 0.14
+            return [blend(vowels["i"][j], vowels["u"][j], x) for j in range(3)]
+        return vowels["u"]
+
+    def pitch(t):
+        notes = [66.0, 59.0, 71.0, 69.0, 68.0]
+        boundaries = [1.8, 2.777, 3.417, 4.084]
+        p = notes[0]
+        for j in range(4):
+            x = np.clip((t - boundaries[j] + 0.035) / 0.07, 0.0, 1.0)
+            p = blend(p, notes[j + 1], x)
+        return p
+
+    for n in range(1171):
+        t = times[n]
+        env = 0.0
+        if 0.035 <= t < 1.45:
+            env = min(1.0, (t - 0.035) / 0.16, (1.45 - t) / 0.14)
+        if 1.8 <= t < 4.66:
+            env = min(1.0, (t - 1.8) / 0.16, (4.66 - t) / 0.14)
+        env = max(0.0, env)
+        if env > 0.0:
+            vibrato = 0.20 * np.sin(2.0 * np.pi * 5.3 * t) * np.clip((t - 0.2) / 0.3, 0.0, 1.0)
+            f0 = 440.0 * np.exp2((pitch(t) + vibrato - 69.0) / 12.0)
+            fm = formants(t)
+            spectrum = np.zeros_like(freq)
+            for h in range(1, 32):
+                center = f0 * h
+                if center > 7800.0:
+                    break
+                resonance = 0.13
+                resonance += 1.15 * np.exp(-0.5 * ((center - fm[0]) / 150.0) ** 2)
+                resonance += 0.85 * np.exp(-0.5 * ((center - fm[1]) / 220.0) ** 2)
+                resonance += 0.48 * np.exp(-0.5 * ((center - fm[2]) / 280.0) ** 2)
+                strength = 23.0 * resonance / (h ** 0.85)
+                spectrum += strength * np.exp(-0.5 * ((freq - center) / 19.0) ** 2)
+            mag[:, n] = env * spectrum
+
+        noise_env = 0.0
+        if 0.025 < t < 0.18:
+            noise_env += np.sin(np.pi * (t - 0.025) / 0.155) ** 2
+        if 3.66 < t < 3.86:
+            noise_env += 0.65 * np.sin(np.pi * (t - 3.66) / 0.2) ** 2
+        if noise_env > 0.0:
+            texture = 0.65 + 0.35 * np.sin(freq * 0.037 + t * 173.0) ** 2
+            noise = 0.38 * noise_env * texture * np.exp(-0.5 * ((freq - 4600.0) / 1900.0) ** 2)
+            mag[:, n] += noise
+
+    grid = np.maximum(grid, 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0))
+    return np.clip(grid, -80.0, 0.0)

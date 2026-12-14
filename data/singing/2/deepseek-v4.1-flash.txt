@@ -1,0 +1,206 @@
+def draw():
+    config = dict()
+    config["n_fft"] = 1024
+    config["hop"] = 64
+    config["fs"] = 16000
+    config["n_bins"] = 513
+    config["n_frames"] = 1433
+
+    n_fft = config["n_fft"]
+    hop = config["hop"]
+    fs = config["fs"]
+    n_bins = config["n_bins"]
+    n_frames = config["n_frames"]
+
+    grid = np.full((513, 1433), -80.0)
+    mag = np.zeros_like(grid)
+
+    bins = np.arange(n_bins, dtype=np.float64)
+    freqs = bins * (fs / n_fft)
+
+    def formant_env(f, F1, F2, F3):
+        a = np.exp(-0.5 * ((f - F1) / 90.0) ** 2) * 1.0
+        b = np.exp(-0.5 * ((f - F2) / 140.0) ** 2) * 0.8
+        c = np.exp(-0.5 * ((f - F3) / 180.0) ** 2) * 0.55
+        d = 0.18 * np.exp(-f / 2500.0) + 0.03
+        return a + b + c + d
+
+    notes = [
+        (0.06, 0.762, 69, "even", 0),
+        (0.762, 1.25, 67, "when", 0),
+        (1.25, 1.51, 67, "the", 0),
+        (1.51, 1.76, 64, "music's", 0),
+        (1.76, 2.249, 65, "music's", 1),
+        (2.249, 2.97, 64, "music's", 2),
+        (3.33, 3.844, 62, "gone", 0),
+        (3.844, 4.254, 65, "gone", 1),
+        (4.254, 4.644, 67, "gone", 2),
+        (4.644, 4.905, 69, "gone", 3),
+        (4.905, 5.63, 62, "gone", 4)
+    ]
+
+    segs = []
+    i = 0
+    while i < len(notes):
+        j = i
+        while j + 1 < len(notes) and abs(notes[j][1] - notes[j + 1][0]) < 1e-4:
+            j += 1
+        segs.append((notes[i][0], notes[j][1]))
+        i = j + 1
+
+    prev_f0 = 0.0
+    prev_active = False
+
+    for fi in range(n_frames):
+        t = fi * hop / fs
+
+        active_idx = -1
+        for ni in range(len(notes)):
+            on, off, pitch, lyric, sub = notes[ni]
+            if t >= on - 1e-9 and t < off - 1e-9:
+                active_idx = ni
+                break
+
+        if active_idx < 0:
+            prev_active = False
+            continue
+
+        on, off, pitch, lyric, sub = notes[active_idx]
+
+        seg_start = 0.0
+        seg_end = 0.0
+        for s0, s1 in segs:
+            if t >= s0 - 1e-9 and t <= s1 + 1e-9:
+                seg_start = s0
+                seg_end = s1
+                break
+
+        attack = 0.035
+        release = 0.09
+        env_seg = 1.0
+        if t < seg_start + attack:
+            env_seg = (t - seg_start) / attack
+        if t > seg_end - release:
+            env_seg = np.minimum(env_seg, (seg_end - t) / release)
+        env_seg = np.clip(env_seg, 0.0, 1.0)
+
+        edge = np.minimum(t - on, off - t)
+        env_note = 1.0
+        if edge < 0.025:
+            env_note = 0.85 + 0.15 * edge / 0.025
+        env = env_seg * env_note
+
+        if env <= 0.0:
+            continue
+
+        f0_target = 440.0 * np.power(2.0, (pitch - 69.0) / 12.0)
+        vib_rate = 5.4 + 0.3 * np.sin(2.0 * np.pi * 0.7 * t)
+        cents = 25.0 + 10.0 * np.sin(2.0 * np.pi * 0.23 * t)
+        vib = np.power(2.0, (cents / 1200.0) * np.sin(2.0 * np.pi * vib_rate * t + 0.5))
+        drift = np.power(2.0, (3.0 / 1200.0) * np.sin(2.0 * np.pi * 0.13 * t + 1.1))
+        f0_target = f0_target * vib * drift
+
+        if not prev_active:
+            f0 = f0_target
+        else:
+            alpha = 0.45
+            f0 = prev_f0 + alpha * (f0_target - prev_f0)
+        prev_f0 = f0
+        prev_active = True
+
+        if lyric == "even":
+            frac = np.clip((t - on) / (off - on), 0.0, 1.0)
+            F1 = 300.0 + 200.0 * frac
+            F2 = 2300.0 - 800.0 * frac
+            F3 = 3000.0 - 400.0 * frac
+        elif lyric == "when":
+            F1 = 600.0
+            F2 = 1700.0
+            F3 = 2600.0
+        elif lyric == "the":
+            F1 = 500.0
+            F2 = 1500.0
+            F3 = 2500.0
+        elif lyric == "music's":
+            if sub == 0:
+                F1 = 350.0
+                F2 = 800.0
+                F3 = 2200.0
+            elif sub == 1:
+                F1 = 300.0
+                F2 = 2300.0
+                F3 = 3000.0
+            else:
+                F1 = 400.0
+                F2 = 1900.0
+                F3 = 2600.0
+        else:
+            F1 = 600.0 + 20.0 * sub
+            F2 = 1000.0 + 30.0 * sub
+            F3 = 2500.0
+
+        frame_mag = np.zeros_like(freqs)
+
+        noise_level = 0.06 * env
+        noise_spec = np.abs(np.sin(bins * 0.73 + fi * 1.37) + 0.5 * np.sin(bins * 1.91 - fi * 0.61)) * 0.5
+        noise_spec = noise_spec * formant_env(freqs, F1, F2, F3) * (0.3 + 0.7 * np.exp(-freqs / 5000.0))
+        frame_mag += noise_level * noise_spec
+
+        max_h = int(np.floor((fs / 2.0) / f0))
+        if max_h < 1:
+            max_h = 1
+        if max_h > 60:
+            max_h = 60
+
+        for h in range(1, max_h + 1):
+            fh = h * f0
+            if fh >= fs / 2.0:
+                break
+
+            amp_h = formant_env(fh, F1, F2, F3) * (1.0 / (h ** 0.85))
+            amp_h *= (1.0 + 0.08 * np.sin(h * 1.7 + t * 3.0))
+            amp_h *= 60.0 * env
+            if h == 1:
+                amp_h *= 1.4
+
+            dev_hz = fh * (np.power(2.0, (cents + 10.0) / 1200.0) - 1.0)
+            sigma_hz = 8.0 + 0.03 * fh + dev_hz
+            sigma_bins = sigma_hz / (fs / n_fft)
+            if sigma_bins < 0.8:
+                sigma_bins = 0.8
+            if sigma_bins > 6.0:
+                sigma_bins = 6.0
+
+            center_bin = fh / (fs / n_fft)
+            lo = int(np.floor(center_bin - 3.0 * sigma_bins))
+            hi = int(np.ceil(center_bin + 3.0 * sigma_bins))
+            if lo < 0:
+                lo = 0
+            if hi > n_bins - 1:
+                hi = n_bins - 1
+            if lo <= hi:
+                bsel = bins[lo:hi + 1]
+                g = np.exp(-0.5 * ((bsel - center_bin) / sigma_bins) ** 2)
+                frame_mag[lo:hi + 1] += amp_h * g
+
+        is_cons = False
+        if lyric in ("when", "the", "gone") and sub == 0:
+            is_cons = True
+        if lyric == "music's" and (sub == 0 or sub == 2):
+            is_cons = True
+
+        if is_cons:
+            dt_on = t - on
+            if dt_on >= 0.0 and dt_on < 0.04:
+                burst_env = (1.0 - dt_on / 0.04) * env_seg
+                cons_spec = np.abs(np.sin(bins * 2.17 + fi * 0.93) + 0.3 * np.sin(bins * 0.51 - fi * 1.71))
+                cons_spec = cons_spec * (0.2 + 0.8 * np.exp(-np.abs(freqs - 2500.0) / 2500.0))
+                frame_mag += 8.0 * burst_env * cons_spec
+
+        frame_mag = np.clip(frame_mag, 0.0, 100.0)
+        mag[:, fi] = frame_mag
+
+    safe = np.maximum(mag, 1e-12)
+    grid = 20.0 * np.log10(safe / 100.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid.astype(np.float32)

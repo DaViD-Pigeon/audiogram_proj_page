@@ -1,0 +1,204 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+    power = np.zeros_like(grid)
+    pi = np.pi
+    twopi = 2.0 * pi
+
+    def deposit(t, f, a):
+        b = f / 15.625
+        k = np.floor(b).astype(np.int64)
+        frac = b - k
+        pos = t * 250.0
+        center = np.floor(pos).astype(np.int64)
+        p = a * a / 37.5
+        for offset in range(-3, 5):
+            j = center + offset
+            d = (pos - j) / 3.125
+            w = 0.5 + 0.5 * np.cos(pi * np.clip(d, -1.0, 1.0))
+            v = p * w * w
+            good = (k >= 0) & (k < 512) & (j >= 0) & (j < 1451)
+            np.add.at(power, (k[good], j[good]), (v * (1.0 - frac))[good])
+            np.add.at(power, (k[good] + 1, j[good]), (v * frac)[good])
+
+    rise = (
+        [0, .052, .115, .195, .275, .34, .44, .55, .65, .735, .815, .894, .955, 1],
+        [2010, 2280, 2520, 2580, 2480, 2520, 2790, 3190, 3430, 3500, 3440, 3280, 3000, 2730],
+        [0, .27, .59, .69, .51, .57, .84, .97, 1, .91, .79, .53, .19, 0]
+    )
+    sweep = (
+        [0, .045, .10, .17, .255, .34, .435, .54, .65, .74, .83, .91, .97, 1],
+        [2340, 2650, 3060, 3430, 3590, 3560, 3420, 3220, 3030, 2810, 2690, 2650, 2750, 2890],
+        [0, .30, .62, .89, 1, .94, .84, .79, .89, .78, .60, .39, .11, 0]
+    )
+    flick = (
+        [0, .06, .125, .195, .27, .34, .43, .52, .62, .72, .81, .89, .96, 1],
+        [2960, 3340, 3520, 3400, 3070, 2750, 2570, 2630, 2950, 3420, 3650, 3570, 3140, 2800],
+        [0, .39, .69, .76, .63, .45, .39, .64, .83, 1, .96, .72, .24, 0]
+    )
+    chip = (
+        [0, .075, .17, .29, .43, .57, .70, .82, .93, 1],
+        [2500, 2800, 3230, 3570, 3700, 3550, 3260, 2880, 2510, 2340],
+        [0, .42, .77, .98, 1, .86, .64, .42, .13, 0]
+    )
+    curl = (
+        [0, .065, .135, .21, .30, .39, .47, .55, .63, .72, .80, .89, .96, 1],
+        [1950, 2310, 2650, 2690, 2590, 2720, 3030, 3180, 3100, 2910, 2860, 3000, 3310, 3500],
+        [0, .33, .65, .79, .70, .83, .99, 1, .85, .83, .64, .50, .17, 0]
+    )
+    high = (
+        [0, .055, .13, .23, .32, .41, .53, .65, .76, .86, .95, 1],
+        [3750, 4150, 4610, 4820, 4780, 4550, 4240, 3990, 3850, 3900, 4150, 4260],
+        [0, .24, .61, .87, 1, .89, .72, .67, .54, .37, .10, 0]
+    )
+    thin = (
+        [0, .07, .16, .26, .39, .51, .62, .72, .83, .93, 1],
+        [3420, 3650, 4020, 4270, 4390, 4430, 4510, 4690, 4770, 4580, 4310],
+        [0, .45, .75, .94, .90, .75, .79, 1, .80, .35, 0]
+    )
+    short = (
+        [0, .09, .19, .31, .45, .60, .72, .84, .94, 1],
+        [3490, 3690, 3720, 3540, 3230, 2950, 2750, 2630, 2610, 2570],
+        [0, .47, .92, 1, .81, .70, .58, .34, .09, 0]
+    )
+    distant = (
+        [0, .08, .19, .31, .45, .59, .73, .85, .95, 1],
+        [1750, 1970, 2210, 2330, 2290, 2150, 2070, 2050, 1970, 1830],
+        [0, .41, .77, 1, .94, .80, .63, .39, .12, 0]
+    )
+
+    def note(start, duration, shape, ratio, level, tilt=0.0, rough=.0, harmonic=.13):
+        n = int(duration * 4000.0 + .5)
+        h = 18
+        u = np.arange(-h, n + h + 1) / float(n)
+        x = np.arange(n + 1) / float(n)
+        s = x * duration
+        t = start + s
+        phase = 17.3 * start + 3.1 * ratio
+        freq = np.interp(u, shape[0], shape[1])
+        env = np.interp(u, shape[0], shape[2])
+        win = np.hanning(2 * h + 1)
+        win = win / np.sum(win)
+        freq = np.convolve(freq, win, 'valid')
+        env = np.convolve(env, win, 'valid')
+        f = freq * ratio + tilt * (x - .45)
+        f = f + 17 * np.sin(twopi * (26.3 * s + 19 * s * s) + phase)
+        f = f + 9 * np.sin(twopi * 51.7 * s + 2.7 * phase)
+        f = f + 5.5 * np.sin(twopi * 89.2 * s + .41 * phase)
+        f = f + rough * (64 * np.sin(twopi * (43.0 * s + 26 * s * s) + phase)
+                         + 28 * np.sin(twopi * 78 * s + phase * 2))
+        a = env * level
+        a = a * (1 + .065 * np.sin(twopi * 37.2 * s + phase)
+                 + .044 * np.sin(twopi * 68.1 * s + .61 * phase)
+                 + .025 * np.sin(twopi * 122.7 * s + 1.6 * phase))
+        a = a * (1 - rough * .29 * (1 + np.sin(twopi * (47 * s + 18 * s * s) + phase)))
+        a = a * np.clip(s / .0025, 0, 1) * np.clip((duration - s) / .003, 0, 1)
+        deposit(t, f, a)
+        a2 = a * harmonic * (1.12 - .35 * x + .27 * np.sin(twopi * 13.7 * s + phase))
+        a2 = a2 * np.clip((7950 - 2 * f) / 550, 0, 1)
+        deposit(t, f * 2.0 + 4 * np.sin(phase + 88 * s), a2)
+        a3 = a * harmonic * .24 * np.clip((7900 - 3 * f) / 630, 0, 1)
+        if np.max(a3) > .00012:
+            deposit(t, 3 * f, a3)
+        if rough > .15:
+            side = f + 215 + 103 * np.sin(twopi * 9.1 * s + phase) - 176 * x
+            sa = a * rough * .19 * (.65 + .35 * np.cos(twopi * 24 * s + phase))
+            deposit(t, side, sa)
+
+    note(.164, .160, rise, .991, .324, 85, .13, .17)
+    note(.166, .042, short, .891, .041, -80, .36, .08)
+    note(.448, .153, rise, 1.035, .362, -48, .19, .15)
+    note(.730, .053, short, 1.028, .176, -110, .34, .14)
+    note(.793, .164, flick, .968, .319, 98, .29, .18)
+
+    note(.561, .106, thin, 1.056, .025, 120, .12, .03)
+    note(1.057, .123, high, .983, .092, -115, .12, .035)
+    note(1.235, .091, thin, .972, .080, 100, .19, .03)
+    note(1.378, .103, high, 1.044, .065, -135, .15, .03)
+    note(1.483, .051, short, 1.235, .039, -65, .33, .03)
+
+    note(1.705, .195, sweep, .983, .328, -98, .075, .12)
+    note(1.969, .167, sweep, 1.038, .286, 115, .15, .15)
+    note(2.205, .071, chip, .991, .236, 45, .29, .17)
+    note(2.301, .065, chip, .958, .261, -64, .32, .18)
+    note(2.389, .061, chip, .941, .222, -112, .44, .17)
+    note(2.474, .058, short, .989, .150, -55, .45, .13)
+    note(2.555, .052, short, .923, .095, -72, .51, .11)
+
+    note(2.476, .120, thin, 1.031, .056, 140, .08, .025)
+    note(2.686, .138, high, .955, .077, -95, .12, .03)
+    note(2.858, .087, high, .989, .049, 75, .29, .02)
+    note(2.707, .154, distant, 1.034, .022, 32, .06, .11)
+    note(2.974, .123, distant, .971, .020, -48, .09, .12)
+
+    note(3.151, .168, rise, .958, .296, 130, .19, .18)
+    note(3.157, .048, short, .873, .036, -73, .39, .08)
+    note(3.439, .154, rise, 1.013, .342, 30, .13, .16)
+    note(3.698, .059, short, 1.045, .189, 75, .31, .18)
+    note(3.771, .143, flick, 1.021, .311, -90, .36, .18)
+    note(3.942, .075, chip, .981, .245, -103, .30, .15)
+    note(4.040, .071, chip, .935, .177, -145, .42, .17)
+    note(4.137, .055, short, .955, .094, -50, .41, .15)
+
+    note(3.344, .107, high, 1.068, .033, -110, .22, .02)
+    note(4.218, .118, thin, .944, .071, 105, .09, .03)
+    note(4.375, .131, high, 1.011, .094, -146, .17, .03)
+    note(4.545, .085, high, 1.043, .059, 85, .20, .025)
+    note(4.395, .136, distant, .955, .018, -72, .08, .10)
+
+    note(4.751, .177, curl, .998, .298, 95, .16, .16)
+    note(5.028, .154, rise, 1.041, .342, -38, .21, .18)
+    note(5.282, .053, short, 1.014, .150, 98, .38, .18)
+    note(5.345, .163, sweep, .964, .267, -155, .13, .14)
+    note(5.395, .107, thin, 1.025, .031, 90, .12, .025)
+
+    delta = np.arange(-72, 73) * 15.625
+    q = delta / 40.0
+    hannshape = (np.sinc(q) / (1.0 - q * q)) ** 2
+    kernel = .72 * hannshape + .28 * np.exp(-(delta / 34.5) ** 2)
+    kernel = kernel + .00165 * np.exp(-(delta / 124.0) ** 2)
+    kernel = kernel + .000145 * np.exp(-(delta / 348.0) ** 2)
+    kernel = kernel + .000009 * np.exp(-(delta / 675.0) ** 2)
+    direct = np.zeros_like(grid)
+    for j in range(1451):
+        direct[:, j] = np.convolve(power[:, j], kernel, 'same')
+
+    k = np.arange(513)[:, np.newaxis]
+    j = np.arange(1451)[np.newaxis, :]
+    hz = k * 15.625
+    time = j * .004
+
+    def texture(seed):
+        z = np.mod(np.sin((k + 1.21) * (12.9898 + seed * .231)
+                          + (j + 4.63) * (78.233 + seed * 1.783)
+                          + seed * 27.191) * 43758.5453, 1.0) - .5
+        z1 = np.pad(z, ((0, 0), (2, 2)), mode='edge')
+        z = z + .79 * (z1[:, 1:-3] + z1[:, 3:-1]) + .39 * (z1[:, :-4] + z1[:, 4:])
+        z1 = np.pad(z, ((2, 2), (0, 0)), mode='edge')
+        z = z + .65 * (z1[1:-3, :] + z1[3:-1, :]) + .24 * (z1[:-4, :] + z1[4:, :])
+        return z * 1.57
+
+    air = texture(1.0)
+    scatter = texture(5.0)
+    diffuse = np.zeros_like(grid)
+    for m in range(1, 1451):
+        diffuse[:, m] = .915 * diffuse[:, m - 1] + .085 * direct[:, m - 1]
+    reflected = np.zeros_like(grid)
+    reflected[:, 3:] += .018 * direct[:, :-3]
+    reflected[:, 7:] += .008 * direct[:, :-7]
+    reflected[:, 12:] += .0033 * direct[:, :-12]
+    reflected[:, 19:] += .0013 * direct[:, :-19]
+    reflected[:, 5:] += .027 * diffuse[:, :-5]
+    reflected[:, 16:] += .005 * diffuse[:, :-16]
+    reflected = reflected * np.exp(.74 * scatter - .28)
+    total = direct * np.exp(.066 * air) + reflected
+
+    bed = -71.8 + 11.1 * np.exp(-hz / 720.0) + 2.7 * np.exp(-((hz - 390) / 420) ** 2)
+    bed = bed - 5.5 * (hz / 8000.0) ** 2 - 15.0 * np.exp(-(hz / 85.0) ** 2)
+    bed = bed + 1.05 * np.sin(twopi * .37 * time + .6)
+    bed = bed + .75 * np.sin(twopi * .92 * time + hz * .0008)
+    bed = bed + 4.5 * air + 1.2 * scatter
+    total = total + np.power(10.0, bed / 10.0)
+    gate = np.clip((time - .048) / .084, 0, 1) * np.clip((5.749 - time) / .136, 0, 1)
+    total = total * gate * gate
+    grid[:] = np.clip(10.0 * np.log10(np.maximum(total, 1.e-8)), -80.0, 0.0)
+    return grid

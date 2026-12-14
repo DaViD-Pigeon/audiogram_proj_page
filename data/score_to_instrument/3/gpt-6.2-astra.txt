@@ -1,0 +1,96 @@
+def draw():
+    grid = np.full((513, 1390), -80.0)
+    power = np.zeros_like(grid)
+    t = np.arange(1390) * 0.004
+    bins = np.arange(513) * 15.625
+    tau = 2.0 * np.pi
+
+    parts = [
+        ("clarinet", [
+            (67, .025, 1.058), (64, 1.064, 1.261), (64, 1.262, 1.503),
+            (64, 1.502, 2.841), (64, 2.841, 3.589), (62, 4.304, 5.531)
+        ]),
+        ("flute", [
+            (79, .066, .759), (79, .759, 1.128), (79, 1.128, 1.544),
+            (79, 1.544, 2.919), (79, 2.919, 3.485),
+            (76, .107, .738), (76, .738, 1.109), (76, 1.110, 1.487),
+            (76, 1.486, 2.870), (76, 2.870, 3.718)
+        ]),
+        ("oboe", [
+            (72, .078, .791), (72, .790, 1.143), (72, 1.143, 1.541),
+            (72, 1.541, 2.817), (72, 2.847, 3.509), (72, 3.532, 4.618),
+            (74, 4.629, 4.879), (70, 4.902, 5.192), (69, 5.191, 5.556)
+        ]),
+        ("bassoon", [
+            (60, .095, .810), (60, .810, 1.156), (60, 1.155, 1.516),
+            (60, 1.517, 2.858), (60, 2.858, 3.654), (55, 4.269, 5.556)
+        ])
+    ]
+    params = {
+        "clarinet": (.192, .029, .035, 2.6, 4.85, .00060),
+        "flute": (.157, .051, .045, 7.8, 5.18, .00180),
+        "oboe": (.114, .028, .033, 5.5, 5.64, .00066),
+        "bassoon": (.128, .046, .042, 3.6, 4.73, .00076)
+    }
+
+    for i, (inst, notes) in enumerate(parts):
+        level, attack, release, vib, rate, air = params[inst]
+        for j, (p, start, stop) in enumerate(notes):
+            end = min(stop, 5.540)
+            a = int(np.ceil(start / .004))
+            b = int(np.ceil(end / .004))
+            s = t[a:b] - start
+            length = end - start
+            phase = i * 1.57 + p * .413 + j * .783
+            def smooth(x):
+                u = np.clip(x, 0.0, 1.0)
+                return u * u * (3.0 - 2.0 * u)
+            attack_env = smooth(s / attack)
+            env = attack_env * smooth((length - s) / release)
+            breath = (.94 + .065 * np.sin(np.pi * s / length)
+                      + .018 * np.sin(9.4 * s + phase))
+            v = np.sin(tau * (rate + .14 * np.sin(phase)) * s
+                       + .16 * np.sin(7.2 * s) + phase)
+            bloom = 1.0 - np.exp(-s / .21)
+            cents = (vib * bloom * v - (8.0 if inst == "flute" else 4.0)
+                     * np.exp(-s / .041) + 1.6 * np.sin(5.4 * s + phase))
+            nominal = 440.0 * 2.0 ** ((p - 69) / 12.0)
+            freq = nominal * np.exp2(cents / 1200.0)
+            amp = level * env * breath * (1.0 + .026 * bloom * v)
+            for h in range(1, int(7950.0 / nominal) + 1):
+                f = nominal * h
+                if inst == "clarinet":
+                    weight = (1.0 if h % 2 else .145 + .15 * np.exp(-((f - 2200) / 820) ** 2))
+                    weight *= h ** (-.82) * np.exp(-(h - 1) / 13.)
+                    weight *= 1 + .44 * np.exp(-((f - 1390) / 540) ** 2)
+                elif inst == "flute":
+                    weight = (1.0 if h == 1 else .205 if h == 2 else
+                              .100 if h == 3 else .044 * np.exp(-(h - 4) * .59))
+                elif inst == "oboe":
+                    weight = h ** (-.66) * (.79 + 1.62 * np.exp(-((f - 1380) / 710) ** 2)
+                                             + .72 * np.exp(-((f - 2600) / 700) ** 2))
+                    weight *= np.exp(-(h - 1) / 10.5)
+                else:
+                    weight = h ** (-.78) * (.90 + 1.73 * np.exp(-((f - 560) / 235) ** 2)
+                                             + .65 * np.exp(-((f - 1250) / 460) ** 2))
+                    weight *= np.exp(-(h - 1) / 12.0)
+                if weight * level < .00007:
+                    continue
+                lo = max(0, int((f * .985 - 295.) / 15.625))
+                hi = min(513, int((f * 1.015 + 295.) / 15.625) + 1)
+                d = (bins[lo:hi, None] - h * freq[None, :]) * .025
+                win = np.sinc(d) + .5 * (np.sinc(d - 1.) + np.sinc(d + 1.))
+                color = 1.0 - min(.67, .10 * (h - 1)) * np.exp(-s / .052)
+                color *= 1.0 + min(.045, .008 * h) * np.sin(7.1 * s + .52 * h + phase)
+                power[lo:hi, a:b] += (win * (amp * weight * color)[None, :]) ** 2
+
+            f = bins[:, None]
+            center = 3450. if inst == "flute" else 2050.
+            band = (f / (f + 800.)) ** 2 * np.exp(-((f - center) / 2650.) ** 2)
+            grain = (.88 + .19 * np.sin(.0183 * f + 91. * s + phase)
+                     + .16 * np.cos(.0107 * f - 138. * s)
+                     + .11 * np.sin(.0329 * f + 217. * s + phase))
+            power[:, a:b] += (air * band * grain * env * (.71 + 1.46 * np.exp(-s / .059))) ** 2
+
+    grid[:] = np.clip(10.0 * np.log10(np.maximum(power, 1.e-8)), -80.0, 0.0)
+    return grid

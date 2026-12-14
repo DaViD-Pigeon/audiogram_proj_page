@@ -1,0 +1,173 @@
+def draw():
+    T = 1490
+    frame_dt = 0.004
+    db = np.full((513, T), -80.0, dtype=np.float64)
+    bins = np.arange(513, dtype=np.float64) * 15.625
+
+    def idx(t):
+        return int(np.rint(t / frame_dt))
+
+    def envelope(n, attack, release):
+        e = np.ones(n, dtype=np.float64)
+        na = min(n, max(1, int(np.rint(attack / frame_dt))))
+        nr = min(n, max(1, int(np.rint(release / frame_dt))))
+        if na > 0:
+            e[:na] = np.linspace(0.0, 1.0, na)
+        if nr > 0:
+            e[-nr:] = np.minimum(e[-nr:], np.linspace(1.0, 0.0, nr))
+        return e
+
+    def add_voiced(t0, t1, f0a, f0b, f1a, f1b, f2a, f2b,
+                   f3a, f3b, base, level, attack=0.008, release=0.012):
+        i0 = idx(t0)
+        i1 = idx(t1)
+        if i1 <= i0:
+            return
+        n = i1 - i0
+        p = np.arange(n, dtype=np.float64) / float(max(1, n - 1))
+        tt = (i0 + np.arange(n, dtype=np.float64)) * frame_dt
+        f0 = f0a + (f0b - f0a) * p
+        f0 = f0 + 1.1 * np.sin(2.0 * np.pi * 4.6 * tt + t0 * 2.7)
+        f1 = f1a + (f1b - f1a) * p
+        f2 = f2a + (f2b - f2a) * p
+        f3 = f3a + (f3b - f3a) * p
+        env = envelope(n, attack, release)
+        for j in range(n):
+            ff = float(f0[j])
+            nh = max(1, int(6200.0 / ff))
+            hf = np.arange(1, nh + 1, dtype=np.float64) * ff
+            amp = base + level - 0.0032 * hf
+            amp += 3.0 * np.exp(-0.5 * ((hf - 180.0) / 220.0) ** 2)
+            amp += 18.0 * np.exp(-0.5 * ((hf - f1[j]) / 110.0) ** 2)
+            amp += 16.0 * np.exp(-0.5 * ((hf - f2[j]) / 170.0) ** 2)
+            amp += 11.0 * np.exp(-0.5 * ((hf - f3[j]) / 260.0) ** 2)
+            amp += 1.2 * np.sin(hf * 0.021 + j * 0.9)
+            centers = hf / 15.625
+            dist = bins[:, None] - centers[None, :]
+            ridge = amp[None, :] - 6.5 * dist * dist
+            spec = np.max(ridge, axis=1)
+            texture = -64.0
+            texture = texture + 2.5 * np.sin(bins * 0.37 + j * 1.7)
+            texture = texture + 1.5 * np.sin(bins * 0.13 - j * 0.9)
+            spec = np.maximum(spec, texture)
+            spec = np.minimum(spec, 0.0)
+            spec = spec + 20.0 * np.log10(np.maximum(env[j], 0.001))
+            db[:, i0 + j] = np.maximum(db[:, i0 + j], spec)
+
+    def add_noise(t0, t1, kind, level, attack=0.006, release=0.012):
+        i0 = idx(t0)
+        i1 = idx(t1)
+        if i1 <= i0:
+            return
+        n = i1 - i0
+        env = envelope(n, attack, release)
+        for j in range(n):
+            if kind == "s":
+                shape = 40.0 * (np.exp(-0.5 * ((bins - 5100.0) / 1450.0) ** 2) - 1.0)
+                shape += 8.0 * np.exp(-0.5 * ((bins - 7600.0) / 700.0) ** 2)
+            elif kind == "f":
+                shape = 36.0 * (np.exp(-0.5 * ((bins - 3100.0) / 1650.0) ** 2) - 1.0)
+            elif kind == "th":
+                shape = 30.0 * (np.exp(-0.5 * ((bins - 4000.0) / 1250.0) ** 2) - 1.0)
+            elif kind == "v":
+                shape = 28.0 * (np.exp(-0.5 * ((bins - 2500.0) / 1800.0) ** 2) - 1.0)
+            elif kind == "h":
+                shape = 30.0 * (np.exp(-0.5 * ((bins - 2500.0) / 1800.0) ** 2) - 1.0)
+            elif kind == "p":
+                shape = 34.0 * (np.exp(-0.5 * ((bins - 1800.0) / 1700.0) ** 2) - 1.0)
+            elif kind == "t":
+                shape = 38.0 * (np.exp(-0.5 * ((bins - 4500.0) / 1900.0) ** 2) - 1.0)
+            elif kind == "k":
+                shape = 36.0 * (np.exp(-0.5 * ((bins - 3000.0) / 1500.0) ** 2) - 1.0)
+            elif kind == "d":
+                shape = 35.0 * (np.exp(-0.5 * ((bins - 2500.0) / 1600.0) ** 2) - 1.0)
+            elif kind == "b":
+                shape = 32.0 * (np.exp(-0.5 * ((bins - 1200.0) / 1400.0) ** 2) - 1.0)
+            elif kind == "g":
+                shape = 34.0 * (np.exp(-0.5 * ((bins - 2200.0) / 1500.0) ** 2) - 1.0)
+            else:
+                shape = -60.0 + 0.0 * bins
+            t = (i0 + j) * frame_dt
+            mod = 3.0 * np.sin(2.0 * np.pi * 83.0 * t + 0.7)
+            mod += 2.0 * np.sin(2.0 * np.pi * 137.0 * t + 1.9)
+            spec = level + shape + mod
+            spec = np.minimum(spec, -2.0)
+            spec = spec + 20.0 * np.log10(np.maximum(env[j], 0.001))
+            db[:, i0 + j] = np.maximum(db[:, i0 + j], spec)
+
+    def add_stop(t0, t1, kind):
+        if kind == "p":
+            level = -17.0
+        elif kind == "t":
+            level = -15.0
+        elif kind == "k":
+            level = -17.0
+        elif kind == "d":
+            level = -16.0
+        elif kind == "b":
+            level = -19.0
+        else:
+            level = -18.0
+        add_noise(t0 + 0.58 * (t1 - t0), t1, kind, level, 0.0015, 0.006)
+
+    add_voiced(0.16, 0.33, 122, 118, 700, 650, 1750, 1650, 2600, 2500, -27, 0)
+    add_voiced(0.33, 0.43, 118, 116, 250, 250, 1300, 1250, 2500, 2450, -32, -2)
+    add_stop(0.43, 0.49, "d")
+
+    add_stop(0.49, 0.55, "p")
+    add_voiced(0.55, 0.70, 116, 112, 450, 430, 1050, 1000, 2500, 2450, -27, 0)
+    add_voiced(0.70, 0.80, 112, 110, 350, 340, 1100, 1150, 2600, 2650, -29, -1)
+
+    add_voiced(0.80, 0.87, 110, 108, 280, 300, 2200, 1900, 2800, 2600, -31, -2)
+    add_voiced(0.87, 1.05, 108, 106, 520, 480, 950, 900, 2500, 2400, -27, 0)
+    add_voiced(1.05, 1.15, 106, 104, 450, 420, 1200, 1150, 1700, 1650, -29, -1)
+
+    add_stop(1.15, 1.21, "p")
+    add_voiced(1.21, 1.43, 112, 118, 500, 450, 950, 850, 2500, 2400, -26, 1)
+    add_voiced(1.43, 1.52, 118, 116, 350, 340, 1100, 1150, 2600, 2650, -29, -1)
+    add_stop(1.52, 1.59, "k")
+    add_voiced(1.59, 1.70, 116, 114, 500, 480, 1500, 1450, 2600, 2500, -29, -1)
+    add_stop(1.70, 1.77, "d")
+    add_voiced(1.77, 1.96, 118, 122, 720, 700, 1200, 1150, 2600, 2500, -26, 1)
+    add_stop(1.96, 2.03, "t")
+    add_voiced(2.03, 2.12, 122, 118, 500, 480, 1500, 1450, 2600, 2500, -30, -2)
+    add_stop(2.12, 2.18, "d")
+
+    add_stop(2.18, 2.26, "k")
+    add_voiced(2.26, 2.49, 120, 116, 300, 280, 2300, 2200, 2900, 2800, -26, 1)
+    add_noise(2.49, 2.62, "s", -16, 0.008, 0.018)
+    add_stop(2.62, 2.68, "t")
+    add_voiced(2.68, 2.86, 116, 112, 480, 450, 1350, 1250, 1700, 1650, -29, -1)
+
+    add_voiced(2.86, 3.10, 114, 110, 720, 500, 1250, 850, 2600, 2500, -26, 1)
+    add_stop(3.10, 3.16, "t")
+
+    add_voiced(3.16, 3.26, 110, 108, 500, 480, 1500, 1450, 2600, 2500, -29, -2)
+    add_voiced(3.26, 3.35, 108, 106, 350, 330, 1200, 1150, 2500, 2450, -33, -4)
+    add_noise(3.26, 3.35, "v", -29, 0.006, 0.012)
+
+    add_noise(3.35, 3.43, "th", -28, 0.006, 0.012)
+    add_voiced(3.35, 3.43, 106, 104, 400, 380, 1600, 1550, 2600, 2500, -35, -6)
+    add_voiced(3.43, 3.55, 104, 102, 500, 480, 1500, 1450, 2600, 2500, -29, -2)
+
+    add_noise(3.55, 3.65, "f", -21, 0.008, 0.016)
+    add_voiced(3.65, 3.83, 108, 114, 720, 420, 1250, 2250, 2600, 2900, -26, 1)
+    add_voiced(3.83, 3.98, 114, 110, 450, 420, 1250, 1150, 1700, 1650, -29, -1)
+
+    add_voiced(4.22, 4.28, 118, 120, 280, 300, 2200, 2000, 2800, 2700, -31, -2)
+    add_voiced(4.28, 4.47, 120, 124, 320, 300, 850, 800, 2400, 2300, -26, 1)
+
+    add_voiced(4.82, 4.92, 122, 120, 250, 250, 1300, 1250, 2500, 2450, -32, -2)
+    add_voiced(4.92, 5.08, 120, 118, 300, 280, 2300, 2200, 2900, 2800, -26, 1)
+    add_stop(5.08, 5.14, "d")
+
+    add_voiced(5.14, 5.25, 118, 116, 500, 480, 1500, 1450, 2600, 2500, -29, -2)
+
+    add_stop(5.25, 5.31, "p")
+    add_voiced(5.31, 5.48, 120, 116, 720, 700, 1200, 1150, 2600, 2500, -26, 1)
+    add_voiced(5.48, 5.56, 116, 112, 450, 420, 1200, 1150, 1700, 1650, -29, -1)
+    add_stop(5.56, 5.62, "t")
+    add_voiced(5.62, 5.67, 112, 110, 250, 250, 1300, 1250, 2500, 2450, -32, -2)
+    add_voiced(5.67, 5.76, 110, 104, 480, 450, 1350, 1250, 1700, 1650, -29, -1)
+
+    return np.clip(db, -80.0, 0.0)

@@ -1,0 +1,175 @@
+def draw():
+    T = 800
+    grid = np.full((513, T), -80.0)
+    work = np.zeros_like(grid)
+    settings = dict()
+    settings["bin_hz"] = 15.625
+    settings["base"] = 28.0
+    settings["cap"] = 78.0
+    settings["floor_mag"] = 0.01
+    taxis = np.arange(T) * 1.0
+    bidx = np.arange(513) * 1.0
+    freqs = bidx * settings["bin_hz"]
+
+    def smooth01(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def envelope(start, end, attack, release):
+        x = (taxis - float(start)) / float(attack)
+        y = (float(end) - taxis) / float(release)
+        return smooth01(x) * smooth01(y)
+
+    def smooth_interp(p, pos, vals):
+        out = np.zeros_like(p)
+        for j in range(len(pos) - 1):
+            lo = pos[j]
+            hi = pos[j + 1]
+            u = smooth01((p - lo) / (hi - lo))
+            seg = vals[j] + (vals[j + 1] - vals[j]) * u
+            mask = np.logical_and(p >= lo, p < hi)
+            out = out + np.where(mask, seg, 0.0)
+        out = np.where(p >= pos[-1], vals[-1], out)
+        return out
+
+    def formant_gain(f, F1, F2, F3, F4):
+        g = 0.20
+        g = g + 2.25 * np.exp(-0.5 * np.power((f - F1) / 105.0, 2.0))
+        g = g + 1.75 * np.exp(-0.5 * np.power((f - F2) / 145.0, 2.0))
+        g = g + 0.85 * np.exp(-0.5 * np.power((f - F3) / 230.0, 2.0))
+        g = g + 0.35 * np.exp(-0.5 * np.power((f - F4) / 330.0, 2.0))
+        return g
+
+    def add_noise(start, end, amp, center, width, attack, release, phase, high=0.0):
+        tenv = envelope(start, end, attack, release)
+        spec = np.exp(-0.5 * np.power((freqs - center) / width, 2.0))
+        if high > 0.0:
+            spec = spec + high * np.clip((freqs - 1200.0) / 6000.0, 0.0, 1.0) * np.exp(-freqs / 12000.0)
+        texture = 1.0 + 0.07 * np.sin(0.37 * bidx[:, np.newaxis] + 0.21 * taxis[np.newaxis, :] + phase) * np.sin(0.13 * bidx[:, np.newaxis] - 0.17 * taxis[np.newaxis, :] + 0.5 * phase)
+        layer = np.outer(spec, tenv) * (amp * texture)
+        work[:, :] = work + layer
+
+    def make_seg(label, v0, v1, tone, amp, path, coda_pos, nasal, attack, release):
+        s = dict()
+        s["label"] = label
+        s["v0"] = v0
+        s["v1"] = v1
+        s["tone"] = tone
+        s["amp"] = amp
+        s["path"] = path
+        s["coda_pos"] = coda_pos
+        s["nasal"] = nasal
+        s["attack"] = attack
+        s["release"] = release
+        return s
+
+    targets = dict()
+    targets["a0"] = [690.0, 1620.0, 2700.0, 3600.0]
+    targets["a"] = [780.0, 1320.0, 2700.0, 3550.0]
+    targets["schwa"] = [500.0, 1500.0, 2600.0, 3500.0]
+    targets["d_schwa"] = [430.0, 1720.0, 2600.0, 3500.0]
+    targets["i"] = [320.0, 2350.0, 3050.0, 3900.0]
+    targets["ing"] = [380.0, 2100.0, 2850.0, 3700.0]
+    targets["ng"] = [400.0, 1150.0, 2450.0, 3350.0]
+    targets["g_e"] = [450.0, 1250.0, 2500.0, 3400.0]
+    targets["e"] = [520.0, 1450.0, 2600.0, 3500.0]
+    targets["e_end"] = [540.0, 1520.0, 2650.0, 3550.0]
+    targets["u"] = [360.0, 780.0, 2500.0, 3450.0]
+    targets["o"] = [520.0, 920.0, 2550.0, 3500.0]
+    targets["an_a"] = [720.0, 1450.0, 2650.0, 3500.0]
+    targets["an_n"] = [420.0, 1350.0, 2500.0, 3400.0]
+    targets["w_an"] = [390.0, 900.0, 2500.0, 3450.0]
+    targets["y"] = [330.0, 2100.0, 2850.0, 3700.0]
+    targets["ye"] = [520.0, 1900.0, 2800.0, 3650.0]
+    targets["ia"] = [650.0, 1900.0, 2750.0, 3650.0]
+    targets["ang_a"] = [760.0, 1300.0, 2600.0, 3500.0]
+    targets["f_a"] = [650.0, 1550.0, 2650.0, 3500.0]
+
+    segments = []
+    segments.append(make_seg("ta1", 44, 90, [212.0, 210.0, 205.0], 1.04, [[0.0, "a0"], [0.22, "a"], [0.82, "a"], [1.0, "a"]], 1.0, 0.0, 8, 10))
+    segments.append(make_seg("de5", 98, 126, [165.0, 150.0, 140.0], 0.46, [[0.0, "d_schwa"], [0.30, "schwa"], [0.85, "schwa"], [1.0, "schwa"]], 1.0, 0.0, 4, 7))
+    segments.append(make_seg("xing4", 141, 188, [235.0, 200.0, 145.0], 1.18, [[0.0, "i"], [0.42, "i"], [0.72, "ing"], [1.0, "ng"]], 0.68, 0.16, 6, 10))
+    segments.append(make_seg("ge2", 199, 246, [155.0, 178.0, 215.0], 1.00, [[0.0, "g_e"], [0.28, "e"], [0.82, "e_end"], [1.0, "e_end"]], 1.0, 0.0, 7, 10))
+    segments.append(make_seg("he2", 268, 316, [160.0, 182.0, 218.0], 0.95, [[0.0, "e"], [0.30, "e"], [0.82, "e_end"], [1.0, "e_end"]], 1.0, 0.0, 7, 10))
+    segments.append(make_seg("wo3", 316, 376, [165.0, 128.0, 138.0], 1.05, [[0.0, "u"], [0.30, "o"], [0.82, "o"], [1.0, "o"]], 1.0, 0.0, 8, 9))
+    segments.append(make_seg("de5b", 384, 414, [138.0, 132.0, 126.0], 0.44, [[0.0, "d_schwa"], [0.32, "schwa"], [0.85, "schwa"], [1.0, "schwa"]], 1.0, 0.0, 4, 7))
+    segments.append(make_seg("wan2", 430, 486, [155.0, 180.0, 220.0], 1.02, [[0.0, "w_an"], [0.28, "an_a"], [0.72, "an_a"], [1.0, "an_n"]], 0.78, 0.10, 8, 9))
+    segments.append(make_seg("quan2", 500, 556, [160.0, 186.0, 225.0], 1.10, [[0.0, "y"], [0.30, "ye"], [0.68, "an_a"], [1.0, "an_n"]], 0.72, 0.12, 7, 10))
+    segments.append(make_seg("xiang1", 572, 628, [220.0, 218.0, 210.0], 1.16, [[0.0, "i"], [0.25, "ia"], [0.62, "ang_a"], [1.0, "ng"]], 0.72, 0.15, 7, 10))
+    segments.append(make_seg("fan3", 642, 712, [178.0, 122.0, 180.0], 1.22, [[0.0, "f_a"], [0.30, "an_a"], [0.72, "an_a"], [1.0, "an_n"]], 0.72, 0.18, 7, 18))
+
+    add_noise(38, 44, 8.5, 4300.0, 2100.0, 1, 4, 0.3, 0.25)
+    add_noise(41, 50, 5.0, 2600.0, 1800.0, 1, 8, 1.1, 0.20)
+    add_noise(95, 100, 4.0, 2800.0, 1300.0, 1, 3, 2.0, 0.10)
+    add_noise(126, 141, 7.0, 5200.0, 2100.0, 5, 6, 2.6, 0.35)
+    add_noise(126, 141, 2.0, 3200.0, 900.0, 5, 6, 3.1, 0.0)
+    add_noise(195, 201, 5.0, 1800.0, 950.0, 1, 4, 3.7, 0.05)
+    add_noise(258, 270, 4.2, 2800.0, 1700.0, 4, 6, 4.2, 0.15)
+    add_noise(258, 270, 1.8, 1300.0, 700.0, 4, 6, 4.7, 0.0)
+    add_noise(381, 386, 3.8, 2700.0, 1250.0, 1, 3, 5.2, 0.10)
+    add_noise(486, 493, 8.0, 4700.0, 1900.0, 1, 4, 6.0, 0.30)
+    add_noise(490, 502, 5.8, 5200.0, 2100.0, 2, 8, 6.4, 0.30)
+    add_noise(490, 502, 2.0, 2800.0, 1000.0, 2, 8, 6.8, 0.0)
+    add_noise(556, 574, 7.4, 5300.0, 2200.0, 5, 7, 7.2, 0.35)
+    add_noise(556, 574, 2.0, 3200.0, 950.0, 5, 7, 7.6, 0.0)
+    add_noise(628, 644, 5.0, 4800.0, 2300.0, 5, 7, 8.0, 0.25)
+    add_noise(628, 644, 2.0, 1900.0, 950.0, 5, 7, 8.4, 0.0)
+
+    def render_voice(s, idx):
+        v0 = s["v0"]
+        v1 = s["v1"]
+        n = v1 - v0
+        p = np.linspace(0.0, 1.0, n)
+        pos = []
+        keys = []
+        for item in s["path"]:
+            pos.append(item[0])
+            keys.append(item[1])
+        tracks = np.zeros((4, n))
+        for j in range(4):
+            vals = []
+            for key in keys:
+                vals.append(targets[key][j])
+            tracks[j, :] = smooth_interp(p, pos, vals)
+        tpos = [0.0, 0.5, 1.0]
+        f0 = np.interp(p, tpos, s["tone"])
+        vib = 1.4 * np.sin(2.0 * np.pi * 5.2 * p + 0.17 * idx) + 0.7 * np.sin(2.0 * np.pi * 2.1 * p + 0.4 * idx)
+        f0 = (f0 + vib) * (1.0 - 0.035 * (v0 / float(T)))
+        env = envelope(v0, v1, s["attack"], s["release"])[v0:v1]
+        dyn = 1.0 + 0.09 * np.sin(np.pi * p + 0.35 * idx) - 0.04 * p
+        denom = np.maximum(0.06, 1.0 - s["coda_pos"])
+        coda = smooth01((p - s["coda_pos"]) / denom)
+        amp_env = settings["base"] * s["amp"] * env * dyn * (1.0 - 0.20 * coda)
+        for i in range(n):
+            a = amp_env[i]
+            if a < 0.03:
+                continue
+            f0i = f0[i]
+            nh = int(np.floor(7600.0 / f0i))
+            for h in range(1, nh + 1):
+                f = h * f0i
+                if f > 7900.0:
+                    break
+                g = formant_gain(f, tracks[0, i], tracks[1, i], tracks[2, i], tracks[3, i])
+                nasal_damp = 1.0 - 0.50 * coda[i] * np.clip((f - 900.0) / 3800.0, 0.0, 1.0)
+                amp = a * g * nasal_damp * np.power(float(h), -0.78) * np.exp(-f / 6200.0)
+                sigma = 18.0 + 0.012 * f
+                lobe = np.exp(-0.5 * np.power((freqs - f) / sigma, 2.0))
+                work[:, v0 + i] = work[:, v0 + i] + amp * lobe
+            if s["nasal"] > 0.0:
+                na = settings["base"] * s["nasal"] * env[i] * dyn[i] * coda[i] * (1.0 - 0.15 * coda[i])
+                if na > 0.01:
+                    nc = 260.0 + 35.0 * np.sin(0.7 * p[i] + idx)
+                    lobe = np.exp(-0.5 * np.power((freqs - nc) / 75.0, 2.0))
+                    work[:, v0 + i] = work[:, v0 + i] + na * lobe
+
+    for idx in range(len(segments)):
+        render_voice(segments[idx], idx)
+
+    work = np.minimum(work, settings["cap"])
+    work = np.maximum(work, 0.0)
+    mag = work + settings["floor_mag"]
+    grid = 20.0 * np.log10(mag / 100.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    grid = np.where(np.isfinite(grid), grid, -80.0)
+    return grid

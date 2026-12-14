@@ -1,0 +1,70 @@
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    hop = 64
+    n_bins = 513
+
+    n_syl = 19
+    syl_dur = 0.17
+    gap = 0.03
+    comma = 0.25
+    lead = 0.25
+    tail = 0.37
+
+    starts = np.zeros(n_syl)
+    t0 = lead
+    for i in range(n_syl):
+        starts[i] = t0
+        t0 += syl_dur
+        if i == 6 or i == 14:
+            t0 += comma
+        else:
+            t0 += gap
+
+    speech_end = starts[-1] + syl_dur
+    total = speech_end + tail
+    T = int(round(total * sr / hop))
+
+    freqs = np.arange(n_bins) * sr / n_fft
+    ft = np.arange(T) * hop / sr
+
+    # Male pitch contour: gentle declination, then rising for the final question phrase
+    base = 124.0 - 10.0 * np.arange(n_syl) / (n_syl - 1)
+    fk = base.copy()
+    for i in range(15, n_syl):
+        u = (i - 14) / 4.0
+        fk[i] = base[i] * (1.0 + 0.5 * u * u)
+    knot_t = np.append(starts, speech_end)
+    knot_f = np.append(fk, base[-1] * 1.55)
+
+    S = np.zeros((n_bins, T))
+
+    for i in range(n_syl):
+        s = starts[i]
+        F1 = 300.0 + 80.0 * ((i * 3) % 5)
+        F2 = 900.0 + 150.0 * ((i * 5) % 7)
+        F3 = 2400.0 + 100.0 * (i % 3)
+
+        env = (1.0
+               + 3.0 * np.exp(-0.5 * ((freqs - F1) / 120.0) ** 2)
+               + 2.0 * np.exp(-0.5 * ((freqs - F2) / 220.0) ** 2)
+               + 0.8 * np.exp(-0.5 * ((freqs - F3) / 300.0) ** 2))
+        env = env / (1.0 + (freqs / 3500.0) ** 4)
+
+        idxs = np.where((ft > s) & (ft < s + syl_dur))[0]
+        for t in idxs:
+            u = (ft[t] - s) / syl_dur
+            e = np.sin(np.pi * u) ** 0.7
+            f = np.interp(ft[t], knot_t, knot_f)
+            nh = int(4000.0 / f)
+            h = np.arange(1, nh + 1)
+            hf = f * h
+            amp = 1.0 / h ** 1.1
+            peaks = (amp[:, None] * np.exp(-0.5 * ((freqs[None, :] - hf[:, None]) / 30.0) ** 2)).sum(axis=0)
+            S[:, t] = 0.12 * e * peaks * env
+
+    mag = 100.0 * (S + 1e-4)
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.nan_to_num(db, neginf=-80.0, posinf=0.0, nan=-80.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db

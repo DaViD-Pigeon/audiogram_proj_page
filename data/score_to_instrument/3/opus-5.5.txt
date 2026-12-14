@@ -1,0 +1,128 @@
+def draw():
+    SR = 16000.0
+    N_FFT = 1024
+    HOP = 64
+    WIN = 400.0
+    NBINS = N_FFT // 2 + 1
+    T = 1390
+    BIN_HZ = SR / N_FFT
+    HALF = WIN * 0.5
+
+    freqs = np.arange(NBINS, dtype=np.float64) * BIN_HZ
+    mag = np.full((NBINS, T), 0.01, dtype=np.float64)
+
+    score = [
+        {"pitch": 67, "onset": 0.025, "offset": 1.058, "instrument": "clarinet"},
+        {"pitch": 79, "onset": 0.066, "offset": 0.759, "instrument": "flute"},
+        {"pitch": 72, "onset": 0.078, "offset": 0.791, "instrument": "oboe"},
+        {"pitch": 60, "onset": 0.095, "offset": 0.81, "instrument": "bassoon"},
+        {"pitch": 76, "onset": 0.107, "offset": 0.738, "instrument": "flute"},
+        {"pitch": 76, "onset": 0.738, "offset": 1.109, "instrument": "flute"},
+        {"pitch": 79, "onset": 0.759, "offset": 1.128, "instrument": "flute"},
+        {"pitch": 72, "onset": 0.79, "offset": 1.143, "instrument": "oboe"},
+        {"pitch": 60, "onset": 0.81, "offset": 1.156, "instrument": "bassoon"},
+        {"pitch": 64, "onset": 1.064, "offset": 1.261, "instrument": "clarinet"},
+        {"pitch": 76, "onset": 1.11, "offset": 1.487, "instrument": "flute"},
+        {"pitch": 79, "onset": 1.128, "offset": 1.544, "instrument": "flute"},
+        {"pitch": 72, "onset": 1.143, "offset": 1.541, "instrument": "oboe"},
+        {"pitch": 60, "onset": 1.155, "offset": 1.516, "instrument": "bassoon"},
+        {"pitch": 64, "onset": 1.262, "offset": 1.503, "instrument": "clarinet"},
+        {"pitch": 76, "onset": 1.486, "offset": 2.87, "instrument": "flute"},
+        {"pitch": 64, "onset": 1.502, "offset": 2.841, "instrument": "clarinet"},
+        {"pitch": 60, "onset": 1.517, "offset": 2.858, "instrument": "bassoon"},
+        {"pitch": 72, "onset": 1.541, "offset": 2.817, "instrument": "oboe"},
+        {"pitch": 79, "onset": 1.544, "offset": 2.919, "instrument": "flute"},
+        {"pitch": 64, "onset": 2.841, "offset": 3.589, "instrument": "clarinet"},
+        {"pitch": 72, "onset": 2.847, "offset": 3.509, "instrument": "oboe"},
+        {"pitch": 60, "onset": 2.858, "offset": 3.654, "instrument": "bassoon"},
+        {"pitch": 76, "onset": 2.87, "offset": 3.718, "instrument": "flute"},
+        {"pitch": 79, "onset": 2.919, "offset": 3.485, "instrument": "flute"},
+        {"pitch": 72, "onset": 3.532, "offset": 4.618, "instrument": "oboe"},
+        {"pitch": 55, "onset": 4.269, "offset": 5.556, "instrument": "bassoon"},
+        {"pitch": 62, "onset": 4.304, "offset": 5.531, "instrument": "clarinet"},
+        {"pitch": 74, "onset": 4.629, "offset": 4.879, "instrument": "oboe"},
+        {"pitch": 70, "onset": 4.902, "offset": 5.192, "instrument": "oboe"},
+        {"pitch": 69, "onset": 5.191, "offset": 5.556, "instrument": "oboe"},
+    ]
+
+    LEVEL = {"flute": 25.0, "oboe": 23.0, "clarinet": 24.0, "bassoon": 25.0}
+    VIB = {"flute": 0.0035, "oboe": 0.0025, "clarinet": 0.0022, "bassoon": 0.0012}
+
+    def harm_shape(inst, hs, fh):
+        if inst == "flute":
+            base = hs ** -1.90
+            w = 1.0 + 0.70 * np.exp(-((fh - 1900.0) / 1800.0) ** 2)
+        elif inst == "oboe":
+            base = hs ** -0.85
+            w = 1.0 + 0.90 * np.exp(-((fh - 1500.0) / 1100.0) ** 2)
+        elif inst == "clarinet":
+            base = (hs ** -1.35) * np.where(hs % 2.0 == 1.0, 1.0, 0.30)
+            w = 1.0 + 0.45 * np.exp(-((fh - 1200.0) / 1200.0) ** 2)
+        else:
+            base = hs ** -1.45
+            w = 1.0 + 0.60 * np.exp(-((fh - 520.0) / 700.0) ** 2)
+        a = base * w
+        return a / np.max(a)
+
+    def width(inst, f):
+        if inst == "flute":
+            return 7.0 + 0.0045 * f
+        if inst == "oboe":
+            return 9.0 + 0.0065 * f
+        if inst == "clarinet":
+            return 6.0 + 0.0045 * f
+        return 7.0 + 0.0055 * f
+
+    for nt in score:
+        pitch = nt["pitch"]
+        onset = nt["onset"]
+        offset = nt["offset"]
+        inst = nt["instrument"]
+
+        f0 = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+
+        t0 = int(np.ceil((onset * SR - HALF) / HOP))
+        t1 = int(np.floor((offset * SR - HALF) / HOP))
+        t0 = max(0, min(T - 1, t0))
+        t1 = max(0, min(T - 1, t1))
+        if t1 < t0:
+            continue
+
+        ts = (HOP * np.arange(t0, t1 + 1, dtype=np.float64) + HALF) / SR
+        dur = offset - onset
+        atk = min(0.045, 0.40 * dur)
+        rel = min(0.070, 0.40 * dur)
+        x = ts - onset
+        env = np.clip(x / atk, 0.0, 1.0) * np.clip((dur - x) / rel, 0.0, 1.0)
+        env = env * (1.0 - 0.18 * np.clip(x / dur, 0.0, 1.0))
+
+        nh = int(np.floor(7600.0 / f0))
+        if nh < 1:
+            nh = 1
+        if nh > 48:
+            nh = 48
+        hs = np.arange(1, nh + 1, dtype=np.float64)
+        fh = hs * f0
+        amps = harm_shape(inst, hs, fh)
+
+        lvl = LEVEL[inst]
+        depth = VIB[inst]
+
+        for j in range(nh):
+            f = fh[j]
+            if f <= 0.0 or f >= 7900.0:
+                continue
+            sig = width(inst, f)
+            lo = int(np.floor((f - 3.5 * sig) / BIN_HZ))
+            hi = int(np.ceil((f + 3.5 * sig) / BIN_HZ))
+            lo = max(0, lo)
+            hi = min(NBINS - 1, hi)
+            if hi < lo:
+                continue
+            fc = f * (1.0 + depth * np.sin(2.0 * np.pi * 5.2 * x + 0.7 * j))
+            g = np.exp(-0.5 * ((freqs[lo:hi + 1][:, None] - fc[None, :]) / sig) ** 2)
+            mag[lo:hi + 1, t0:t1 + 1] += (lvl * amps[j] * g) * env[None, :]
+
+    db = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return np.ascontiguousarray(db, dtype=np.float64)

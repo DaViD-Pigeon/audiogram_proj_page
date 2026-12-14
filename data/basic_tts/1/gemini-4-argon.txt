@@ -1,0 +1,316 @@
+def draw():
+    T = 330
+    grid = np.full((513, T), -80.0)
+    mag = np.zeros_like(grid)
+
+    params = dict()
+    params["f4"] = 3520.0
+    params["f5"] = 4480.0
+    params["b4"] = 180.0
+    params["b5"] = 240.0
+
+    t_ms = np.arange(T, dtype=np.float64) * 4.0
+    freqs = np.arange(513, dtype=np.float64) * 15.625
+    f_col = freqs[:, np.newaxis]
+
+    def smooth_step(x, x0, x1):
+        u = np.clip((x - x0) / max(1e-6, x1 - x0), 0.0, 1.0)
+        return u * u * (3.0 - 2.0 * u)
+
+    def piecewise_smooth(t_arr, pts):
+        out = np.full_like(t_arr, pts[0][1])
+        n_pts = len(pts)
+        for i in range(n_pts - 1):
+            t0 = pts[i][0]
+            v0 = pts[i][1]
+            t1 = pts[i + 1][0]
+            v1 = pts[i + 1][1]
+            s = smooth_step(t_arr, t0, t1)
+            out = np.where(t_arr >= t0, v0 + (v1 - v0) * s, out)
+        return out
+
+    def smooth_1d(arr):
+        k = np.array([0.15, 0.5, 0.85, 1.0, 0.85, 0.5, 0.15], dtype=np.float64)
+        k = k / np.sum(k)
+        pad_arr = np.pad(arr, (3, 3), mode="edge")
+        return np.convolve(pad_arr, k, mode="valid")
+
+    f0_pts = [
+        (0.0, 166.0),
+        (156.0, 166.0),
+        (230.0, 173.0),
+        (290.0, 180.0),
+        (360.0, 162.0),
+        (430.0, 152.0),
+        (510.0, 147.0),
+        (585.0, 145.0),
+        (684.0, 146.0),
+        (770.0, 142.0),
+        (845.0, 151.0),
+        (920.0, 176.0),
+        (990.0, 207.0),
+        (1025.0, 215.0),
+        (1320.0, 215.0)
+    ]
+    f0 = smooth_1d(piecewise_smooth(t_ms, f0_pts))
+    df0 = np.gradient(f0, 0.004)
+
+    f1_pts = [
+        (0.0, 290.0),
+        (156.0, 290.0),
+        (205.0, 300.0),
+        (262.0, 640.0),
+        (305.0, 640.0),
+        (348.0, 350.0),
+        (388.0, 380.0),
+        (412.0, 415.0),
+        (458.0, 410.0),
+        (485.0, 305.0),
+        (532.0, 310.0),
+        (560.0, 420.0),
+        (596.0, 415.0),
+        (628.0, 320.0),
+        (684.0, 345.0),
+        (752.0, 355.0),
+        (790.0, 765.0),
+        (865.0, 735.0),
+        (935.0, 520.0),
+        (985.0, 395.0),
+        (1016.0, 295.0),
+        (1320.0, 350.0)
+    ]
+    f1 = smooth_1d(piecewise_smooth(t_ms, f1_pts))
+
+    f2_pts = [
+        (0.0, 610.0),
+        (156.0, 610.0),
+        (205.0, 630.0),
+        (262.0, 1180.0),
+        (300.0, 1210.0),
+        (348.0, 1720.0),
+        (388.0, 1820.0),
+        (418.0, 1970.0),
+        (460.0, 1910.0),
+        (488.0, 1770.0),
+        (532.0, 1790.0),
+        (565.0, 1950.0),
+        (598.0, 1920.0),
+        (628.0, 1770.0),
+        (666.0, 1650.0),
+        (688.0, 1040.0),
+        (752.0, 1060.0),
+        (790.0, 1280.0),
+        (865.0, 1380.0),
+        (935.0, 1820.0),
+        (985.0, 2110.0),
+        (1016.0, 2200.0),
+        (1320.0, 2150.0)
+    ]
+    f2 = smooth_1d(piecewise_smooth(t_ms, f2_pts))
+
+    f3_pts = [
+        (0.0, 2250.0),
+        (156.0, 2250.0),
+        (205.0, 2270.0),
+        (262.0, 2460.0),
+        (305.0, 2480.0),
+        (348.0, 2630.0),
+        (420.0, 2610.0),
+        (500.0, 2630.0),
+        (575.0, 2600.0),
+        (628.0, 2640.0),
+        (688.0, 2680.0),
+        (752.0, 2670.0),
+        (790.0, 2480.0),
+        (870.0, 2520.0),
+        (965.0, 2650.0),
+        (988.0, 2620.0),
+        (1016.0, 2320.0),
+        (1320.0, 2500.0)
+    ]
+    f3 = smooth_1d(piecewise_smooth(t_ms, f3_pts))
+
+    v_pts = [
+        (0.0, 0.0),
+        (156.0, 0.0),
+        (188.0, 0.44),
+        (215.0, 0.50),
+        (260.0, 0.92),
+        (312.0, 0.86),
+        (344.0, 0.08),
+        (354.0, 0.0),
+        (390.0, 0.0),
+        (408.0, 0.68),
+        (452.0, 0.66),
+        (480.0, 0.30),
+        (532.0, 0.30),
+        (556.0, 0.65),
+        (600.0, 0.62),
+        (624.0, 0.06),
+        (632.0, 0.0),
+        (682.0, 0.0),
+        (702.0, 0.56),
+        (752.0, 0.58),
+        (784.0, 1.00),
+        (885.0, 0.96),
+        (965.0, 0.76),
+        (996.0, 0.38),
+        (1016.0, 0.0),
+        (1320.0, 0.0)
+    ]
+    voice_amp = piecewise_smooth(t_ms, v_pts)
+
+    w_round = smooth_step(t_ms, 150.0, 175.0) * (1.0 - smooth_step(t_ms, 205.0, 260.0))
+    z_constr = smooth_step(t_ms, 468.0, 484.0) * (1.0 - smooth_step(t_ms, 528.0, 548.0))
+    l_lat = smooth_step(t_ms, 682.0, 698.0) * (1.0 - smooth_step(t_ms, 750.0, 775.0))
+
+    kk = np.arange(513, dtype=np.float64)[:, np.newaxis]
+    tt = np.arange(T, dtype=np.float64)[np.newaxis, :]
+    ph1 = np.sin(kk * 12.9898 + tt * 78.233) * 43758.5453
+    ph2 = np.sin(kk * 39.3467 + tt * 11.135) * 24634.6345
+    ur = np.cos(ph1) + 0.5 * np.cos(ph2)
+    ui = np.sin(ph1) + 0.5 * np.sin(ph2)
+
+    ur_s = np.zeros_like(grid)
+    ui_s = np.zeros_like(grid)
+    fk_w = np.array([0.25, 0.75, 1.0, 0.75, 0.25], dtype=np.float64)
+    fk_w = fk_w / np.sum(fk_w)
+    for d in range(-2, 3):
+        w_val = fk_w[d + 2]
+        idx_k = np.clip(np.arange(513) + d, 0, 512)
+        ur_s = ur_s + w_val * ur[idx_k, :]
+        ui_s = ui_s + w_val * ui[idx_k, :]
+
+    ur_st = np.zeros_like(grid)
+    ui_st = np.zeros_like(grid)
+    ft_w = np.array([0.2, 0.6, 0.9, 1.0, 0.9, 0.6, 0.2], dtype=np.float64)
+    ft_w = ft_w / np.sum(ft_w)
+    for d in range(-3, 4):
+        w_val = ft_w[d + 3]
+        idx_t = np.clip(np.arange(T) + d, 0, T - 1)
+        ur_st = ur_st + w_val * ur_s[:, idx_t]
+        ui_st = ui_st + w_val * ui_s[:, idx_t]
+
+    noise_tex = np.sqrt(ur_st * ur_st + ui_st * ui_st)
+    noise_tex = noise_tex / np.maximum(1e-6, np.mean(noise_tex))
+    noise_tex = np.clip(noise_tex, 0.45, 1.55)
+
+    for t in range(T):
+        v_a = voice_amp[t]
+        if v_a > 1e-4:
+            f0_t = f0[t]
+            df0_t = np.abs(df0[t])
+            f1_t = f1[t]
+            f2_t = f2[t]
+            f3_t = f3[t]
+            f4_t = params["f4"] - 150.0 * w_round[t]
+            f5_t = params["f5"]
+
+            b1_t = 65.0
+            b2_t = 92.0
+            b3_t = 135.0
+            b4_t = params["b4"]
+            b5_t = params["b5"]
+
+            g1 = 1.0
+            g2 = 0.72 * (1.0 - 0.35 * w_round[t]) * (1.0 - 0.45 * z_constr[t])
+            g3 = 0.38 * (1.0 - 0.65 * w_round[t]) * (1.0 - 0.55 * z_constr[t])
+            g4 = 0.16 * (1.0 - 0.75 * w_round[t]) * (1.0 - 0.65 * z_constr[t])
+            g5 = 0.08 * (1.0 - 0.80 * w_round[t]) * (1.0 - 0.70 * z_constr[t])
+
+            r1 = g1 * np.power(1.0 + np.power((freqs - f1_t) / (0.55 * b1_t), 2.0), -0.85)
+            r2 = g2 * np.power(1.0 + np.power((freqs - f2_t) / (0.55 * b2_t), 2.0), -0.85)
+            r3 = g3 * np.power(1.0 + np.power((freqs - f3_t) / (0.55 * b3_t), 2.0), -0.85)
+            r4 = g4 * np.power(1.0 + np.power((freqs - f4_t) / (0.55 * b4_t), 2.0), -0.85)
+            r5 = g5 * np.power(1.0 + np.power((freqs - f5_t) / (0.55 * b5_t), 2.0), -0.85)
+
+            env = r1 + r2 + r3 + r4 + r5
+            if l_lat[t] > 1e-3:
+                notch = 1.0 - 0.65 * l_lat[t] * np.exp(-0.5 * np.power((freqs - 1950.0) / 300.0, 2.0))
+                env = env * notch
+            if w_round[t] > 1e-3:
+                lp = 1.0 - 0.72 * w_round[t] * smooth_step(freqs, 950.0, 2100.0)
+                env = env * lp
+            if z_constr[t] > 1e-3:
+                zp = 1.0 - 0.65 * z_constr[t] * smooth_step(freqs, 700.0, 1500.0)
+                env = env * zp
+
+            tilt = np.power(10.0, -6.0 * np.log2(np.maximum(1.0, freqs / 2400.0)) / 20.0)
+            env = env * tilt
+
+            col_mag = np.zeros_like(freqs)
+            max_h = int(min(34.0, 5400.0 / f0_t))
+            for h in range(1, max_h + 1):
+                fh = h * f0_t
+                k_idx = int(np.clip(np.rint(fh / 15.625), 0, 512))
+                a_h = env[k_idx]
+                if h == 1:
+                    a_h = max(a_h * 1.25, 0.56 * g1)
+                elif h == 2:
+                    a_h = max(a_h * 1.12, 0.42 * g1)
+                elif h == 3:
+                    a_h = max(a_h, 0.25 * g1)
+
+                bw_h = np.sqrt(1600.0 + np.power(0.014 * h * df0_t, 2.0) + np.power(0.15 * h, 2.0))
+                x = (freqs - fh) / bw_h
+                mask = np.abs(x) < 2.05
+                if np.any(mask):
+                    xm = x[mask]
+                    prof = np.maximum(0.0, np.sinc(xm) + 0.5 * np.sinc(xm - 1.0) + 0.5 * np.sinc(xm + 1.0))
+                    col_mag[mask] = np.maximum(col_mag[mask], a_h * prof)
+
+            breath_hp = smooth_step(freqs, 1800.0, 3400.0) * (1.0 - smooth_step(freqs, 6200.0, 7600.0))
+            col_mag = col_mag + 0.045 * env * breath_hp * noise_tex[:, t]
+            mag[:, t] = mag[:, t] + 0.58 * v_a * col_mag
+
+    t1_env = smooth_step(t_ms, 372.0, 378.0) * (1.0 - smooth_step(t_ms, 383.0, 396.0))
+    t1_spec = (
+        0.95 * np.exp(-0.5 * np.power((f_col - 4900.0) / 1100.0, 2.0))
+        + 0.55 * np.exp(-0.5 * np.power((f_col - 6400.0) / 1000.0, 2.0))
+        + 0.32 * np.exp(-0.5 * np.power((f_col - 1780.0) / 230.0, 2.0))
+        + 0.30 * np.exp(-0.5 * np.power((f_col - 2630.0) / 280.0, 2.0))
+    ) * smooth_step(f_col, 1200.0, 1650.0)
+    mag = mag + 0.085 * t1_env[np.newaxis, :] * t1_spec * noise_tex
+
+    z_env = smooth_step(t_ms, 468.0, 485.0) * (1.0 - smooth_step(t_ms, 526.0, 548.0))
+    z_spec = (
+        1.00 * np.exp(-0.5 * np.power((f_col - 4850.0) / 780.0, 2.0))
+        + 0.78 * np.exp(-0.5 * np.power((f_col - 6350.0) / 950.0, 2.0))
+        + 0.18 * np.exp(-0.5 * np.power((f_col - 3700.0) / 450.0, 2.0))
+    ) * smooth_step(f_col, 3100.0, 3850.0) * (1.0 - 0.5 * smooth_step(f_col, 7200.0, 7950.0))
+    mag = mag + 0.165 * z_env[np.newaxis, :] * z_spec * noise_tex
+
+    t2_env = smooth_step(t_ms, 664.0, 670.0) * (1.0 - smooth_step(t_ms, 675.0, 688.0))
+    t2_spec = (
+        0.90 * np.exp(-0.5 * np.power((f_col - 4650.0) / 1100.0, 2.0))
+        + 0.50 * np.exp(-0.5 * np.power((f_col - 6200.0) / 1000.0, 2.0))
+        + 0.30 * np.exp(-0.5 * np.power((f_col - 1720.0) / 240.0, 2.0))
+        + 0.28 * np.exp(-0.5 * np.power((f_col - 2650.0) / 280.0, 2.0))
+    ) * smooth_step(f_col, 1200.0, 1650.0)
+    mag = mag + 0.078 * t2_env[np.newaxis, :] * t2_spec * noise_tex
+
+    kb_env = smooth_step(t_ms, 1078.0, 1084.0) * (1.0 - smooth_step(t_ms, 1091.0, 1105.0))
+    kb_spec = (
+        1.00 * np.exp(-0.5 * np.power((f_col - 2260.0) / 330.0, 2.0))
+        + 0.62 * np.exp(-0.5 * np.power((f_col - 4450.0) / 760.0, 2.0))
+        + 0.25 * smooth_step(f_col, 1400.0, 1900.0) * (1.0 - smooth_step(f_col, 6200.0, 7300.0))
+    )
+    mag = mag + 0.185 * kb_env[np.newaxis, :] * kb_spec * noise_tex
+
+    ka_env = smooth_step(t_ms, 1088.0, 1098.0) * np.power(1.0 - smooth_step(t_ms, 1098.0, 1158.0), 1.4)
+    ka_spec = (
+        0.85 * np.exp(-0.5 * np.power((f_col - 2180.0) / 260.0, 2.0))
+        + 0.65 * np.exp(-0.5 * np.power((f_col - 2520.0) / 310.0, 2.0))
+        + 0.48 * np.exp(-0.5 * np.power((f_col - 3550.0) / 420.0, 2.0))
+        + 0.40 * np.exp(-0.5 * np.power((f_col - 4550.0) / 600.0, 2.0))
+    ) * smooth_step(f_col, 900.0, 1500.0)
+    mag = mag + 0.088 * ka_env[np.newaxis, :] * ka_spec * noise_tex
+
+    dc_roll = smooth_step(f_col, 55.0, 115.0)
+    nyq_roll = 1.0 - 0.6 * smooth_step(f_col, 7400.0, 7980.0)
+    mag = mag * dc_roll * nyq_roll
+
+    active = mag > 1e-4
+    grid[active] = 20.0 * np.log10(mag[active])
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

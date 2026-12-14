@@ -1,0 +1,114 @@
+def draw():
+    grid = np.full((513, 1433), -80.0)
+    mag = np.zeros_like(grid)
+    freqs = np.arange(513) * 15.625
+    times = np.arange(1433) * 0.004
+
+    notes = [
+        (0.06, 0.762, 69), (0.762, 1.25, 67),
+        (1.25, 1.51, 67), (1.51, 1.76, 64),
+        (1.76, 2.249, 65), (2.249, 2.97, 64),
+        (3.33, 3.844, 62), (3.844, 4.254, 65),
+        (4.254, 4.644, 67), (4.644, 4.905, 69),
+        (4.905, 5.63, 62)
+    ]
+
+    vowels = [
+        (0.06, 0.34, 300, 2450, 3100),
+        (0.34, 0.59, 480, 1900, 2700),
+        (0.59, 0.762, 350, 1700, 2700),
+        (0.762, 0.86, 320, 900, 2400),
+        (0.86, 1.14, 570, 1850, 2650),
+        (1.14, 1.25, 350, 1700, 2600),
+        (1.25, 1.34, 420, 1500, 2600),
+        (1.34, 1.51, 500, 1550, 2600),
+        (1.51, 1.64, 320, 1100, 2500),
+        (1.64, 2.12, 320, 2200, 3000),
+        (2.12, 2.30, 390, 2100, 2850),
+        (2.30, 2.70, 430, 1950, 2750),
+        (2.70, 2.97, 350, 1700, 2700),
+        (3.33, 3.43, 420, 1100, 2500),
+        (3.43, 5.40, 750, 1200, 2600),
+        (5.40, 5.63, 420, 1500, 2600)
+    ]
+
+    def pitch_at(t, index):
+        a, b, p = notes[index]
+        pitch = float(p)
+        if index > 0 and a - notes[index - 1][1] < 0.02:
+            u = np.clip((t - a) / 0.085, 0.0, 1.0)
+            pitch = notes[index - 1][2] * (1.0 - u) + p * u
+        age = t - a
+        vib = np.clip((age - 0.12) / 0.18, 0.0, 1.0)
+        pitch += 0.13 * vib * np.sin(2.0 * np.pi * 5.5 * t)
+        return 440.0 * np.power(2.0, (pitch - 69.0) / 12.0)
+
+    def formants(t):
+        for i in range(len(vowels)):
+            a, b, f1, f2, f3 = vowels[i]
+            if a <= t < b:
+                if i > 0 and a - vowels[i - 1][1] < 0.02:
+                    u = np.clip((t - a) / 0.07, 0.0, 1.0)
+                    prev = vowels[i - 1]
+                    return (prev[2] * (1.0 - u) + f1 * u,
+                            prev[3] * (1.0 - u) + f2 * u,
+                            prev[4] * (1.0 - u) + f3 * u)
+                return f1, f2, f3
+        return 500.0, 1500.0, 2600.0
+
+    def noise(t, a, b, center, width, level):
+        if t < a or t >= b:
+            return np.zeros(513)
+        u = (t - a) / (b - a)
+        env = np.sin(np.pi * u) ** 0.6
+        shape = np.exp(-0.5 * ((freqs - center) / width) ** 2)
+        texture = 0.65 + 0.35 * np.sin(freqs * 0.017 + t * 91.0) ** 2
+        return level * env * shape * texture
+
+    for j in range(1433):
+        t = times[j]
+        ni = -1
+        for i in range(len(notes)):
+            if notes[i][0] <= t < notes[i][1]:
+                ni = i
+                break
+        if ni >= 0:
+            a, b, p = notes[ni]
+            f0 = pitch_at(t, ni)
+            f1, f2, f3 = formants(t)
+            attack = np.clip((t - a) / 0.045, 0.0, 1.0)
+            release = np.clip((b - t) / 0.065, 0.0, 1.0)
+            if ni > 0 and a - notes[ni - 1][1] < 0.02:
+                attack = 1.0
+            if ni + 1 < len(notes) and notes[ni + 1][0] - b < 0.02:
+                release = 1.0
+            env = attack * release
+            if 0.59 < t < 0.76 or 1.14 < t < 1.25 or 5.40 < t < 5.63:
+                env *= 0.62
+            if 1.51 < t < 1.62:
+                env *= 0.68
+            if 2.72 < t < 2.97:
+                env *= 0.32
+            if 3.33 < t < 3.42:
+                env *= 0.45
+            env *= 0.88 + 0.12 * np.sin(np.pi * np.clip((t - a) / (b - a), 0.0, 1.0))
+            for h in range(1, 45):
+                fh = h * f0
+                if fh > 7600.0:
+                    break
+                form = (0.14
+                        + 1.15 * np.exp(-0.5 * ((fh - f1) / 130.0) ** 2)
+                        + 0.85 * np.exp(-0.5 * ((fh - f2) / 220.0) ** 2)
+                        + 0.55 * np.exp(-0.5 * ((fh - f3) / 330.0) ** 2))
+                tilt = 1.0 / (1.0 + (fh / 1600.0) ** 1.35)
+                amp = 19.0 * env * form * tilt
+                mag[:, j] += amp * np.exp(-0.5 * ((freqs - fh) / 18.0) ** 2)
+
+        mag[:, j] += noise(t, 0.31, 0.43, 3000.0, 1700.0, 0.8)
+        mag[:, j] += noise(t, 1.25, 1.34, 4300.0, 1800.0, 0.75)
+        mag[:, j] += noise(t, 2.10, 2.28, 4200.0, 1900.0, 0.75)
+        mag[:, j] += noise(t, 2.72, 2.97, 5200.0, 1800.0, 1.2)
+        mag[:, j] += noise(t, 3.33, 3.40, 2400.0, 1500.0, 0.6)
+
+    grid = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return np.clip(grid, -80.0, 0.0)

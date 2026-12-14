@@ -1,0 +1,158 @@
+def draw():
+    fs = 16000.0
+    hop = 64.0
+    win_len = 400
+    frames = 1390
+    nbins = 513
+    bin_hz = fs / 1024.0
+    floor = 1.0e-4
+    radius = 18
+    radius_hz = radius * bin_hz
+    alpha = 2.0 * np.pi / win_len
+
+    wi = np.arange(win_len, dtype=float)
+    hann = 0.5 - 0.5 * np.cos(alpha * wi)
+    hann_sum = np.sum(hann)
+    starts = np.arange(frames, dtype=float) * hop / fs
+    win_times = starts[:, None] + wi[None, :] / fs
+    centers = starts + 0.5 * (win_len - 1) / fs
+
+    def dirichlet(x):
+        small = np.abs(x) < 1.0e-10
+        den = np.where(small, 1.0, np.sin(0.5 * x))
+        ratio = np.where(small, float(win_len), np.sin(0.5 * win_len * x) / den)
+        return ratio * np.exp(-1j * 0.5 * (win_len - 1) * x)
+
+    def lobe(delta_hz):
+        th = 2.0 * np.pi * delta_hz / fs
+        w = 0.5 * dirichlet(th) - 0.25 * dirichlet(th - alpha) - 0.25 * dirichlet(th + alpha)
+        return np.abs(w) / hann_sum
+
+    notes = [
+        (67, 0.025, 1.058, 0), (79, 0.066, 0.759, 1), (72, 0.078, 0.791, 2),
+        (60, 0.095, 0.81, 3), (76, 0.107, 0.738, 1), (76, 0.738, 1.109, 1),
+        (79, 0.759, 1.128, 1), (72, 0.79, 1.143, 2), (60, 0.81, 1.156, 3),
+        (64, 1.064, 1.261, 0), (76, 1.11, 1.487, 1), (79, 1.128, 1.544, 1),
+        (72, 1.143, 1.541, 2), (60, 1.155, 1.516, 3), (64, 1.262, 1.503, 0),
+        (76, 1.486, 2.87, 1), (64, 1.502, 2.841, 0), (60, 1.517, 2.858, 3),
+        (72, 1.541, 2.817, 2), (79, 1.544, 2.919, 1), (64, 2.841, 3.589, 0),
+        (72, 2.847, 3.509, 2), (60, 2.858, 3.654, 3), (76, 2.87, 3.718, 1),
+        (79, 2.919, 3.485, 1), (72, 3.532, 4.618, 2), (55, 4.269, 5.556, 3),
+        (62, 4.304, 5.531, 0), (74, 4.629, 4.879, 2), (70, 4.902, 5.192, 2),
+        (69, 5.191, 5.556, 2)
+    ]
+
+    levels = np.array([0.27, 0.31, 0.20, 0.26], dtype=float)
+    attacks = np.array([0.014, 0.022, 0.010, 0.018], dtype=float)
+    releases = np.array([0.020, 0.028, 0.022, 0.032], dtype=float)
+    vib_amps = np.array([0.0007, 0.0022, 0.0016, 0.0009], dtype=float)
+    noise_amps = np.array([0.0, 0.0016, 0.0009, 0.0007], dtype=float)
+
+    flute_rel = np.array([1.0, 0.18, 0.060, 0.022, 0.010, 0.0050, 0.0025, 0.0012], dtype=float)
+    oboe_rel = np.array([1.0, 0.72, 0.58, 0.42, 0.34, 0.24, 0.18, 0.13, 0.10, 0.075, 0.055, 0.040], dtype=float)
+    bassoon_rel = np.array([1.0, 0.52, 0.62, 0.36, 0.28, 0.18, 0.13, 0.085, 0.060, 0.045, 0.032, 0.024], dtype=float)
+
+    def coeffs(inst, f0):
+        hmax = int(np.floor(7950.0 / f0))
+        if hmax < 1:
+            return np.zeros(0, dtype=float)
+        h = np.arange(1, hmax + 1, dtype=float)
+        f = h * f0
+        c = np.zeros(h.shape, dtype=float)
+        if inst == 1:
+            n = min(flute_rel.size, h.size)
+            c[:n] = flute_rel[:n]
+            if h.size > n:
+                c[n:] = flute_rel[-1] * np.power(0.68, h[n:] - float(n))
+        elif inst == 0:
+            odd = (h.astype(int) % 2) == 1
+            form = 0.90 + 0.35 * np.exp(-np.power((f - 1500.0) / 1100.0, 2.0))
+            c = np.where(odd, np.power(h, -1.08) * form, 0.045 * np.power(h, -0.65))
+            c[0] = 1.0
+        elif inst == 2:
+            n = min(oboe_rel.size, h.size)
+            c[:n] = oboe_rel[:n]
+            if h.size > n:
+                c[n:] = oboe_rel[-1] * np.power(0.72, h[n:] - float(n))
+            form = 0.85 + 0.50 * np.exp(-np.power((f - 1100.0) / 500.0, 2.0)) + 0.35 * np.exp(-np.power((f - 3000.0) / 900.0, 2.0))
+            c[1:] *= form[1:]
+        else:
+            n = min(bassoon_rel.size, h.size)
+            c[:n] = bassoon_rel[:n]
+            if h.size > n:
+                c[n:] = bassoon_rel[-1] * np.power(0.70, h[n:] - float(n))
+            form = 0.75 + 0.55 * np.exp(-np.power((f - 700.0) / 500.0, 2.0)) + 0.25 * np.exp(-np.power((f - 1600.0) / 700.0, 2.0))
+            c[1:] *= form[1:]
+        c *= np.exp(-0.6 * np.power(np.maximum(0.0, f - 6200.0) / 1600.0, 2.0))
+        return c
+
+    def envelope_for(pitch, onset, offset, inst):
+        atk = attacks[inst]
+        rel = releases[inst]
+        x = np.clip((win_times - onset) / atk, 0.0, 1.0)
+        y = np.clip((offset - win_times) / rel, 0.0, 1.0)
+        a = 0.5 - 0.5 * np.cos(np.pi * x)
+        r = 0.5 - 0.5 * np.cos(np.pi * y)
+        active = (win_times >= onset) & (win_times < offset)
+        env = np.sum(active * a * r * hann[None, :], axis=1) / hann_sum
+        tr = 1.0 + 0.014 * np.sin(2.0 * np.pi * (4.3 + 0.011 * pitch) * centers + 0.27 * pitch)
+        return env * np.where(env > 0.0, tr, 1.0)
+
+    pw = np.zeros((nbins, frames), dtype=float)
+
+    for pitch, onset, offset, inst in notes:
+        f0 = 440.0 * np.power(2.0, (float(pitch) - 69.0) / 12.0)
+        env = envelope_for(pitch, onset, offset, inst)
+        idx = np.nonzero(env > 2.0e-5)[0]
+        if idx.size == 0:
+            continue
+        ev = env[idx]
+        vib = vib_amps[inst] * np.sin(2.0 * np.pi * (4.8 + 0.012 * pitch) * centers[idx] + 0.43 * pitch)
+        relc = coeffs(inst, f0)
+        hvals = np.arange(1, relc.size + 1, dtype=float)
+        level = levels[inst]
+
+        for j in range(relc.size):
+            amp = level * relc[j]
+            if amp < 1.5e-4:
+                continue
+            fnom = hvals[j] * f0
+            ft = fnom * (1.0 + vib)
+            k0 = int(np.round(fnom / bin_hz))
+            b0 = max(0, k0 - radius)
+            b1 = min(nbins, k0 + radius + 1)
+            bb = np.arange(b0, b1)
+            if bb.size == 0:
+                continue
+            sh = lobe(bb[:, None] * bin_hz - ft[None, :])
+            c = amp * sh * ev[None, :]
+            pw[np.ix_(bb, idx)] += c * c
+            if fnom < radius_hz:
+                bm1 = int(np.ceil((radius_hz - fnom) / bin_hz)) + 1
+                bm1 = min(nbins, bm1)
+                bm = np.arange(0, bm1)
+                shm = lobe(bm[:, None] * bin_hz + ft[None, :])
+                cm = amp * shm * ev[None, :]
+                pw[np.ix_(bm, idx)] += cm * cm
+
+        if noise_amps[inst] > 0.0:
+            tb0 = int(np.floor(500.0 / bin_hz))
+            tb1 = min(nbins, int(np.ceil(6500.0 / bin_hz)) + 1)
+            tb = np.arange(tb0, tb1)
+            tf = tb * bin_hz
+            if inst == 1:
+                center_band = 2800.0
+            elif inst == 2:
+                center_band = 1700.0
+            else:
+                center_band = 1200.0
+            band = np.exp(-np.power((tf - center_band) / 2300.0, 2.0))
+            tt = centers[idx]
+            pat = 0.5 + 0.5 * np.sin(0.071 * tb[:, None] + (23.7 + 0.63 * pitch) * tt[None, :] + 0.31 * pitch) * np.sin(0.013 * tb[:, None] - 11.3 * tt[None, :])
+            cn = noise_amps[inst] * band[:, None] * pat * ev[None, :]
+            pw[np.ix_(tb, idx)] += cn * cn
+
+    amp = np.sqrt(pw)
+    amp = np.maximum(amp, floor)
+    db = 20.0 * np.log10(amp)
+    return np.clip(db, -80.0, 0.0)

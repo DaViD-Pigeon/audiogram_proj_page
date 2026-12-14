@@ -1,0 +1,539 @@
+```python
+def draw():
+    n_bins = 513
+    n_frames = 2501
+    df = 15.625  # 16000 / 1024 Hz per bin
+
+    P = np.zeros((n_bins, n_frames), dtype=np.float64)
+    freqs_all = np.arange(n_bins, dtype=np.float64) * df
+
+    # 7-tap temporal Hann smoothing kernel (400-sample Hann at 64-sample hop: half-width = 3.125 frames)
+    w_taps = 0.5 * (1.0 + np.cos(np.pi * np.arange(-3, 4, dtype=np.float64) / 3.125))
+    w_taps_norm = w_taps / np.sum(w_taps)
+
+    def hann_spec(dk, width_scale=1.0):
+        x = (0.390625 / width_scale) * dk
+        mask = np.abs(x) < 2.5
+        x_safe = np.where(mask, x, 0.0)
+        near_one = np.abs(np.abs(x_safe) - 1.0) < 1e-4
+        denom = np.where(near_one, 1.0, 1.0 - x_safe * x_safe)
+        val = np.where(near_one, 0.5, np.sinc(x_safe) / denom)
+        return np.where(mask, np.abs(val), 0.0) / np.sqrt(width_scale)
+
+    def smooth_1d(arr, kernel):
+        rad = len(kernel) // 2
+        out = np.zeros_like(arr)
+        n = len(arr)
+        for idx, w in enumerate(kernel):
+            sh = idx - rad
+            if sh < 0:
+                out[:n + sh] += w * arr[-sh:]
+            elif sh > 0:
+                out[sh:] += w * arr[:n - sh]
+            else:
+                out += w * arr
+        return out
+
+    # Deterministic 2D Rayleigh STFT speckle field matching 400-sample Hann window covariance
+    kk = np.arange(n_bins, dtype=np.uint64)[:, None]
+    tt = np.arange(n_frames, dtype=np.uint64)[None, :]
+
+    def hash_grid(s1, s2, s3):
+        h = kk * np.uint64(s1) + tt * np.uint64(s2) + np.uint64(s3)
+        h = (h ^ (h >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        h = (h ^ (h >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+        h = h ^ (h >> np.uint64(31))
+        return ((h & np.uint64(0xFFFFFF)).astype(np.float64) / 8388607.5) - 1.0
+
+    nr = hash_grid(0x9E3779B97F4A7C15, 0xBF58476D1CE4E5B9, 0x123456789ABCDEF1)
+    ni = hash_grid(0xD1B54A32D192ED03, 0x94D049BB133111EB, 0xFEDCBA9876543217)
+
+    g_f = hann_spec(np.arange(-5, 6, dtype=np.float64), 1.0)
+    g_t = w_taps
+
+    def filter_2d(mat, kf, kt):
+        rad_f = len(kf) // 2
+        tmp = np.zeros_like(mat)
+        nb, nf = mat.shape
+        for idx, w in enumerate(kf):
+            sh = idx - rad_f
+            if sh < 0:
+                tmp[:nb + sh, :] += w * mat[-sh:, :]
+            elif sh > 0:
+                tmp[sh:, :] += w * mat[:nb - sh, :]
+            else:
+                tmp += w * mat
+        rad_t = len(kt) // 2
+        out = np.zeros_like(mat)
+        for idx, w in enumerate(kt):
+            sh = idx - rad_t
+            if sh < 0:
+                out[:, :nf + sh] += w * tmp[:, -sh:]
+            elif sh > 0:
+                out[:, sh:] += w * tmp[:, :nf - sh]
+            else:
+                out += w * tmp
+        return out
+
+    zr = filter_2d(nr, g_f, g_t)
+    zi = filter_2d(ni, g_f, g_t)
+    speckle_var = (2.0 / 3.0) * np.sum(g_f * g_f) * np.sum(g_t * g_t)
+    speckle_sq = (zr * zr + zi * zi) / speckle_var
+
+    def midi_hz(m):
+        return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
+
+    # Electro handclap synthesis: 4-burst 808-style transient ratchet + resonant cavity tail
+    ms_win = np.arange(-12, 13, dtype=np.float64)
+    w_ms_sq = (0.5 * (1.0 + np.cos(np.pi * ms_win / 12.5))) ** 2
+    w_ms_sq /= np.sum(w_ms_sq)
+
+    def add_handclap(t_hit, vel=1.0, tail_mul=1.0, cavity_hz=1180.0):
+        pad_pre = 4
+        dur_f = 58
+        t0_raw = int(np.floor(t_hit)) - pad_pre
+        t1_raw = t0_raw + pad_pre + dur_f
+        t0 = max(0, t0_raw)
+        t1 = min(n_frames, t1_raw)
+        if t1 <= t0:
+            return
+
+        total_f = pad_pre + dur_f
+        frac_ms = (t_hit - np.floor(t_hit)) * 4.0
+        ms = np.arange(total_f * 4, dtype=np.float64) - (pad_pre * 4.0 + frac_ms)
+
+        # 4 rapid micro-bursts (~11 ms spacing) + crisp initial impact
+        snap = np.zeros_like(ms)
+        m0 = (ms >= 0.0) & (ms < 11.0)
+        m1 = (ms >= 11.0) & (ms < 22.0)
+        m2 = (ms >= 22.0) & (ms < 33.0)
+        m3 = ms >= 33.0
+        snap[m0] = 0.86 * np.exp(-ms[m0] / 4.6)
+        snap[m1] = 0.93 * np.exp(-(ms[m1] - 11.0) / 4.6)
+        snap[m2] = 0.99 * np.exp(-(ms[m2] - 22.0) / 4.8)
+        snap[m3] = 1.08 * np.exp(-(ms[m3] - 33.0) / 9.0)
+
+        # Reverberant bandpass body/tail
+        tail = np.zeros_like(ms)
+        mr = (ms >= 4.0) & (ms < 33.0)
+        tail[mr] = 0.36 * tail_mul * ((ms[mr] - 4.0) / 29.0)
+        tail[m3] = 0.56 * tail_mul * np.exp(-(ms[m3] - 33.0) / (56.0 * tail_mul))
+
+        snap_pow_ms = smooth_1d(snap * snap, w_ms_sq)
+        tail_pow_ms = smooth_1d(tail * tail, w_ms_sq)
+
+        snap_pow_f = snap_pow_ms[::4]
+        tail_pow_f = tail_pow_ms[::4]
+
+        e0 = t0 - t0_raw
+        e1 = e0 + (t1 - t0)
+        sp_slice = snap_pow_f[e0:e1]
+        tp_slice = tail_pow_f[e0:e1]
+
+        hp = ((freqs_all / 720.0) ** 3.5) / (1.0 + (freqs_all / 720.0) ** 3.5)
+        lp = 1.0 / (1.0 + (freqs_all / 6500.0) ** 5.0)
+        band_mask = hp * lp
+
+        spec_snap = band_mask * (
+            0.26
+            + 1.35 * np.exp(-0.5 * ((freqs_all - (cavity_hz + 50.0)) / 340.0) ** 2)
+            + 1.22 * np.exp(-0.5 * ((freqs_all - 2650.0) / 630.0) ** 2)
+            + 0.80 * np.exp(-0.5 * ((freqs_all - 4550.0) / 1050.0) ** 2)
+        )
+        spec_tail = band_mask * (
+            0.12
+            + 1.48 * np.exp(-0.5 * ((freqs_all - (cavity_hz - 60.0)) / 285.0) ** 2)
+            + 0.85 * np.exp(-0.5 * ((freqs_all - 2180.0) / 480.0) ** 2)
+            + 0.30 * np.exp(-0.5 * ((freqs_all - 3650.0) / 800.0) ** 2)
+        )
+
+        gain_sq = (7.1 * vel) ** 2
+        env_2d_sq = gain_sq * (
+            (spec_snap * spec_snap)[:, None] * sp_slice[None, :]
+            + (spec_tail * spec_tail)[:, None] * tp_slice[None, :]
+        )
+        P[:, t0:t1] += env_2d_sq * speckle_sq[:, t0:t1]
+
+    # Helper for steady-frequency multi-partial synth notes with custom per-harmonic temporal envelopes
+    def add_steady_note(t_on, total_f, partial_freqs, partial_env_mat, transient_boost=0.16):
+        pad = 4
+        t0_raw = int(np.round(t_on)) - pad
+        t1_raw = t0_raw + total_f + 2 * pad
+        t0 = max(0, t0_raw)
+        t1 = min(n_frames, t1_raw)
+        if t1 <= t0:
+            return
+        e0 = t0 - t0_raw
+        e1 = e0 + (t1 - t0)
+
+        for idx in range(len(partial_freqs)):
+            fh = partial_freqs[idx]
+            if fh <= 22.0 or fh >= 7800.0:
+                continue
+            raw_env = np.zeros(total_f + 2 * pad, dtype=np.float64)
+            raw_env[pad:pad + total_f] = partial_env_mat[idx]
+            sm_env = smooth_1d(raw_env, w_taps_norm)[e0:e1]
+            peak_v = np.max(sm_env)
+            if peak_v < 1e-3:
+                continue
+
+            k0 = fh / df
+            k_lo = max(0, int(np.floor(k0)) - 7)
+            k_hi = min(n_bins, int(np.ceil(k0)) + 8)
+            ks = np.arange(k_lo, k_hi, dtype=np.float64)
+            k_prof = hann_spec(ks - k0, 1.0)
+            P[k_lo:k_hi, t0:t1] += (k_prof[:, None] * sm_env[None, :]) ** 2
+
+            # Subtle physical attack-transient spectral widening right at note onset
+            if transient_boost > 0.0:
+                atk_env = np.zeros(total_f + 2 * pad, dtype=np.float64)
+                atk_env[pad:min(pad + 2, pad + total_f)] = peak_v * transient_boost
+                atk_sm = smooth_1d(atk_env, w_taps_norm)[e0:e1]
+                if np.max(atk_sm) > 1e-3:
+                    k_lo_w = max(0, int(np.floor(k0)) - 13)
+                    k_hi_w = min(n_bins, int(np.ceil(k0)) + 14)
+                    ks_w = np.arange(k_lo_w, k_hi_w, dtype=np.float64)
+                    k_prof_w = hann_spec(ks_w - k0, 2.1)
+                    P[k_lo_w:k_hi_w, t0:t1] += (k_prof_w[:, None] * atk_sm[None, :]) ** 2
+
+    # Helper for pitch-gliding / sweeping notes (kick, bass slides, experimental sci-fi glides)
+    def add_gliding_note(t_on, total_f, f0_traj, h_mults, h_env_mat):
+        pad = 4
+        t0_raw = int(np.round(t_on)) - pad
+        t1_raw = t0_raw + total_f + 2 * pad
+        t0 = max(0, t0_raw)
+        t1 = min(n_frames, t1_raw)
+        if t1 <= t0:
+            return
+        e0 = t0 - t0_raw
+        e1 = e0 + (t1 - t0)
+
+        f_ext = np.empty(total_f + 2 * pad, dtype=np.float64)
+        f_ext[:pad] = f0_traj[0]
+        f_ext[pad:pad + total_f] = f0_traj
+        f_ext[pad + total_f:] = f0_traj[-1]
+        f_slice = f_ext[e0:e1]
+
+        for idx in range(len(h_mults)):
+            hm = h_mults[idx]
+            fh = f_slice * hm
+            valid = (fh > 22.0) & (fh < 7800.0)
+            if not np.any(valid):
+                continue
+
+            raw_env = np.zeros(total_f + 2 * pad, dtype=np.float64)
+            raw_env[pad:pad + total_f] = h_env_mat[idx]
+            sm_env = smooth_1d(raw_env, w_taps_norm)[e0:e1] * valid
+            if np.max(sm_env) < 1e-3:
+                continue
+
+            k0_t = fh / df
+            dk_dt = np.zeros_like(k0_t)
+            if len(k0_t) > 2:
+                dk_dt[1:-1] = 0.5 * (k0_t[2:] - k0_t[:-2])
+                dk_dt[0] = k0_t[1] - k0_t[0]
+                dk_dt[-1] = k0_t[-1] - k0_t[-2]
+            w_sc = np.sqrt(1.0 + 0.35 * dk_dt * dk_dt)
+            rad = int(np.ceil(6.5 * np.max(w_sc))) + 1
+
+            k_lo = max(0, int(np.floor(np.min(k0_t[valid]))) - rad)
+            k_hi = min(n_bins, int(np.ceil(np.max(k0_t[valid]))) + rad + 1)
+            ks = np.arange(k_lo, k_hi, dtype=np.float64)[:, None]
+            prof_2d = hann_spec(ks - k0_t[None, :], w_sc[None, :])
+            P[k_lo:k_hi, t0:t1] += (prof_2d * sm_env[None, :]) ** 2
+
+    # Tight electronic kick pulse (minimal low-end anchor on steps 0 & 10)
+    def add_electro_kick(t_on, vel=1.0):
+        dur_f = 26
+        tau = np.arange(dur_f, dtype=np.float64)
+        f0_traj = 54.0 + 115.0 * np.exp(-tau / 3.2)
+        env1 = 24.5 * vel * (1.0 - 0.35 * np.exp(-tau / 0.8)) * np.exp(-tau / 9.5)
+        env2 = 8.0 * vel * np.exp(-tau / 5.5)
+        env3 = 3.2 * vel * np.exp(-tau / 2.5)
+        # Fade out cleanly at end of gate
+        gate_fade = np.clip((dur_f - tau) / 4.0, 0.0, 1.0)
+        h_mat = np.vstack([env1 * gate_fade, env2 * gate_fade, env3 * gate_fade])
+        add_gliding_note(t_on, dur_f, f0_traj, [1.0, 2.0, 3.0], h_mat)
+
+        # Subtle crisp electronic beater click at onset (250-1100 Hz)
+        t_i = int(np.round(t_on))
+        c0 = max(0, t_i - 2)
+        c1 = min(n_frames, t_i + 3)
+        if c1 > c0:
+            ct = np.arange(c0, c1, dtype=np.float64) - t_on
+            c_env = 1.9 * vel * np.exp(-0.5 * (ct / 1.1) ** 2)
+            c_spec = np.exp(-0.5 * ((freqs_all - 520.0) / 320.0) ** 2) * (freqs_all > 140.0)
+            P[:, c0:c1] += ((c_spec[:, None] * c_env[None, :]) ** 2) * speckle_sq[:, c0:c1]
+
+    # Synth Loop 1: Rubber/Resonant Analog-FM Electro Bass note
+    def add_bass_note(t_on, gate_f, midi_p, vel=1.0, fc_peak=1250.0, q_res=2.1, slide_from_midi=None):
+        total_f = gate_f + 6
+        tau = np.arange(total_f, dtype=np.float64)
+        atk = 1.0 - np.exp(-tau / 0.9)
+        rel = np.where(tau < gate_f, 1.0, np.exp(-(tau - gate_f) / 2.2))
+        body = (0.68 + 0.32 * np.exp(-tau / 8.0)) * atk * rel
+
+        fc_t = 265.0 + (fc_peak - 265.0) * np.exp(-tau / 8.5)
+        n_harm = 13
+        h_idx = np.arange(1, n_harm + 1, dtype=np.float64)
+        odd_boost = np.where((np.arange(1, n_harm + 1) % 2) == 1, 1.18, 0.82)
+        base_w = odd_boost / (h_idx ** 0.82)
+
+        f_target = midi_hz(midi_p)
+        if slide_from_midi is None:
+            p_freqs = f_target * h_idx
+            ratio = p_freqs[:, None] / fc_t[None, :]
+            lp_resp = 1.0 / (1.0 + ratio ** 4.0)
+            res_bump = 1.0 + q_res * np.exp(-0.5 * ((ratio - 0.96) / 0.19) ** 2)
+            env_mat = (21.5 * vel) * base_w[:, None] * lp_resp * res_bump * body[None, :]
+            add_steady_note(t_on, total_f, p_freqs, env_mat, transient_boost=0.18)
+        else:
+            f_start = midi_hz(slide_from_midi)
+            f0_traj = f_target + (f_start - f_target) * np.exp(-tau / 2.6)
+            fh_2d = h_idx[:, None] * f0_traj[None, :]
+            ratio = fh_2d / fc_t[None, :]
+            lp_resp = 1.0 / (1.0 + ratio ** 4.0)
+            res_bump = 1.0 + q_res * np.exp(-0.5 * ((ratio - 0.96) / 0.19) ** 2)
+            env_mat = (21.5 * vel) * base_w[:, None] * lp_resp * res_bump * body[None, :]
+            add_gliding_note(t_on, total_f, f0_traj, h_idx, env_mat)
+
+    # Synth Loop 2: Experimental 2-Operator Metallic FM Pluck (c:m = 1:1.5 sidebands)
+    def add_fm_pluck(t_on, gate_f, midi_p, vel=1.0, fm_bright=1.0):
+        total_f = gate_f + 10
+        tau = np.arange(total_f, dtype=np.float64)
+        f0 = midi_hz(midi_p)
+        # Half-integer 2-op FM ratios give hollow, woody-metallic Buchla/DX electro timbre
+        ratios = np.array([1.0, 2.0, 2.496, 3.504, 4.50, 5.50, 6.50], dtype=np.float64)
+        weights = np.array([1.0, 0.52, 0.68 * fm_bright, 0.46 * fm_bright, 0.30 * fm_bright, 0.18 * fm_bright, 0.10 * fm_bright])
+        taus_dec = np.array([15.0, 11.5, 6.8, 5.2, 4.0, 3.2, 2.6], dtype=np.float64)
+
+        atk = 1.0 - np.exp(-tau / 0.7)
+        rel = np.where(tau < gate_f, 1.0, np.exp(-(tau - gate_f) / 3.5))
+        dec_mat = np.exp(-tau[None, :] / taus_dec[:, None])
+        env_mat = (10.2 * vel) * weights[:, None] * dec_mat * (atk * rel)[None, :]
+        add_steady_note(t_on, total_f, f0 * ratios, env_mat, transient_boost=0.20)
+
+    # Synth Loop 3: Detuned PWM (Pulse-Width-Modulated) Resonant Chord Pulse
+    def add_pwm_chord_note(t_on, gate_f, midi_p, vel=1.0, fc_center=1650.0):
+        total_f = gate_f + 8
+        tau = np.arange(total_f, dtype=np.float64)
+        t_abs_sec = (t_on + tau) * 0.004
+        f0 = midi_hz(midi_p)
+
+        # Continuous analog PWM duty cycle LFO + subtle dual-oscillator chorus beating
+        duty = 0.33 + 0.12 * np.sin(2.0 * np.pi * 0.65 * t_abs_sec + 0.4)
+        n_harm = 12
+        h_idx = np.arange(1, n_harm + 1, dtype=np.float64)
+        pwm_w = np.abs(np.sin(np.pi * h_idx[:, None] * duty[None, :])) / (h_idx[:, None] ** 0.90)
+        chorus = 0.84 + 0.16 * np.cos(2.0 * np.pi * (0.85 * h_idx[:, None]) * t_abs_sec[None, :] + h_idx[:, None])
+
+        p_freqs = f0 * h_idx
+        fc_note = fc_center * (0.75 + 0.45 * np.exp(-tau / 14.0))
+        ratio = p_freqs[:, None] / fc_note[None, :]
+        lp = 1.0 / (1.0 + ratio ** 3.2)
+        res = 1.0 + 1.15 * np.exp(-0.5 * ((ratio - 0.95) / 0.24) ** 2)
+
+        atk = 1.0 - np.exp(-tau / 2.2)
+        rel = np.where(tau < gate_f, 1.0, np.exp(-(tau - gate_f) / 3.8))
+        sus = 0.72 + 0.28 * np.exp(-tau / 16.0)
+        env_mat = (7.2 * vel) * pwm_w * chorus * lp * res * (atk * sus * rel)[None, :]
+        add_steady_note(t_on, total_f, p_freqs, env_mat, transient_boost=0.08)
+
+    # Synth Loop 4: Experimental High Sci-Fi Gliding / Sample-&-Hold Bleeps
+    def add_scifi_bleep(t_on, gate_f, midi_start, midi_end, vel=1.0, vib_depth=0.0, glide_tau=5.5, ring_halo=False):
+        total_f = gate_f + 7
+        tau = np.arange(total_f, dtype=np.float64)
+        f_s = midi_hz(midi_start)
+        f_e = midi_hz(midi_end)
+        f0_traj = f_e + (f_s - f_e) * np.exp(-tau / glide_tau)
+        if vib_depth > 0.0:
+            f0_traj = f0_traj * (1.0 + vib_depth * np.sin(2.0 * np.pi * 17.5 * (tau * 0.004)))
+
+        atk = 1.0 - np.exp(-tau / 1.0)
+        rel = np.where(tau < gate_f, 1.0, np.exp(-(tau - gate_f) / 2.8))
+        dec = 0.65 + 0.35 * np.exp(-tau / 10.0)
+        amp_t = (8.8 * vel) * atk * dec * rel
+
+        if ring_halo:
+            mults = [1.0, 1.414, 2.0, 2.828]
+            weights = [1.0, 0.34, 0.30, 0.14]
+        else:
+            mults = [1.0, 2.0, 3.0]
+            weights = [1.0, 0.30, 0.12]
+        h_mat = np.vstack([w * amp_t for w in weights])
+        add_gliding_note(t_on, total_f, f0_traj, mults, h_mat)
+
+    # Musical grid: 133.93 BPM (28 frames = 112 ms per 16th note), 5 bars (80 steps) + final step 80 downbeat
+    t_start = 104.0
+    step_f = 28.0
+
+    def step_to_frame(s):
+        # Subtle MPC/electro 16th-note micro-swing (+1.3 frames = 5.2 ms on odd 16th steps)
+        sw = 1.3 if (int(s) % 2 == 1) else 0.0
+        return t_start + s * step_f + sw
+
+    # --- 1. PROMINENT ELECTRO HANDCLAPS + TIGHT KICK ANCHOR ---
+    for bar in range(5):
+        b0 = bar * 16
+        # Minimal electro breakbeat kick pulse on steps 0 and 10
+        add_electro_kick(step_to_frame(b0 + 0), vel=0.96 if bar > 0 else 0.90)
+        add_electro_kick(step_to_frame(b0 + 10), vel=0.88)
+
+        # Signature Electro Handclap Pattern:
+        # Backbeats on 4 & 12 (full lush 808 claps) + syncopated electro snaps on 7, plus 2-bar fills
+        add_handclap(step_to_frame(b0 + 4), vel=1.02, tail_mul=1.02, cavity_hz=1160.0)
+        add_handclap(step_to_frame(b0 + 7), vel=0.75, tail_mul=0.54, cavity_hz=1310.0)
+        add_handclap(step_to_frame(b0 + 12), vel=1.05, tail_mul=1.05, cavity_hz=1150.0)
+
+        if bar in (1, 3):
+            # Syncopated electro turnaround double-claps on bars 2 & 4
+            add_handclap(step_to_frame(b0 + 9), vel=0.68, tail_mul=0.50, cavity_hz=1340.0)
+            add_handclap(step_to_frame(b0 + 14), vel=0.70, tail_mul=0.48, cavity_hz=1280.0)
+            add_handclap(step_to_frame(b0 + 15), vel=0.84, tail_mul=0.56, cavity_hz=1220.0)
+        elif bar == 2:
+            add_handclap(step_to_frame(b0 + 15), vel=0.72, tail_mul=0.50, cavity_hz=1290.0)
+
+    # --- 2. SYNTH LOOP 1: REPETITIVE 8-STEP RUBBER ELECTRO BASS OSTINATO (Bars 1-5) ---
+    # 8-step cell in F Phrygian/Tritone: (step_offset, midi_pitch, gate_steps, vel, slide_from)
+    bass_cell = [
+        (0, 41, 0.88, 1.00, 43),    # F2 with punchy +2st attack snap
+        (1, 53, 1.32, 0.84, None),  # F3 octave pop ringing across step 2
+        (3, 42, 0.84, 0.90, None),  # Gb2 dark Phrygian step
+        (4, 41, 0.82, 0.86, None),  # F2 anchor under clap
+        (5, 48, 0.82, 0.86, None),  # C3 fifth bounce
+        (6, 47, 0.86, 0.92, 48),    # B2 experimental tritone slide from C3
+        (7, 36, 0.88, 0.94, None),  # C2 deep low pickup
+    ]
+    bar_fc_curve = [1150.0, 1420.0, 1620.0, 1950.0, 1380.0]
+    bar_q_curve = [2.0, 2.15, 2.3, 2.65, 2.1]
+
+    for half_bar in range(10):
+        bar_idx = half_bar // 2
+        base_step = half_bar * 8
+        fc_b = bar_fc_curve[bar_idx]
+        q_b = bar_q_curve[bar_idx]
+        for st_off, mp, g_st, v_n, sl_m in bass_cell:
+            s_global = base_step + st_off
+            t_on = step_to_frame(s_global)
+            gate_frames = int(np.round(g_st * step_f))
+            # Subtle step-level filter accent on octave pop & tritone slide
+            fc_mod = fc_b * (1.22 if st_off in (1, 6) else 1.0)
+            add_bass_note(t_on, gate_frames, mp, vel=v_n, fc_peak=fc_mod, q_res=q_b, slide_from_midi=sl_m)
+
+    # --- 3. SYNTH LOOP 2: EXPERIMENTAL 6-STEP POLYMETRIC METALLIC FM PLUCK (Enters Bar 1, cycles every 6 steps) ---
+    # 6-step loop phasing hypnotically against the 8-step bass & 16-step clap bar:
+    # Steps 0..5 -> C5, F4, Gb4, [rest], B4, Ab4
+    fm_6loop = [
+        (72, 0.68, 0.92),
+        (65, 0.62, 0.78),
+        (66, 1.15, 0.90),
+        None,
+        (71, 0.65, 0.85),
+        (68, 0.72, 0.80),
+    ]
+    echo_delay_f = 3.0 * step_f  # Dotted-8th (3-step) subtle dub-electro echo
+
+    for s in range(80):
+        ev = fm_6loop[s % 6]
+        if ev is None:
+            continue
+        mp, g_st, v_n = ev
+        # Smooth progressive entry across first 8 steps of Bar 1
+        fade_in = min(1.0, 0.35 + 0.65 * (s / 8.0))
+        bar_idx = s // 16
+        fm_br = 1.25 if bar_idx == 3 else (1.08 if bar_idx == 2 else 0.95)
+        t_on = step_to_frame(s)
+        g_f_len = int(np.round(g_st * step_f))
+        add_fm_pluck(t_on, g_f_len, mp, vel=v_n * fade_in, fm_bright=fm_br)
+
+        # Subtle dotted-eighth spatial echo (stopped early in Bar 5 to preserve clean ending)
+        if s < 72:
+            add_fm_pluck(t_on + echo_delay_f, int(g_f_len * 0.85), mp, vel=v_n * fade_in * 0.22, fm_bright=0.65)
+
+    # --- 4. SYNTH LOOP 3: 16-STEP DETUNED PWM RESONANT CHORD PULSE (Enters Bar 2, Bars 2-5) ---
+    pwm_16loop = [
+        (0, (53, 60), 1.45, 0.88),   # F3 + C4
+        (2, (56, 65), 0.80, 0.78),   # Ab3 + F4
+        (3, (54, 61), 1.65, 0.90),   # Gb3 + Db4 (Drexciyan bII dyad)
+        (6, (55, 60), 1.35, 0.82),   # G3 + C4 (quartal suspension)
+        (8, (56, 63), 1.45, 0.88),   # Ab3 + Eb4
+        (10, (59, 65), 0.80, 0.82),  # B3 + F4 (tritone tension)
+        (11, (60, 66), 1.65, 0.90),  # C4 + Gb4
+        (14, (60, 67), 1.35, 0.84),  # C4 + G4
+    ]
+    pwm_fc_bars = [0.0, 1500.0, 1850.0, 2450.0, 1700.0]
+
+    for bar in range(1, 5):
+        b0 = bar * 16
+        fc_c = pwm_fc_bars[bar]
+        for st_off, dyad, g_st, v_n in pwm_16loop:
+            s_global = b0 + st_off
+            # Smooth fade-in over first 4 steps of Bar 2
+            entry_gain = min(1.0, 0.55 + 0.45 * ((s_global - 16) / 6.0)) if bar == 1 else 1.0
+            if bar == 4 and st_off >= 14:
+                entry_gain *= 0.82
+            t_on = step_to_frame(s_global)
+            g_f_len = int(np.round(g_st * step_f))
+            for idx_n, mp in enumerate(dyad):
+                v_voice = v_n * entry_gain * (1.0 if idx_n == 1 else 0.88)
+                add_pwm_chord_note(t_on, g_f_len, mp, vel=v_voice, fc_center=fc_c)
+
+    # --- 5. SYNTH LOOP 4: EXPERIMENTAL HIGH SCI-FI GLIDING / S&H BLEEP LOOP (Enters Bar 3, Bars 3-5) ---
+    # (step_off, m_start, m_end, gate_steps, vel, vib_depth, glide_tau, ring_halo)
+    scifi_16loop = [
+        (1, 82, 84, 0.72, 0.86, 0.0, 1.8, False),     # Chirp up into C6
+        (5, 90, 89, 1.35, 0.94, 0.0, 6.5, True),      # Gb6 -> F6 aquatic sonar glide
+        (8, 84, 84, 0.55, 0.78, 0.0, 2.0, False),     # Crisp C6 blip
+        (9, 92, 92, 0.75, 0.88, 0.008, 2.0, False),   # Ab6 high shimmer blip
+        (13, 83, 84, 1.25, 0.90, 0.0, 5.5, True),     # B5 -> C6 tritone-to-fifth portamento
+        (15, 89, 89, 0.82, 0.86, 0.016, 2.0, False),  # F6 fast modular vibrato blip
+    ]
+
+    for bar in range(2, 5):
+        b0 = bar * 16
+        bar_scale = 0.85 if bar == 2 else (1.05 if bar == 3 else 0.90)
+        for st_off, ms_p, me_p, g_st, v_n, vib, g_tau, r_halo in scifi_16loop:
+            if bar == 4 and st_off == 15:
+                # Leave crisp space right before the final step-80 downbeat resolution
+                continue
+            s_global = b0 + st_off
+            t_on = step_to_frame(s_global)
+            g_f_len = int(np.round(g_st * step_f))
+            add_scifi_bleep(
+                t_on, g_f_len, ms_p, me_p,
+                vel=v_n * bar_scale, vib_depth=vib, glide_tau=g_tau, ring_halo=r_halo or (bar == 3)
+            )
+            if s_global < 70:
+                add_scifi_bleep(
+                    t_on + echo_delay_f, int(g_f_len * 0.8), me_p, me_p,
+                    vel=v_n * bar_scale * 0.20, vib_depth=vib * 0.5, glide_tau=3.0, ring_halo=False
+                )
+
+        # Extra experimental modular descending shimmer ornament at climax of Bar 4
+        if bar == 3:
+            add_scifi_bleep(
+                step_to_frame(b0 + 11), int(1.4 * step_f), 96, 89,
+                vel=0.78, vib_depth=0.012, glide_tau=8.5, ring_halo=True
+            )
+
+    # --- 6. FINAL STACCATO DOWNBEAT RESOLUTION ON STEP 80 (Frame 2344 -> silent by 2383) ---
+    t_final = step_to_frame(80)
+    add_electro_kick(t_final, vel=0.92)
+    add_bass_note(t_final, 18, 41, vel=0.98, fc_peak=1250.0, q_res=2.0, slide_from_midi=43)
+    add_fm_pluck(t_final, 14, 65, vel=0.82, fm_bright=0.90)
+    add_fm_pluck(t_final, 14, 72, vel=0.76, fm_bright=0.90)
+
+    # Enforce clean leading silence (0..97) and smooth taper into trailing silence (2385..2500)
+    P[:, :98] = 0.0
+    fade_len = 12
+    fade_start = 2373
+    taper = 0.5 * (1.0 + np.cos(np.pi * np.arange(fade_len, dtype=np.float64) / fade_len))
+    P[:, fade_start:fade_start + fade_len] *= (taper * taper)[None, :]
+    P[:, fade_start + fade_len:] = 0.0
+
+    # Convert power to dB using 20 * log10(magnitude / 100) = 10 * log10(P / 10000), silence at -80 dB
+    spec_db = 10.0 * np.log10(np.maximum(P, 1e-4) / 10000.0)
+    spec_db = np.nan_to_num(spec_db, nan=-80.0, posinf=0.0, neginf=-80.0)
+    spec_db = np.clip(spec_db, -80.0, 0.0).astype(np.float32)
+    return spec_db
+```

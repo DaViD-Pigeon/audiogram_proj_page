@@ -1,0 +1,191 @@
+def draw():
+    grid = np.full((513, 1225), -80.0)
+    n_bins = 513
+    n_frames = 1225
+    power = np.full((n_bins, n_frames), 1.0e-4)
+
+    score = [
+        (66, 0.025, 0.313),
+        (67, 0.313, 0.443),
+        (69, 0.448, 0.611),
+        (71, 0.617, 0.867),
+        (67, 0.936, 1.168),
+        (66, 1.256, 1.493),
+        (62, 1.569, 1.888),
+        (62, 1.887, 2.457),
+        (66, 2.532, 2.758),
+        (69, 2.805, 3.066),
+        (62, 3.113, 3.434),
+        (62, 3.434, 3.554),
+        (67, 3.583, 3.727),
+        (66, 3.727, 4.054),
+        (66, 4.054, 4.188),
+        (67, 4.188, 4.321),
+        (69, 4.326, 4.61),
+        (66, 4.64, 4.872),
+    ]
+    levels = [
+        0.40, 0.44, 0.47, 0.56,
+        0.46, 0.42, 0.45, 0.54,
+        0.44, 0.51, 0.43, 0.39,
+        0.46, 0.44, 0.41, 0.45, 0.53, 0.48,
+    ]
+
+    frames = np.arange(n_frames, dtype=np.float64)
+    t_center = frames * (64.0 / 16000.0)
+    freqs = np.arange(n_bins, dtype=np.float64) * (16000.0 / 1024.0)
+    breath = np.exp(-0.5 * ((freqs - 2700.0) / 1650.0) ** 2)
+    breath = breath * (1.0 - np.exp(-((freqs / 650.0) ** 2)))
+    breath = breath / np.max(breath)
+
+    def window_response(delta):
+        M = 400.0
+        N = 1024.0
+        shift = N / M
+
+        def D(d):
+            small = np.abs(d) < 1.0e-4
+            num = np.sin(np.pi * d * M / N)
+            den = np.sin(np.pi * d / N)
+            den_safe = np.where(small, 1.0, den)
+            ratio = np.where(small, M, num / den_safe)
+            phase = -np.pi * d * (M - 1.0) / N
+            return ratio * np.cos(phase), ratio * np.sin(phase)
+
+        r0, i0 = D(delta)
+        r1, i1 = D(delta - shift)
+        r2, i2 = D(delta + shift)
+        real = 0.5 * r0 - 0.25 * r1 - 0.25 * r2
+        imag = 0.5 * i0 - 0.25 * i1 - 0.25 * i2
+        return np.sqrt(real * real + imag * imag)
+
+    def partial_weights(f0_nom):
+        n_h = int(np.floor(7400.0 / f0_nom))
+        if n_h < 1:
+            n_h = 1
+        h = np.arange(1, n_h + 1, dtype=np.float64)
+        f = h * f0_nom
+        base = h ** -0.58
+        body = np.exp(-0.5 * ((f - 640.0) / 270.0) ** 2)
+        f1 = np.exp(-0.5 * ((f - 1120.0) / 390.0) ** 2)
+        f2 = np.exp(-0.5 * ((f - 1880.0) / 540.0) ** 2)
+        f3 = np.exp(-0.5 * ((f - 2750.0) / 660.0) ** 2)
+        f4 = np.exp(-0.5 * ((f - 3650.0) / 820.0) ** 2)
+        form = 0.36 + 0.85 * body + 1.65 * f1 + 1.30 * f2 + 0.82 * f3 + 0.40 * f4
+        odd = 1.0 + 0.12 * (h % 2.0)
+        air = 1.0 / (1.0 + (f / 5000.0) ** 4)
+        amp = base * form * odd * air
+        amp = amp / np.max(amp)
+        return h, amp
+
+    n_notes = len(score)
+    for ni in range(n_notes):
+        midi, onset, offset = score[ni]
+        level = levels[ni]
+        dur = offset - onset
+        if ni == 0:
+            gap_before = 1.0
+        else:
+            gap_before = onset - score[ni - 1][2]
+        if ni + 1 == n_notes:
+            gap_after = 1.0
+        else:
+            gap_after = score[ni + 1][1] - offset
+
+        if gap_before < 0.02:
+            attack = 0.009
+            scoop_c = -7.0
+            burst_amp = 0.45
+        else:
+            attack = 0.024
+            scoop_c = -30.0
+            burst_amp = 2.15
+        if gap_after < 0.02:
+            release = 0.012
+        else:
+            release = 0.040
+        if attack + release > dur * 0.82:
+            scale = (dur * 0.82) / (attack + release)
+            attack = attack * scale
+            release = release * scale
+
+        active = np.logical_and(t_center >= onset - 0.003, t_center <= offset + 0.003)
+        idx_a = np.flatnonzero(active)
+        if idx_a.size == 0:
+            continue
+        tc = t_center[idx_a]
+        t_rel = tc - onset
+        att = np.clip(t_rel / attack, 0.0, 1.0)
+        att_env = 0.5 - 0.5 * np.cos(np.pi * att)
+        att_env = np.where(t_rel < 0.0, 0.0, att_env)
+        rel = np.clip((offset - tc) / release, 0.0, 1.0)
+        rel_env = 0.5 - 0.5 * np.cos(np.pi * rel)
+        rel_env = np.where(tc > offset, 0.0, rel_env)
+        env01 = att_env * rel_env
+        t_pos = np.maximum(t_rel, 0.0)
+        decay = np.exp(-t_pos / (0.85 + dur))
+        env01 = env01 * (0.86 + 0.14 * decay)
+
+        vib_depth = 0.0
+        if dur > 0.22:
+            vib_depth = 14.0 + 18.0 * ((dur - 0.22) / 0.40)
+            if vib_depth > 26.0:
+                vib_depth = 26.0
+        vib_sig = np.sin(2.0 * np.pi * 5.1 * t_pos)
+        vib_fade = np.clip((t_rel - 0.10) / 0.13, 0.0, 1.0)
+        if dur <= 0.22:
+            vib_fade = vib_fade * 0.0
+        drift = 3.0 * np.sin(2.0 * np.pi * 0.37 * t_pos + float(midi) * 0.55)
+        cents = scoop_c * np.exp(-t_pos / 0.036) + vib_depth * vib_sig * vib_fade + drift
+        cents = np.where(t_rel < 0.0, 0.0, cents)
+        trem = 1.0 + 0.05 * vib_sig * vib_fade
+        env01 = env01 * trem
+
+        f0_nom = 440.0 * np.exp2((float(midi) - 69.0) / 12.0)
+        f0_t = f0_nom * np.exp2(cents / 1200.0)
+        h, a_rel = partial_weights(f0_nom)
+        bright = np.exp(-t_pos / 0.030)
+        bright = np.where(t_rel < 0.0, 0.0, bright)
+
+        n_act = int(idx_a.shape[0])
+        local = np.zeros((n_bins, n_act), dtype=np.float64)
+        n_h = int(h.shape[0])
+        for hi_i in range(n_h):
+            hi = float(h[hi_i])
+            rel_a = float(a_rel[hi_i])
+            boost = 1.0 + bright * (hi / (hi + 2.0)) * 1.0
+            amp_t = env01 * level * rel_a * boost
+            bin_pos = (hi * f0_t) * (1024.0 / 16000.0)
+            b_min = float(np.min(bin_pos))
+            b_max = float(np.max(bin_pos))
+            k0 = int(np.floor(b_min - 24.0))
+            k1 = int(np.ceil(b_max + 24.0))
+            if k1 < 0 or k0 > 512:
+                continue
+            if k0 < 0:
+                k0 = 0
+            if k1 > 512:
+                k1 = 512
+            ks = np.arange(k0, k1 + 1, dtype=np.float64)[:, None]
+            delta = ks - bin_pos[None, :]
+            magW = window_response(delta)
+            contrib = (amp_t[None, :] * 0.5) * magW
+            local[k0:k1 + 1, :] = local[k0:k1 + 1, :] + contrib * contrib
+
+        burst = np.exp(-t_pos / 0.015) * burst_amp
+        burst = np.where(t_rel < 0.0, 0.0, burst)
+        burst = np.where(tc > offset, 0.0, burst)
+        n_env = env01 * 1.05 + burst
+        kk = np.arange(n_bins, dtype=np.float64)[:, None]
+        nn = idx_a.astype(np.float64)[None, :]
+        sp = np.abs(np.sin(kk * 12.9898 + nn * 78.233) * np.sin(kk * 4.271 + nn * 19.73))
+        noise_mag = breath[:, None] * (0.30 + sp) * n_env[None, :]
+        local = local + noise_mag * noise_mag
+        power[:, idx_a] = power[:, idx_a] + local
+
+    mag = np.sqrt(power)
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db = np.where(power <= 1.0000001e-4, -80.0, db)
+    grid[:, :] = db
+    return grid

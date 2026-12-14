@@ -1,0 +1,214 @@
+def draw():
+    FREQ_BINS = 513
+    FRAMES = 2501
+    BIN_HZ = 16000.0 / 1024.0
+
+    grid = np.full((FREQ_BINS, FRAMES), -80.0)
+    mag = 100.0 * np.power(10.0, grid / 20.0)
+
+    def add_gauss(mag, t0, freq, amp_db, dur, attack, release, sigma_k=1.2):
+        if freq <= 0.0 or freq >= 8000.0:
+            return
+        t_start = int(np.floor(t0 + 0.5))
+        if t_start < 0 or t_start >= FRAMES:
+            return
+        a = int(attack)
+        d = int(dur)
+        r = int(release)
+        total_len = a + d + r
+        if total_len <= 0:
+            return
+        env = np.zeros(total_len)
+        if a > 0:
+            env[:a] = np.linspace(0.0, 1.0, a, endpoint=False)
+        if d > 0:
+            env[a:a+d] = 1.0
+        if r > 0:
+            env[a+d:a+d+r] = np.linspace(1.0, 0.0, r, endpoint=False)
+        avail = FRAMES - t_start
+        if avail <= 0:
+            return
+        env = env[:avail]
+        time_len = env.size
+        center_k = freq / BIN_HZ
+        radius = int(np.ceil(4.0 * sigma_k))
+        k_lo = int(np.floor(center_k - radius))
+        if k_lo < 0:
+            k_lo = 0
+        k_hi = int(np.ceil(center_k + radius)) + 1
+        if k_hi > FREQ_BINS:
+            k_hi = FREQ_BINS
+        if k_lo >= k_hi:
+            return
+        ks = np.arange(k_lo, k_hi)
+        freq_env = np.exp(-0.5 * ((ks - center_k) / sigma_k) ** 2)
+        amp_lin = 100.0 * np.power(10.0, amp_db / 20.0)
+        mag[k_lo:k_hi, t_start:t_start + time_len] += amp_lin * np.outer(freq_env, env)
+
+    def add_harmonic_note(mag, t0, freq, amp_db, dur, attack, release, harm_amps=(1.0, 0.5, 0.25, 0.12, 0.08, 0.05), sigma_k=1.2):
+        for h, rel in enumerate(harm_amps):
+            f = freq * (h + 1)
+            if f >= 8000.0:
+                break
+            if h == 0:
+                amp = amp_db
+            else:
+                amp = amp_db + 20.0 * np.log10(np.maximum(rel, 1e-9))
+            add_gauss(mag, t0, f, amp, dur, attack, release, sigma_k)
+
+    def add_strum(mag, t0, freqs, amp_db, high_only=False, spread=1):
+        if high_only:
+            freqs = freqs[-3:]
+        for i, f in enumerate(freqs):
+            onset = int(np.floor(t0 + i * spread + 0.5))
+            add_harmonic_note(
+                mag, onset, f, amp_db,
+                dur=0, attack=2, release=20,
+                harm_amps=(1.0, 0.55, 0.30, 0.15, 0.08, 0.04),
+                sigma_k=1.3
+            )
+
+    chords = {
+        'Am': [110.00, 164.81, 220.00, 261.63, 329.63],
+        'G': [98.00, 146.83, 196.00, 246.94, 293.66, 392.00],
+        'F': [87.31, 130.81, 174.61, 220.00, 261.63, 349.23],
+        'E': [82.41, 123.47, 164.81, 207.65, 246.94, 329.63],
+    }
+    roots = {'Am': 110.00, 'G': 98.00, 'F': 87.31, 'E': 82.41}
+
+    music_start = 125
+    bar_names = ['Am', 'G', 'F', 'E']
+    offsets_16 = [0, 31, 62, 94]
+
+    for bar_i, chord_name in enumerate(bar_names):
+        bar_start = music_start + bar_i * 500
+        freqs = chords[chord_name]
+        for beat in range(4):
+            beat_start = bar_start + beat * 125
+            for oi, off in enumerate(offsets_16):
+                t0 = beat_start + off
+                if t0 < 0 or t0 >= FRAMES:
+                    continue
+                if beat in (0, 2):
+                    if oi == 0:
+                        amp = -14.0
+                        high_only = False
+                    elif oi == 1:
+                        amp = -21.0
+                        high_only = True
+                    elif oi == 2:
+                        amp = -16.0
+                        high_only = False
+                    else:
+                        amp = -19.0
+                        high_only = True
+                else:
+                    if oi == 0:
+                        amp = -16.0
+                        high_only = False
+                    elif oi == 1:
+                        amp = -23.0
+                        high_only = True
+                    elif oi == 2:
+                        amp = -18.0
+                        high_only = False
+                    else:
+                        amp = -21.0
+                        high_only = True
+                if bar_i == 0 and beat == 0 and oi == 0:
+                    amp += 1.5
+                add_strum(mag, t0, freqs, amp, high_only=high_only)
+
+    final_t = music_start + 4 * 500
+    add_strum(mag, final_t, chords['Am'], -12.0, high_only=False)
+    add_harmonic_note(
+        mag, final_t, 880.0, -12.0,
+        dur=30, attack=2, release=20,
+        harm_amps=(1.0, 0.45, 0.22, 0.12, 0.06),
+        sigma_k=1.1
+    )
+
+    harm_amps_bass = (1.0, 0.4, 0.2, 0.1, 0.05)
+    for bar_i, chord_name in enumerate(bar_names):
+        root = roots[chord_name]
+        bar_start = music_start + bar_i * 500
+        for beat in range(4):
+            t0 = bar_start + beat * 125
+            amp = -11.0 if beat in (0, 2) else -13.0
+            add_harmonic_note(
+                mag, t0, root, amp,
+                dur=50, attack=2, release=25,
+                harm_amps=harm_amps_bass,
+                sigma_k=1.5
+            )
+    add_harmonic_note(
+        mag, final_t, roots['Am'], -10.0,
+        dur=60, attack=2, release=35,
+        harm_amps=harm_amps_bass,
+        sigma_k=1.5
+    )
+
+    for bar_i in range(4):
+        bar_start = music_start + bar_i * 500
+        for beat in range(4):
+            t0 = bar_start + beat * 125
+            add_gauss(mag, t0, 68.0, -7.0, 0, 0, 12, 4.0)
+    add_gauss(mag, final_t, 68.0, -7.0, 0, 0, 14, 4.0)
+
+    for bar_i in range(4):
+        bar_start = music_start + bar_i * 500
+        for beat in (1, 3):
+            t0 = bar_start + beat * 125
+            add_gauss(mag, t0, 250.0, -9.0, 0, 0, 8, 6.0)
+            add_gauss(mag, t0, 900.0, -11.0, 0, 0, 8, 10.0)
+            add_gauss(mag, t0, 2200.0, -9.0, 0, 0, 10, 18.0)
+            add_gauss(mag, t0, 4200.0, -11.0, 0, 0, 8, 20.0)
+
+    for bar_i in range(4):
+        bar_start = music_start + bar_i * 500
+        for beat in range(4):
+            beat_start = bar_start + beat * 125
+            for oi, off in enumerate(offsets_16):
+                t0 = beat_start + off
+                if oi == 0:
+                    amp = -21.0
+                elif oi == 1:
+                    amp = -19.0
+                elif oi == 2:
+                    amp = -18.0
+                else:
+                    amp = -20.0
+                add_gauss(mag, t0, 5500.0, amp, 0, 0, 5, 35.0)
+
+    harm_amps_melody = (1.0, 0.45, 0.22, 0.12, 0.06)
+    melody_bars = [
+        [440.00, 523.25, 659.25, 587.33, 523.25, 493.88, 440.00, None],
+        [493.88, 587.33, 783.99, 659.25, 587.33, 493.88, 392.00, None],
+        [440.00, 523.25, 698.46, 659.25, 587.33, 523.25, 440.00, None],
+        [415.30, 493.88, 659.25, 830.61, 698.46, 659.25, 587.33, None],
+    ]
+    melody_offsets = [0, 62, 125, 187, 250, 312, 375, 437]
+    for bar_i, bar_notes in enumerate(melody_bars):
+        bar_start = music_start + bar_i * 500
+        for off, note in zip(melody_offsets, bar_notes):
+            if note is None:
+                continue
+            t0 = bar_start + off
+            if t0 >= FRAMES:
+                continue
+            if off in (0, 250):
+                amp = -12.0
+            else:
+                amp = -14.0
+            if bar_i == 3 and off == 187:
+                amp = -10.0
+            add_harmonic_note(
+                mag, t0, note, amp,
+                dur=38, attack=2, release=15,
+                harm_amps=harm_amps_melody,
+                sigma_k=1.1
+            )
+
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db

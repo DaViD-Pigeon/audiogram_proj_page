@@ -1,0 +1,219 @@
+def draw():
+    db = np.full((513, 2501), -80.0)
+    mag = np.zeros((513, 2501), dtype=np.float64)
+    tt = np.arange(2501, dtype=np.float64) * 64.0 / 16000.0
+    ff = np.arange(513, dtype=np.float64) * 15.625
+
+    def bounds(start, dur):
+        i0 = max(0, int(np.ceil((start - 0.003) * 250.0)))
+        i1 = min(2501, int(np.ceil((start + dur + 0.003) * 250.0)))
+        return i0, i1
+
+    def tone(start, dur, f0, amp, partials=(1.0, 0.3, 0.12),
+             width=1.15, attack=0.004, decay=0.25, sustain=0.0,
+             release=0.04, vib=0.0, rate=5.1, phase=0.0,
+             bend=0.0, trem=0.0):
+        i0, i1 = bounds(start, dur)
+        if i1 <= i0:
+            return
+        raw = tt[i0:i1] - start
+        u = np.maximum(raw, 0.0)
+        e = 1.0 - np.exp(-u / max(attack, 0.00001))
+        if sustain < 1.0:
+            e *= sustain + (1.0 - sustain) * np.exp(-u / max(decay, 0.00001))
+        e *= np.clip((dur - u) / max(release, 0.00001), 0.0, 1.0)
+        e *= (raw >= 0.0)
+        if trem != 0.0:
+            e *= 1.0 + trem * np.sin(2.0 * np.pi * 0.73 * u + phase)
+        fcurve = f0 * (1.0 + bend * np.clip(u / max(dur, 0.00001), 0.0, 1.0))
+        if vib != 0.0:
+            fcurve = fcurve * (1.0 + vib * np.sin(2.0 * np.pi * rate * u + phase))
+        for harmonic, weight in enumerate(partials, 1):
+            fc = fcurve * harmonic
+            ww = width * (1.0 + 0.08 * (harmonic - 1))
+            margin = int(np.ceil(4.0 * ww)) + 3
+            lo = max(0, int(np.floor(fc.min() / 15.625)) - margin)
+            hi = min(513, int(np.ceil(fc.max() / 15.625)) + margin + 1)
+            if hi <= lo:
+                continue
+            profile = np.exp(-0.5 * ((ff[lo:hi][:, None] - fc[None, :]) / ww) ** 2)
+            mag[lo:hi, i0:i1] += (amp * weight) * profile * e[None, :]
+
+    def noise_band(start, dur, low, high, amp, attack=0.001,
+                   decay=0.06, sustain=0.0, release=0.02, bursts=False):
+        i0, i1 = bounds(start, dur)
+        if i1 <= i0:
+            return
+        raw = tt[i0:i1] - start
+        u = np.maximum(raw, 0.0)
+        e = 1.0 - np.exp(-u / max(attack, 0.00001))
+        if bursts:
+            e *= 0.62 * np.exp(-np.maximum(u - 0.026, 0.0) / max(decay, 0.00001))
+            for b in (0.0, 0.011, 0.022):
+                e += np.exp(-0.5 * ((u - b) / 0.0023) ** 2)
+        else:
+            e *= sustain + (1.0 - sustain) * np.exp(-u / max(decay, 0.00001))
+        e *= np.clip((dur - u) / max(release, 0.00001), 0.0, 1.0)
+        e *= (raw >= 0.0)
+        lo = max(0, int(np.floor(low / 15.625)) - 3)
+        hi = min(513, int(np.ceil(high / 15.625)) + 4)
+        if hi <= lo:
+            return
+        x = ff[lo:hi]
+        center = 0.5 * (low + high)
+        span = max(high - low, 1.0)
+        shape = np.exp(-0.5 * ((x - center) / (0.55 * span)) ** 2)
+        edge = 0.16 * span
+        shape *= np.clip((x - low) / edge, 0.0, 1.0)
+        shape *= np.clip((high - x) / edge, 0.0, 1.0)
+        q = np.sin(x[:, None] * 12.9898 + u[None, :] * 78.233) * 43758.5453
+        r = np.sin(x[:, None] * 39.3467 - u[None, :] * 11.135) * 24634.6345
+        tex = 0.25 + 0.75 * (0.5 * (q - np.floor(q)) + 0.5 * (r - np.floor(r)))
+        mag[lo:hi, i0:i1] += amp * shape[:, None] * e[None, :] * tex
+
+    def clap(start, strength=1.0):
+        noise_band(start, 0.26, 650.0, 1750.0, 0.0100 * strength,
+                   attack=0.0007, decay=0.085, release=0.025, bursts=True)
+        noise_band(start, 0.25, 1500.0, 3700.0, 0.0135 * strength,
+                   attack=0.0007, decay=0.075, release=0.025, bursts=True)
+        noise_band(start, 0.23, 3100.0, 7350.0, 0.0105 * strength,
+                   attack=0.0007, decay=0.065, release=0.025, bursts=True)
+
+    chords = [
+        [57, 60, 64, 69],
+        [53, 57, 60, 65],
+        [55, 60, 64, 67],
+        [55, 59, 62, 67],
+        [57, 60, 64, 69]
+    ]
+
+    for bar in range(5):
+        start = 0.22 + 2.0 * bar
+        dur = 1.16 if bar == 4 else 1.64
+        for j, midi in enumerate(chords[bar]):
+            f = 440.0 * (2.0 ** ((midi - 69) / 12.0))
+            tone(start, dur, f * 0.997, 0.0095,
+                 partials=(1.0, 0.28, 0.13, 0.06), width=1.35,
+                 attack=0.15, release=0.28, sustain=1.0,
+                 vib=0.0015, rate=0.41 + 0.07 * j,
+                 phase=0.8 * j, trem=0.09)
+            tone(start, dur, f * 1.003, 0.0095,
+                 partials=(1.0, 0.28, 0.13, 0.06), width=1.35,
+                 attack=0.17, release=0.28, sustain=1.0,
+                 vib=0.0015, rate=0.37 + 0.06 * j,
+                 phase=1.7 + 0.8 * j, trem=0.08)
+
+    for n in range(18):
+        start = 0.5 + 0.5 * n
+        tone(start, 0.36, 125.0, 0.235,
+             partials=(1.0, 0.16), width=1.7,
+             attack=0.0013, decay=0.105, release=0.045, bend=-0.63)
+        tone(start, 0.27, 53.0, 0.060,
+             partials=(1.0, 0.12), width=1.5,
+             attack=0.002, decay=0.095, release=0.04)
+        noise_band(start, 0.045, 1800.0, 7600.0, 0.016,
+                   attack=0.0005, decay=0.008, release=0.008)
+
+    for n in range(9):
+        clap(1.0 + n, 1.0 if n % 4 == 0 else 0.86)
+
+    for n in range(73):
+        start = 0.25 + 0.125 * n
+        if start < 0.5 and n % 2 == 1:
+            continue
+        if start > 8.9 and n % 2 == 1:
+            continue
+        accent = 1.0 if n % 4 == 2 else 0.53
+        noise_band(start, 0.060, 6100.0, 7920.0, 0.0068 * accent,
+                   attack=0.0006, decay=0.017, release=0.012)
+        if n % 8 == 6:
+            noise_band(start, 0.19, 5800.0, 7920.0, 0.0060,
+                       attack=0.001, decay=0.060, release=0.035)
+            tone(start, 0.15, 5320.0, 0.0025,
+                 partials=(1.0, 0.35), width=1.0,
+                 attack=0.001, decay=0.045, release=0.02)
+
+    roots = [55.0, 43.6535, 65.4064, 49.0, 55.0]
+    bass_pattern = [0, None, 12, 0, None, 7, 0, 12,
+                    0, None, 12, 7, 0, None, 10, 7]
+    for n in range(36):
+        start = 0.5 + 0.25 * n
+        step = n % 16
+        semi = bass_pattern[step]
+        if semi is None:
+            continue
+        bar = min(4, int(start // 2.0))
+        f = roots[bar] * (2.0 ** (semi / 12.0))
+        amp = 0.088 if step % 4 == 0 else 0.066
+        tone(start, 0.215, f, amp,
+             partials=(1.0, 0.38, 0.17, 0.08), width=1.35,
+             attack=0.0025, decay=0.135, release=0.035)
+
+    arp_pattern = [0, 2, 1, 3, 2, 1, 3, 2,
+                   0, 3, 1, 2, 3, 1, 2, 3]
+    for n in range(72):
+        start = 0.25 + 0.125 * n
+        if start < 0.5 and n % 2 == 1:
+            continue
+        if start > 8.9 and n % 2 == 1:
+            continue
+        bar = min(4, int(start // 2.0))
+        step = n % 16
+        midi = chords[bar][arp_pattern[step]]
+        if step in (6, 14):
+            midi += 12
+        f = 440.0 * (2.0 ** ((midi - 69) / 12.0))
+        amp = 0.032 if step % 4 == 0 else 0.023
+        tone(start, 0.115, f, amp,
+             partials=(1.0, 0.24, 0.09), width=1.0,
+             attack=0.0018, decay=0.085, release=0.025,
+             vib=0.0012, rate=5.7, phase=0.3 * step)
+        tone(start + 0.009, 0.105, f * 1.004, amp * 0.38,
+             partials=(1.0, 0.18), width=1.05,
+             attack=0.002, decay=0.075, release=0.02)
+
+    for bar in range(5):
+        for off, vel in ((0.75, 1.0), (1.625, 0.62)):
+            start = 2.0 * bar + off
+            if start > 9.05:
+                continue
+            for j, midi in enumerate(chords[bar][:3]):
+                f = 440.0 * (2.0 ** ((midi + 12 - 69) / 12.0))
+                tone(start, 0.27, f, 0.0125 * vel,
+                     partials=(1.0, 0.30, 0.12), width=1.15,
+                     attack=0.003, decay=0.115, release=0.05,
+                     phase=0.9 * j)
+
+    for bar in range(5):
+        start = 0.25 + 2.0 * bar
+        for j, f in enumerate((1170.0, 1733.0, 2591.0)):
+            tone(start, 0.48, f, 0.014 - 0.002 * j,
+                 partials=(1.0, 0.38, 0.16), width=1.25,
+                 attack=0.0015, decay=0.16, release=0.08,
+                 phase=0.7 * j)
+        noise_band(start, 0.34, 2600.0, 7800.0, 0.010,
+                   attack=0.001, decay=0.12, release=0.06)
+
+    for start in (1.62, 3.62, 5.62, 7.62):
+        noise_band(start, 0.38, 1700.0, 7850.0, 0.0042,
+                   attack=0.27, decay=0.3, sustain=1.0, release=0.012)
+
+    glitch_notes = [0, 7, 12, 3, 10, 15, 12, 7, 0, 14, 7, 2]
+    for base in (6.50, 8.50):
+        for j, semi in enumerate(glitch_notes):
+            start = base + 0.036 * j
+            f = 220.0 * (2.0 ** (semi / 12.0))
+            tone(start, 0.030, f, 0.016,
+                 partials=(1.0, 0.30), width=0.95,
+                 attack=0.0007, decay=0.009, release=0.006,
+                 bend=0.08)
+        noise_band(base, 0.09, 2800.0, 7600.0, 0.006,
+                   attack=0.0008, decay=0.024, release=0.015, bursts=True)
+
+    noise_band(9.0, 0.42, 2400.0, 7900.0, 0.014,
+               attack=0.001, decay=0.16, release=0.06)
+
+    db = np.clip(20.0 * np.log10(np.maximum(mag, 0.0001) / 100.0), -80.0, 0.0)
+    db[:, :31] = -80.0
+    db[:, 2388:] = -80.0
+    return db

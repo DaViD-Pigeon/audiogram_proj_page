@@ -1,0 +1,39 @@
+def draw():
+    spec = np.full((513, 1375), -80.0)
+    magnitude = np.zeros((513, 1375))
+    times = np.arange(1375) * 0.004
+    notes = [
+        (71, 0.025, 0.177), (72, 0.176, 0.315),
+        (74, 0.379, 0.571), (71, 0.634, 0.930),
+        (69, 0.983, 1.825), (67, 1.865, 1.975),
+        (71, 1.987, 2.167), (69, 2.173, 3.067),
+        (67, 3.125, 3.241), (71, 3.275, 3.420),
+        (69, 3.426, 3.815), (74, 4.373, 4.623),
+        (74, 4.663, 4.936), (76, 4.976, 5.098),
+        (78, 5.104, 5.238), (79, 5.238, 5.469),
+    ]
+    partials = (0.55, 0.95, 0.70, 0.48, 0.38, 0.29,
+                0.23, 0.18, 0.14, 0.11, 0.085, 0.065)
+
+    for pitch, onset, offset in notes:
+        elapsed = times - onset
+        remaining = offset - times
+        attack = 1.0 - np.exp(-np.maximum(elapsed, 0.0) / 0.008)
+        release = np.exp(-np.maximum(-remaining, 0.0) / 0.018)
+        envelope = attack * release
+        envelope = np.where(times >= onset, envelope, 0.0)
+
+        vibrato_ramp = np.clip(elapsed / 0.12, 0.0, 1.0)
+        vibrato = 0.12 * vibrato_ramp * np.sin(2.0 * np.pi * 5.2 * elapsed)
+        fundamental = 440.0 * 2.0 ** ((pitch - 69 + vibrato) / 12.0)
+
+        for harmonic, weight in enumerate(partials, 1):
+            center = fundamental * harmonic * 1024.0 / 16000.0
+            for bin_index in range(max(0, int(440.0 * 2.0 ** ((pitch - 69) / 12.0) * harmonic * 1024.0 / 16000.0) - 5),
+                                   min(512, int(440.0 * 2.0 ** ((pitch - 69) / 12.0) * harmonic * 1024.0 / 16000.0) + 6) + 1):
+                profile = np.exp(-0.5 * ((bin_index - center) / 0.9) ** 2)
+                magnitude[bin_index] += 82.0 * weight * envelope * profile
+
+    db = 20.0 * np.log10(np.maximum(magnitude, 1e-8) / 100.0)
+    spec = np.maximum(spec, np.clip(db, -80.0, 0.0))
+    return spec.float64 if hasattr(spec, "float64") else spec.astype(np.float64)

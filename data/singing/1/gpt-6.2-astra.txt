@@ -1,0 +1,81 @@
+def draw():
+    grid = np.full((513, 1021), -80.0)
+    freq = np.arange(513) * 15.625
+    v = dict()
+    v['u'] = [345, 815, 2350]
+    v['U'] = [425, 990, 2440]
+    v['ng'] = [305, 1080, 2310]
+    v['e'] = [510, 1570, 2460]
+    v['n'] = [300, 1580, 2440]
+    v['m'] = [280, 1130, 2280]
+    v['i'] = [310, 2180, 3000]
+    v['a'] = [775, 1340, 2470]
+    v['E'] = [610, 1900, 2650]
+    v['r'] = [405, 1330, 1880]
+    v['o'] = [505, 945, 2480]
+    v['I'] = [385, 2060, 2770]
+    notes = [
+        (0, .22, 58, 'b', [(0,'u'),(1,'u')], .82),
+        (.22,.46,60,'d',[(0,'U'),(.48,'U'),(.92,'ng')], .95),
+        (.46,.78,62,'z',[(0,'e'),(.59,'e'),(.96,'n')], .96),
+        (.78,.98,63,'m',[(0,'m'),(.32,'e'),(1,'e')], .74),
+        (.98,1.23,62,'b',[(0,'i'),(.22,'i'),(.55,'a'),(.77,'a'),(1,'U')], 1.0),
+        (1.23,1.49,63,'x',[(0,'i'),(.28,'i'),(.58,'E'),(.76,'E'),(.99,'n')], .96),
+        (1.49,1.76,64,'w',[(0,'u'),(.27,'e'),(.59,'e'),(.97,'n')], .89),
+        (1.76,2.02,63,'r',[(0,'r'),(.21,'r'),(.46,'o'),(.68,'o'),(1,'u')], .93),
+        (2.02,2.259,63,'d',[(0,'e'),(1,'e')], .72),
+        (2.259,2.65,58,'w',[(0,'u'),(.32,'o'),(.74,'o'),(1,'o')], 1.0),
+        (2.65,3.004,58,'m',[(0,'m'),(.18,'m'),(.36,'e'),(.84,'e'),(1,'e')], .85),
+        (3.004,3.48,60,'_',[(0,'e'),(.59,'e'),(.89,'n'),(1,'n')], .86),
+        (3.77,4.065,63,'h',[(0,'a'),(.42,'a'),(.63,'a'),(.94,'I'),(1,'I')], 1.0)]
+    delays = dict()
+    for c,d in [('b',.024),('d',.025),('z',.061),('x',.059),('h',.041),('r',.012),('m',0),('w',0),('_',0)]:
+        delays[c] = d
+    for j in range(len(notes)):
+        a,b,p,c,way,loud = notes[j]
+        a = max(.012,a)
+        dur = b-a
+        st = delays[c]
+        times = [q[0] for q in way]
+        for t in range(int(np.ceil(a/.004)), min(1021,int(np.ceil(b/.004)))):
+            sec = t*.004
+            s = sec-a
+            x = s/dur
+            y = np.clip((s-st)/(dur-st),0,1)
+            edge = min(1,(b-sec)/(.046 if j in [11,12] else .015))
+            start = min(1,max(0,(s-st+.005)/(.023 if c != '_' else .011)))
+            f1,f2,f3 = [np.interp(y,times,[v[name][k] for _,name in way]) for k in range(3)]
+            prev = p-.85 if j in [0,12] else notes[j-1][2]
+            glide = (prev-p)*np.exp(-max(0,s-st*.45)/.021)
+            cents = .088*np.sin(2*np.pi*(5.45*sec+.04*np.sin(8*sec)))*min(1,s/.17)
+            f0 = 440*np.exp2((p-69+glide+cents-.13*x**6)/12)
+            h = np.arange(1,1+int(8060/f0))
+            f = h*f0
+            nasal = np.interp(y,times,[1.0 if name in ['m','n','ng'] else 0.0 for _,name in way])
+            amp = 25*loud*edge*start*(.93+.07*np.sin(np.pi*x))*(1-.38*nasal)
+            spec = amp/h**1.30
+            for center,bw in [(f1,100+32*nasal),(f2,142),(f3,195),(3260,295),(4150,420)]:
+                spec = spec * (center**2/np.sqrt((center**2-f**2)**2+(bw*f)**2))**.81
+            spec = 49*np.tanh(spec/49)*(1-.56*nasal*np.exp(-.5*((f-930)/390)**2))
+            power = np.zeros_like(freq)
+            for k in range(len(h)):
+                lo = max(0,int((f[k]-164)/15.625))
+                hi = min(513,int((f[k]+164)/15.625)+1)
+                delta = (freq[lo:hi]-f[k])/40
+                win = np.sinc(delta)+.5*(np.sinc(delta-1)+np.sinc(delta+1))
+                power[lo:hi] += (spec[k]*win)**2
+            noise = 0
+            if c in ['x','z','r','h']:
+                length = st+.014 if c != 'r' else .052
+                env = np.sin(np.pi*np.clip(s/length,0,1))**.7
+                fc = 4450 if c=='x' else 5820 if c=='z' else 2450 if c=='r' else 1400
+                level = 3.1 if c in ['z','x'] else 1.4
+                noise = level*env*(.8*np.exp(-.5*((freq-fc)/(1400 if c!='h' else 820))**2)+.26*np.exp(-.5*((freq-fc-1750)/1250)**2))
+            if c in ['d','b']:
+                fc = 3400 if c=='d' else 1200
+                noise = 2.45*np.exp(-.5*((s-.012)/.0055)**2)*(.23+.77*np.exp(-.5*((freq-fc)/1450)**2))
+            grain = .79+.18*np.sin(.036*freq+sec*344)+.14*np.cos(.015*freq-sec*253)+.11*np.sin(.057*freq+sec*157)
+            breath = .076*start*edge*np.exp(-.5*((freq-2700)/1600)**2)
+            mag = np.sqrt(power+((noise+breath)*grain*np.minimum(freq/400,1))**2)
+            grid[:,t] = np.clip(20*np.log10(np.maximum(.01,mag)/100),-80,0)
+    return grid

@@ -1,0 +1,287 @@
+def draw():
+    E = np.zeros((513, 1451), dtype=np.float64)
+
+    def hf_gain(f):
+        g = np.ones_like(f)
+        m_roll = (f > 6200.0) & (f < 7650.0)
+        g[m_roll] = 0.5 * (1.0 + np.cos(np.pi * (f[m_roll] - 6200.0) / 1450.0))
+        g[f >= 7650.0] = 0.0
+        return g
+
+    def syllable_env(u, atk=0.16, rel=0.38, body_tilt=0.62):
+        env = np.empty_like(u)
+        m1 = u < atk
+        m3 = u > (1.0 - rel)
+        m2 = (~m1) & (~m3)
+        env[m1] = 0.5 * (1.0 - np.cos(np.pi * u[m1] / max(1e-4, atk)))
+        span = max(1e-4, 1.0 - atk - rel)
+        env[m2] = 1.0 - (1.0 - body_tilt) * ((u[m2] - atk) / span)
+        s3 = (u[m3] - (1.0 - rel)) / max(1e-4, rel)
+        env[m3] = body_tilt * (np.maximum(0.0, 0.5 * (1.0 + np.cos(np.pi * s3))) ** 1.3)
+        return env
+
+    def contour_knots(u, uk, fk):
+        out = np.empty_like(u)
+        n_seg = len(uk) - 1
+        for idx in range(n_seg):
+            u0, u1 = uk[idx], uk[idx + 1]
+            f0, f1 = fk[idx], fk[idx + 1]
+            if idx == n_seg - 1:
+                mask = (u >= u0) & (u <= u1)
+            else:
+                mask = (u >= u0) & (u < u1)
+            lu = (u[mask] - u0) / (u1 - u0)
+            out[mask] = f0 + (f1 - f0) * (0.5 - 0.5 * np.cos(np.pi * lu))
+        return out
+
+    def contour_cheep(u, f_start, f_peak, f_end, u_peak=0.26, rough_hz=0.0, rough_rate=95.0, dur=0.08):
+        f = np.empty_like(u)
+        m1 = u <= u_peak
+        s1 = u[m1] / u_peak
+        f[m1] = f_start + (f_peak - f_start) * (1.0 - (1.0 - s1) ** 2.2)
+        m2 = ~m1
+        s2 = (u[m2] - u_peak) / (1.0 - u_peak)
+        f[m2] = f_peak - (f_peak - f_end) * (s2 ** 1.45)
+        if rough_hz > 0.0:
+            mod_env = np.maximum(0.0, np.sin(np.pi * u)) ** 0.7
+            f = f + rough_hz * np.sin(2.0 * np.pi * rough_rate * dur * u) * mod_env
+        return f
+
+    def contour_tweet(u, f_start, f_mid, f_peak, f_end):
+        f = np.empty_like(u)
+        up = 0.76
+        m1 = u <= up
+        s1 = u[m1] / up
+        ratio = np.clip((f_peak - f_mid) / max(10.0, f_peak - f_start), 0.05, 0.85)
+        p = np.clip(np.log(ratio) / np.log(0.6), 1.2, 4.0)
+        f[m1] = f_start + (f_peak - f_start) * (1.0 - (1.0 - s1) ** p)
+        m2 = ~m1
+        s2 = (u[m2] - up) / (1.0 - up)
+        f[m2] = f_peak - (f_peak - f_end) * (s2 ** 1.6)
+        return f
+
+    def contour_drop(u, f_launch, f_top, f_bottom, decay=3.0):
+        f = np.empty_like(u)
+        uh = 0.09
+        m1 = u <= uh
+        s1 = u[m1] / uh
+        f[m1] = f_launch + (f_top - f_launch) * (1.0 - (1.0 - s1) ** 2.0)
+        m2 = ~m1
+        s2 = (u[m2] - uh) / (1.0 - uh)
+        denom = 1.0 - np.exp(-decay)
+        f[m2] = f_top - (f_top - f_bottom) * ((1.0 - np.exp(-decay * s2)) / denom)
+        return f
+
+    def draw_stroke(t_sec, f_hz, amp):
+        if np.max(amp) < 1e-5:
+            return
+        t_fr = t_sec * 250.0
+        k_bin = f_hz / 15.625
+        dt_fr = np.empty_like(t_fr)
+        dt_fr[1:-1] = 0.5 * (t_fr[2:] - t_fr[:-2])
+        dt_fr[0] = 0.5 * (t_fr[1] - t_fr[0])
+        dt_fr[-1] = 0.5 * (t_fr[-1] - t_fr[-2])
+
+        m_min = max(0, int(np.floor(np.min(t_fr) - 3.125)))
+        m_max = min(1450, int(np.ceil(np.max(t_fr) + 3.125)))
+        k_min = max(0, int(np.floor(np.min(k_bin) - 8.0)))
+        k_max = min(512, int(np.ceil(np.max(k_bin) + 8.0)))
+        if m_min > m_max or k_min > k_max:
+            return
+
+        m_grid = np.arange(m_min, m_max + 1, dtype=np.float64)[:, None]
+        dm = m_grid - t_fr[None, :]
+        bt = np.where(np.abs(dm) < 3.125, np.cos(np.pi * dm / 6.25) ** 4, 0.0)
+        bt *= ((10000.0 / 2.34375) * (amp ** 2) * dt_fr)[None, :]
+
+        k_grid = np.arange(k_min, k_max + 1, dtype=np.float64)[:, None]
+        u = 0.390625 * (k_grid - k_bin[None, :])
+        h = np.where(
+            np.abs(u) < 3.0,
+            np.sinc(u) + 0.5 * np.sinc(u - 1.0) + 0.5 * np.sinc(u + 1.0),
+            0.0,
+        )
+        bk = h * h
+        E[k_min:k_max + 1, m_min:m_max + 1] += bk @ bt.T
+
+    def add_puff(t_center, dur_sec, f_low, f_high, amp_puff):
+        if amp_puff <= 1e-5:
+            return
+        tc_fr = t_center * 250.0
+        hw_fr = max(3.125, 0.5 * dur_sec * 250.0 + 2.2)
+        m0 = max(0, int(np.floor(tc_fr - hw_fr)))
+        m1 = min(1450, int(np.ceil(tc_fr + hw_fr)))
+        kl = max(4, int(np.floor(f_low / 15.625)))
+        kh = min(488, int(np.ceil(f_high / 15.625)))
+        if m0 > m1 or kl >= kh:
+            return
+        mm = np.arange(m0, m1 + 1, dtype=np.float64)[None, :]
+        kk = np.arange(kl, kh + 1, dtype=np.float64)[:, None]
+        dm = (mm - tc_fr) / hw_fr
+        t_env = np.where(np.abs(dm) < 1.0, np.cos(0.5 * np.pi * dm) ** 4, 0.0)
+        kf_mid = 0.5 * (kl + kh)
+        kf_hw = max(4.0, 0.5 * (kh - kl))
+        dk = (kk - kf_mid) / kf_hw
+        f_env = np.where(np.abs(dk) < 1.0, np.cos(0.5 * np.pi * dk) ** 2, 0.0)
+        re = (
+            np.cos(0.73 * kk + 1.51 * mm + 0.4)
+            + np.cos(1.07 * kk - 1.83 * mm + 1.9)
+            + np.cos(0.89 * kk + 2.11 * mm + 3.7)
+        )
+        im = (
+            np.sin(0.81 * kk - 1.43 * mm + 1.1)
+            + np.sin(1.19 * kk + 1.67 * mm + 2.8)
+            + np.sin(0.67 * kk - 2.07 * mm + 4.5)
+        )
+        speckle = (re * re + im * im) / 3.0
+        eff_bins = max(8.0, 0.5 * (kh - kl))
+        e_mean = 38400.0 * (amp_puff ** 2) / eff_bins
+        E[kl:kh + 1, m0:m1 + 1] += e_mean * speckle * f_env * t_env
+
+    u_base = np.linspace(0.0, 1.0, 420)
+
+    def add_chirp(
+        t0,
+        dur,
+        f0,
+        peak_amp,
+        h2=0.22,
+        h3=0.06,
+        atk=0.16,
+        rel=0.38,
+        body_tilt=0.62,
+        puff_rel=0.0,
+        echo_d1=0.031,
+        echo_g1=0.028,
+        echo_d2=0.054,
+        echo_g2=0.015,
+    ):
+        t_sec = t0 + dur * u_base
+        env_norm = syllable_env(u_base, atk=atk, rel=rel, body_tilt=body_tilt)
+        env = env_norm * peak_amp
+        draw_stroke(t_sec, f0, env * hf_gain(f0))
+
+        if h2 > 0.0:
+            f2 = 2.0 * f0
+            env2 = (env_norm ** 1.25) * (peak_amp * h2) * hf_gain(f2)
+            draw_stroke(t_sec, f2, env2)
+
+        if h3 > 0.0:
+            f3 = 3.0 * f0
+            env3 = (env_norm ** 1.5) * (peak_amp * h3) * hf_gain(f3)
+            draw_stroke(t_sec, f3, env3)
+
+        if puff_rel > 0.0:
+            f_on = float(f0[0])
+            f_lo = max(1800.0, 0.85 * f_on)
+            f_hi = min(7200.0, 1.65 * f_on + 1200.0)
+            add_puff(t0 + min(0.005, 0.15 * dur), min(0.011, 0.30 * dur), f_lo, f_hi, peak_amp * puff_rel)
+
+        foliage_lp = (3500.0 / np.maximum(3500.0, f0)) ** 0.75
+        if echo_g1 > 0.0:
+            draw_stroke(t_sec + echo_d1, f0, env * echo_g1 * foliage_lp * hf_gain(f0))
+        if echo_g2 > 0.0:
+            draw_stroke(t_sec + echo_d2, f0, env * echo_g2 * foliage_lp * hf_gain(f0))
+
+    # Phrase 1 (0.32 - 0.88 s): Bird 1 foreground greeting & 4-pip twitter
+    add_chirp(0.320, 0.065, contour_tweet(u_base, 2550.0, 4400.0, 4750.0, 4300.0), 0.62, h2=0.22, h3=0.06, puff_rel=0.055)
+    add_chirp(0.455, 0.075, contour_tweet(u_base, 2700.0, 4750.0, 5180.0, 4620.0), 0.70, h2=0.22, h3=0.06, puff_rel=0.058)
+    add_chirp(0.605, 0.056, contour_drop(u_base, 4950.0, 5420.0, 2980.0, decay=3.1), 0.60, h2=0.20, h3=0.05, atk=0.14, rel=0.42, puff_rel=0.042)
+    tw1_amps = [0.48, 0.64, 0.60, 0.42]
+    for i in range(4):
+        f_pip = contour_cheep(u_base, 3600.0 - 40.0 * i, 4860.0 - 95.0 * i, 3050.0 - 60.0 * i, u_peak=0.23)
+        add_chirp(0.700 + 0.044 * i, 0.031, f_pip, tw1_amps[i], h2=0.20, h3=0.05, atk=0.22, rel=0.44, puff_rel=0.035)
+
+    # Phrase 2 (1.12 - 1.59 s): Bird 2 classic sparrow "Cheep! Cheep! Chir-rup!"
+    add_chirp(
+        1.120, 0.086,
+        contour_cheep(u_base, 2220.0, 4220.0, 2780.0, u_peak=0.26, rough_hz=36.0, rough_rate=95.0, dur=0.086),
+        0.52, h2=0.33, h3=0.11, atk=0.14, rel=0.42, puff_rel=0.085, echo_d1=0.034, echo_g1=0.032,
+    )
+    add_chirp(
+        1.295, 0.090,
+        contour_cheep(u_base, 2360.0, 4480.0, 2880.0, u_peak=0.25, rough_hz=40.0, rough_rate=98.0, dur=0.090),
+        0.56, h2=0.34, h3=0.11, atk=0.14, rel=0.42, puff_rel=0.088, echo_d1=0.034, echo_g1=0.032,
+    )
+    f_chirrup = contour_knots(u_base, [0.0, 0.22, 0.48, 0.74, 1.0], [2350.0, 3950.0, 3050.0, 4380.0, 2920.0])
+    f_chirrup = f_chirrup + 28.0 * np.sin(2.0 * np.pi * 92.0 * 0.112 * u_base) * (np.maximum(0.0, np.sin(np.pi * u_base)) ** 0.7)
+    add_chirp(
+        1.470, 0.112, f_chirrup,
+        0.50, h2=0.32, h3=0.10, atk=0.13, rel=0.36, puff_rel=0.080, echo_d1=0.034, echo_g1=0.032,
+    )
+
+    # Phrase 3 (1.78 - 2.24 s): Bird 3 companion high "Seet-Seet-Tiu-Warble"
+    add_chirp(1.780, 0.056, contour_tweet(u_base, 4050.0, 5650.0, 6180.0, 5850.0), 0.33, h2=0.10, h3=0.02, atk=0.18, rel=0.38, puff_rel=0.035, echo_d1=0.038, echo_g1=0.038)
+    add_chirp(1.885, 0.060, contour_tweet(u_base, 4220.0, 5920.0, 6480.0, 6080.0), 0.37, h2=0.10, h3=0.02, atk=0.18, rel=0.38, puff_rel=0.038, echo_d1=0.038, echo_g1=0.038)
+    add_chirp(2.010, 0.066, contour_drop(u_base, 5500.0, 5950.0, 3620.0, decay=2.9), 0.35, h2=0.12, h3=0.02, atk=0.15, rel=0.42, echo_d1=0.038, echo_g1=0.038)
+    f_warb3 = contour_knots(u_base, [0.0, 0.45, 1.0], [4550.0, 5150.0, 4350.0])
+    f_warb3 = f_warb3 + 250.0 * np.sin(2.0 * np.pi * 62.0 * 0.115 * u_base) * (np.maximum(0.0, np.sin(np.pi * u_base)) ** 0.6)
+    add_chirp(2.120, 0.115, f_warb3, 0.34, h2=0.10, h3=0.02, atk=0.18, rel=0.38, echo_d1=0.038, echo_g1=0.038)
+
+    # Phrase 4 (2.44 - 3.28 s): Bird 1 showcase song (intro pips, 7-note trill, dual-voice slur, resolution)
+    add_chirp(2.440, 0.048, contour_cheep(u_base, 3050.0, 5180.0, 4650.0, u_peak=0.32), 0.54, h2=0.20, h3=0.05, atk=0.18, rel=0.40, puff_rel=0.055)
+    add_chirp(2.535, 0.050, contour_cheep(u_base, 3200.0, 5420.0, 4850.0, u_peak=0.32), 0.60, h2=0.20, h3=0.05, atk=0.18, rel=0.40, puff_rel=0.055)
+    trill_amps = [0.44, 0.58, 0.68, 0.72, 0.66, 0.55, 0.40]
+    for i in range(7):
+        f_tr = contour_cheep(
+            u_base,
+            3250.0 + 35.0 * i,
+            4980.0 + 55.0 * i - 12.0 * ((i - 3) ** 2),
+            3380.0 + 25.0 * i,
+            u_peak=0.28,
+        )
+        add_chirp(2.635 + 0.043 * i, 0.030, f_tr, trill_amps[i], h2=0.20, h3=0.05, atk=0.23, rel=0.44, puff_rel=0.030)
+
+    f_slur1 = contour_knots(u_base, [0.0, 0.18, 0.62, 1.0], [4900.0, 5280.0, 2820.0, 3650.0])
+    add_chirp(3.010, 0.112, f_slur1, 0.65, h2=0.22, h3=0.06, atk=0.15, rel=0.35, puff_rel=0.040)
+    f_slur2 = contour_knots(u_base, [0.0, 0.50, 1.0], [4150.0, 4520.0, 4280.0])
+    add_chirp(3.040, 0.058, f_slur2, 0.25, h2=0.10, h3=0.0, atk=0.24, rel=0.36, echo_g1=0.020, echo_g2=0.0)
+
+    f_res = contour_drop(u_base, 4350.0, 4680.0, 2620.0, decay=2.7)
+    f_res = f_res + 65.0 * np.sin(2.0 * np.pi * 52.0 * 0.115 * u_base) * (u_base ** 0.8)
+    add_chirp(3.165, 0.115, f_res, 0.58, h2=0.22, h3=0.06, atk=0.14, rel=0.45)
+
+    # Phrase 5 (3.50 - 4.21 s): Conversational chirp exchange (Bird 2 & Bird 3)
+    add_chirp(
+        3.500, 0.078,
+        contour_cheep(u_base, 2280.0, 4320.0, 2820.0, u_peak=0.26, rough_hz=35.0, rough_rate=96.0, dur=0.078),
+        0.52, h2=0.33, h3=0.11, atk=0.14, rel=0.42, puff_rel=0.082, echo_d1=0.034, echo_g1=0.032,
+    )
+    add_chirp(
+        3.645, 0.076,
+        contour_cheep(u_base, 2420.0, 4560.0, 2960.0, u_peak=0.25, rough_hz=38.0, rough_rate=98.0, dur=0.076),
+        0.55, h2=0.33, h3=0.11, atk=0.14, rel=0.42, puff_rel=0.085, echo_d1=0.034, echo_g1=0.032,
+    )
+    add_chirp(
+        3.775, 0.074,
+        contour_cheep(u_base, 2120.0, 3680.0, 2380.0, u_peak=0.28, rough_hz=42.0, rough_rate=90.0, dur=0.074),
+        0.46, h2=0.34, h3=0.12, atk=0.15, rel=0.42, puff_rel=0.078, echo_d1=0.034, echo_g1=0.032,
+    )
+    add_chirp(3.920, 0.054, contour_cheep(u_base, 4550.0, 6280.0, 5650.0, u_peak=0.34), 0.34, h2=0.10, h3=0.02, atk=0.18, rel=0.40, puff_rel=0.032, echo_d1=0.038, echo_g1=0.038)
+    add_chirp(4.020, 0.056, contour_cheep(u_base, 4700.0, 6480.0, 5820.0, u_peak=0.34), 0.36, h2=0.10, h3=0.02, atk=0.18, rel=0.40, puff_rel=0.035, echo_d1=0.038, echo_g1=0.038)
+    add_chirp(4.120, 0.088, contour_knots(u_base, [0.0, 0.12, 0.62, 1.0], [5850.0, 6180.0, 3780.0, 4580.0]), 0.35, h2=0.12, h3=0.02, atk=0.15, rel=0.40, echo_d1=0.038, echo_g1=0.038)
+
+    # Phrase 6 (4.44 - 5.34 s): Final lively cluster (Bird 1 chirps + Bird 2 closing answer)
+    add_chirp(4.440, 0.072, contour_tweet(u_base, 2620.0, 4580.0, 5020.0, 4450.0), 0.67, h2=0.22, h3=0.06, puff_rel=0.055)
+    add_chirp(4.575, 0.060, contour_drop(u_base, 5050.0, 5480.0, 2950.0, decay=3.2), 0.61, h2=0.20, h3=0.05, atk=0.14, rel=0.42, puff_rel=0.040)
+    add_chirp(4.680, 0.062, contour_drop(u_base, 4900.0, 5320.0, 2840.0, decay=3.1), 0.57, h2=0.20, h3=0.05, atk=0.14, rel=0.42, puff_rel=0.038)
+    add_chirp(4.795, 0.032, contour_tweet(u_base, 3150.0, 4450.0, 4750.0, 4500.0), 0.50, h2=0.20, h3=0.05, atk=0.22, rel=0.42, puff_rel=0.032)
+    add_chirp(4.840, 0.032, contour_tweet(u_base, 3350.0, 4680.0, 4980.0, 4720.0), 0.58, h2=0.20, h3=0.05, atk=0.22, rel=0.42, puff_rel=0.035)
+    f_end_warb = contour_knots(u_base, [0.0, 0.42, 1.0], [3850.0, 5580.0, 4450.0])
+    f_end_warb = f_end_warb + 190.0 * np.sin(2.0 * np.pi * 58.0 * 0.082 * u_base) * (np.maximum(0.0, np.sin(np.pi * u_base)) ** 0.6)
+    add_chirp(4.888, 0.082, f_end_warb, 0.64, h2=0.21, h3=0.05, atk=0.16, rel=0.40)
+
+    add_chirp(
+        5.080, 0.086,
+        contour_cheep(u_base, 2260.0, 4260.0, 2800.0, u_peak=0.26, rough_hz=36.0, rough_rate=95.0, dur=0.086),
+        0.50, h2=0.33, h3=0.11, atk=0.14, rel=0.42, puff_rel=0.080, echo_d1=0.034, echo_g1=0.032,
+    )
+    add_chirp(
+        5.245, 0.092,
+        contour_cheep(u_base, 2180.0, 3960.0, 2620.0, u_peak=0.27, rough_hz=32.0, rough_rate=92.0, dur=0.092),
+        0.42, h2=0.31, h3=0.10, atk=0.15, rel=0.45, puff_rel=0.072, echo_d1=0.034, echo_g1=0.030, echo_d2=0.048, echo_g2=0.014,
+    )
+
+    mag = np.sqrt(np.maximum(E, 0.0))
+    db = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(np.float32)

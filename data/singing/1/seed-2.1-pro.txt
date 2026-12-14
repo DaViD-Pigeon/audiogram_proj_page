@@ -1,0 +1,295 @@
+def draw():
+    cfg = dict()
+    cfg['sr'] = 16000
+    cfg['n_fft'] = 1024
+    cfg['win'] = 400
+    cfg['hop'] = 64
+    cfg['frames'] = 1021
+    cfg['bins'] = 513
+
+    df = cfg['sr'] / cfg['n_fft']
+    grid = np.full((513, 1021), -80.0)
+    spec = np.zeros_like(grid)
+
+    time_track = np.arange(cfg['frames'], dtype=np.float64) * (cfg['hop'] / cfg['sr'])
+    bin_f = np.arange(cfg['bins'], dtype=np.float64) * df
+    bin_index = np.arange(cfg['bins'], dtype=np.float64)
+    offsets = np.arange(-8, 9, dtype=np.int64)
+
+    profiles = dict()
+    profiles['bu'] = [
+        (0.00, 320.0, 850.0, 2400.0, 0.06, 'none', 0.00, 'vowel'),
+        (0.035, 320.0, 850.0, 2400.0, 0.12, 'burst', 0.90, 'vowel'),
+        (0.07, 320.0, 850.0, 2400.0, 0.75, 'burst', 0.20, 'vowel'),
+        (0.10, 320.0, 850.0, 2400.0, 1.00, 'none', 0.00, 'vowel'),
+        (0.85, 320.0, 850.0, 2400.0, 0.92, 'none', 0.00, 'vowel'),
+        (1.00, 320.0, 850.0, 2400.0, 0.65, 'none', 0.00, 'vowel')
+    ]
+    profiles['dong'] = [
+        (0.00, 520.0, 1050.0, 2500.0, 0.08, 'none', 0.00, 'vowel'),
+        (0.035, 520.0, 1050.0, 2500.0, 0.10, 'burst', 0.90, 'vowel'),
+        (0.075, 520.0, 1050.0, 2500.0, 0.55, 'burst', 0.15, 'vowel'),
+        (0.11, 520.0, 1050.0, 2500.0, 1.00, 'none', 0.00, 'vowel'),
+        (0.66, 520.0, 1050.0, 2500.0, 0.95, 'none', 0.00, 'vowel'),
+        (0.74, 260.0, 1100.0, 2300.0, 0.65, 'none', 0.00, 'nasal'),
+        (1.00, 260.0, 1100.0, 2300.0, 0.45, 'none', 0.00, 'nasal')
+    ]
+    profiles['zen'] = [
+        (0.00, 500.0, 1500.0, 2600.0, 0.00, 'z', 0.75, 'vowel'),
+        (0.04, 500.0, 1500.0, 2600.0, 0.00, 'z', 0.80, 'vowel'),
+        (0.15, 500.0, 1500.0, 2600.0, 0.15, 'z', 0.25, 'vowel'),
+        (0.21, 500.0, 1500.0, 2600.0, 0.95, 'none', 0.00, 'vowel'),
+        (0.66, 500.0, 1500.0, 2600.0, 0.90, 'none', 0.00, 'vowel'),
+        (0.74, 260.0, 1100.0, 2300.0, 0.62, 'none', 0.00, 'nasal'),
+        (1.00, 260.0, 1100.0, 2300.0, 0.40, 'none', 0.00, 'nasal')
+    ]
+    profiles['me'] = [
+        (0.00, 260.0, 1100.0, 2300.0, 0.55, 'none', 0.00, 'nasal'),
+        (0.16, 260.0, 1100.0, 2300.0, 0.55, 'none', 0.00, 'nasal'),
+        (0.22, 500.0, 1500.0, 2600.0, 0.95, 'none', 0.00, 'vowel'),
+        (1.00, 500.0, 1500.0, 2600.0, 0.65, 'none', 0.00, 'vowel')
+    ]
+    profiles['biao'] = [
+        (0.00, 290.0, 2300.0, 3050.0, 0.06, 'none', 0.00, 'vowel'),
+        (0.035, 290.0, 2300.0, 3050.0, 0.10, 'burst', 0.90, 'vowel'),
+        (0.075, 290.0, 2300.0, 3050.0, 0.55, 'burst', 0.10, 'vowel'),
+        (0.12, 290.0, 2300.0, 3050.0, 0.95, 'none', 0.00, 'vowel'),
+        (0.27, 290.0, 2300.0, 3050.0, 0.90, 'none', 0.00, 'vowel'),
+        (0.35, 820.0, 1300.0, 2500.0, 1.00, 'none', 0.00, 'vowel'),
+        (0.68, 820.0, 1300.0, 2500.0, 0.95, 'none', 0.00, 'vowel'),
+        (0.76, 320.0, 850.0, 2400.0, 0.90, 'none', 0.00, 'vowel'),
+        (1.00, 320.0, 850.0, 2400.0, 0.60, 'none', 0.00, 'vowel')
+    ]
+    profiles['xian'] = [
+        (0.00, 290.0, 2300.0, 3050.0, 0.00, 'x', 0.80, 'vowel'),
+        (0.16, 290.0, 2300.0, 3050.0, 0.12, 'x', 0.35, 'vowel'),
+        (0.21, 290.0, 2300.0, 3050.0, 0.90, 'none', 0.00, 'vowel'),
+        (0.36, 290.0, 2300.0, 3050.0, 0.90, 'none', 0.00, 'vowel'),
+        (0.44, 820.0, 1300.0, 2500.0, 1.00, 'none', 0.00, 'vowel'),
+        (0.68, 820.0, 1300.0, 2500.0, 0.90, 'none', 0.00, 'vowel'),
+        (0.74, 260.0, 1100.0, 2300.0, 0.60, 'none', 0.00, 'nasal'),
+        (1.00, 260.0, 1100.0, 2300.0, 0.40, 'none', 0.00, 'nasal')
+    ]
+    profiles['wen'] = [
+        (0.00, 320.0, 800.0, 2300.0, 0.55, 'none', 0.00, 'vowel'),
+        (0.12, 320.0, 800.0, 2300.0, 0.55, 'none', 0.00, 'vowel'),
+        (0.18, 500.0, 1500.0, 2600.0, 0.95, 'none', 0.00, 'vowel'),
+        (0.63, 500.0, 1500.0, 2600.0, 0.90, 'none', 0.00, 'vowel'),
+        (0.70, 260.0, 1100.0, 2300.0, 0.60, 'none', 0.00, 'nasal'),
+        (1.00, 260.0, 1100.0, 2300.0, 0.40, 'none', 0.00, 'nasal')
+    ]
+    profiles['rou'] = [
+        (0.00, 420.0, 1200.0, 1700.0, 0.72, 'none', 0.00, 'vowel'),
+        (0.14, 420.0, 1200.0, 1700.0, 0.70, 'none', 0.00, 'vowel'),
+        (0.20, 520.0, 1050.0, 2500.0, 1.00, 'none', 0.00, 'vowel'),
+        (0.58, 520.0, 1050.0, 2500.0, 0.95, 'none', 0.00, 'vowel'),
+        (0.66, 320.0, 850.0, 2400.0, 0.90, 'none', 0.00, 'vowel'),
+        (1.00, 320.0, 850.0, 2400.0, 0.65, 'none', 0.00, 'vowel')
+    ]
+    profiles['de'] = [
+        (0.00, 500.0, 1500.0, 2600.0, 0.06, 'none', 0.00, 'vowel'),
+        (0.035, 500.0, 1500.0, 2600.0, 0.10, 'burst', 0.90, 'vowel'),
+        (0.075, 500.0, 1500.0, 2600.0, 0.60, 'burst', 0.10, 'vowel'),
+        (0.11, 500.0, 1500.0, 2600.0, 0.95, 'none', 0.00, 'vowel'),
+        (1.00, 500.0, 1500.0, 2600.0, 0.60, 'none', 0.00, 'vowel')
+    ]
+    profiles['wo'] = [
+        (0.00, 320.0, 800.0, 2300.0, 0.55, 'none', 0.00, 'vowel'),
+        (0.12, 320.0, 800.0, 2300.0, 0.55, 'none', 0.00, 'vowel'),
+        (0.18, 520.0, 1050.0, 2500.0, 1.00, 'none', 0.00, 'vowel'),
+        (1.00, 520.0, 1050.0, 2500.0, 0.70, 'none', 0.00, 'vowel')
+    ]
+    profiles['men'] = [
+        (0.00, 260.0, 1100.0, 2300.0, 0.55, 'none', 0.00, 'nasal'),
+        (0.16, 260.0, 1100.0, 2300.0, 0.55, 'none', 0.00, 'nasal'),
+        (0.22, 500.0, 1500.0, 2600.0, 0.95, 'none', 0.00, 'vowel'),
+        (0.66, 500.0, 1500.0, 2600.0, 0.90, 'none', 0.00, 'vowel'),
+        (0.72, 260.0, 1100.0, 2300.0, 0.60, 'none', 0.00, 'nasal'),
+        (1.00, 260.0, 1100.0, 2300.0, 0.40, 'none', 0.00, 'nasal')
+    ]
+    profiles['hai'] = [
+        (0.00, 820.0, 1300.0, 2500.0, 0.03, 'h', 0.70, 'vowel'),
+        (0.12, 820.0, 1300.0, 2500.0, 0.25, 'h', 0.20, 'vowel'),
+        (0.18, 820.0, 1300.0, 2500.0, 1.00, 'none', 0.00, 'vowel'),
+        (0.70, 820.0, 1300.0, 2500.0, 0.95, 'none', 0.00, 'vowel'),
+        (0.78, 290.0, 2300.0, 3050.0, 0.90, 'none', 0.00, 'vowel'),
+        (1.00, 290.0, 2300.0, 3050.0, 0.65, 'none', 0.00, 'vowel')
+    ]
+
+    notes = [
+        (58, 0.000, 0.220, 'bu'),
+        (60, 0.220, 0.460, 'dong'),
+        (62, 0.460, 0.780, 'zen'),
+        (63, 0.780, 0.980, 'me'),
+        (62, 0.980, 1.230, 'biao'),
+        (63, 1.230, 1.490, 'xian'),
+        (64, 1.490, 1.760, 'wen'),
+        (63, 1.760, 2.020, 'rou'),
+        (63, 2.020, 2.259, 'de'),
+        (58, 2.259, 2.650, 'wo'),
+        (58, 2.650, 3.004, 'men'),
+        (60, 3.004, 3.480, 'men'),
+        (63, 3.770, 4.080, 'hai')
+    ]
+
+    f0_track = np.zeros_like(time_track)
+    voice_track = np.zeros_like(time_track)
+    f1_track = np.zeros_like(time_track)
+    f2_track = np.zeros_like(time_track)
+    f3_track = np.zeros_like(time_track)
+    noise_amp_track = np.zeros_like(time_track)
+    noise_kind_list = ['none'] * cfg['frames']
+    mode_list = ['none'] * cfg['frames']
+
+    def midi_to_hz(m):
+        return 440.0 * np.power(2.0, (m - 69.0) / 12.0)
+
+    def get_state(pf, ut):
+        uu = np.clip(ut, 0.0, 1.0)
+        idx = 0
+        while idx < len(pf) - 1 and pf[idx + 1][0] <= uu:
+            idx = idx + 1
+        if idx >= len(pf) - 1:
+            p = pf[-1]
+            q = p
+            rr = 0.0
+        else:
+            p = pf[idx]
+            q = pf[idx + 1]
+            rr = (uu - p[0]) / (q[0] - p[0])
+        ff1 = (1.0 - rr) * p[1] + rr * q[1]
+        ff2 = (1.0 - rr) * p[2] + rr * q[2]
+        ff3 = (1.0 - rr) * p[3] + rr * q[3]
+        vv = (1.0 - rr) * p[4] + rr * q[4]
+        ng = (1.0 - rr) * p[6] + rr * q[6]
+        ntype = 'none'
+        if ng > 0.0:
+            if p[6] >= q[6]:
+                ntype = p[5]
+            else:
+                ntype = q[5]
+        md = p[7] if rr < 0.5 else q[7]
+        return ff1, ff2, ff3, vv, ntype, ng, md
+
+    for fi in range(cfg['frames']):
+        hit = -1
+        for note_idx in range(len(notes)):
+            if time_track[fi] >= notes[note_idx][1] and time_track[fi] < notes[note_idx][2]:
+                hit = note_idx
+                break
+        if hit >= 0:
+            pitch, on, off, kind = notes[hit]
+            ut = (time_track[fi] - on) / (off - on)
+            ff1, ff2, ff3, vv, ntype, ng, md = get_state(profiles[kind], ut)
+
+            target_f = midi_to_hz(pitch)
+            if ut < 0.02 and hit > 0 and notes[hit - 1][2] == on:
+                pr = ut / 0.02
+                pr = pr * pr * (3.0 - 2.0 * pr)
+                prev_f = midi_to_hz(notes[hit - 1][0])
+                target_f = prev_f * np.power(target_f / prev_f, pr)
+
+            vib_ramp = np.clip((time_track[fi] - on - 0.07) / 0.12, 0.0, 1.0)
+            vib = 0.13 * vib_ramp * np.sin(2.0 * np.pi * 5.6 * time_track[fi])
+            f0v = target_f * np.power(2.0, vib / 12.0)
+
+            attack = np.clip((time_track[fi] - on) / 0.012, 0.0, 1.0)
+            release = np.clip((off - time_track[fi]) / 0.020, 0.0, 1.0)
+            vv = vv * attack * release
+            ng = ng * attack * release
+
+            f0_track[fi] = f0v
+            voice_track[fi] = vv
+            f1_track[fi] = ff1
+            f2_track[fi] = ff2
+            f3_track[fi] = ff3
+            noise_amp_track[fi] = ng
+            noise_kind_list[fi] = ntype
+            mode_list[fi] = md
+
+    def dir_ratio(x):
+        return np.sinc(cfg['win'] * x) / np.sinc(x)
+
+    for fi in range(cfg['frames']):
+        vv = voice_track[fi]
+        if vv > 0.004:
+            f0v = f0_track[fi]
+            nh = int(np.floor(7800.0 / f0v))
+            if nh > 46:
+                nh = 46
+            if nh < 1:
+                nh = 1
+            for h in range(1, nh + 1):
+                fr = h * f0v
+                source = 0.28 * vv * np.power(float(h), -0.78)
+
+                if mode_list[fi] == 'nasal':
+                    base = 0.95
+                    g1, b1 = 0.90, 110.0
+                    g2, b2 = 0.55, 160.0
+                    g3, b3 = 0.30, 260.0
+                    damp = np.exp(-fr / 2600.0)
+                else:
+                    base = 1.00
+                    g1, b1 = 1.25, 90.0
+                    g2, b2 = 1.00, 115.0
+                    g3, b3 = 0.65, 190.0
+                    damp = np.exp(-fr / 5200.0)
+
+                reson = (
+                    base
+                    + g1 * b1 * b1 / ((fr - f1_track[fi]) ** 2 + b1 * b1)
+                    + g2 * b2 * b2 / ((fr - f2_track[fi]) ** 2 + b2 * b2)
+                    + g3 * b3 * b3 / ((fr - f3_track[fi]) ** 2 + b3 * b3)
+                )
+                amp = source * reson * damp
+
+                center = int(np.rint(fr / df))
+                kb = center + offsets
+                good = np.logical_and(kb >= 0, kb < cfg['bins'])
+                kv = kb[good]
+                xx = (fr - kv * df) / cfg['sr']
+                d0 = dir_ratio(xx)
+                dm = dir_ratio(xx - 1.0 / cfg['win'])
+                dp = dir_ratio(xx + 1.0 / cfg['win'])
+                kernel = np.abs(d0 - 0.5 * dm - 0.5 * dp)
+                kernel = kernel * (kernel > 0.008)
+                spec[kv, fi] = spec[kv, fi] + 100.0 * amp * kernel
+
+    noise_level = dict()
+    noise_level['burst'] = 0.075
+    noise_level['z'] = 0.060
+    noise_level['x'] = 0.065
+    noise_level['h'] = 0.050
+
+    for fi in range(cfg['frames']):
+        ng = noise_amp_track[fi]
+        kind = noise_kind_list[fi]
+        if ng > 0.005 and kind != 'none':
+            level = noise_level.get(kind, 0.0)
+            if level > 0.0:
+                if kind == 'burst':
+                    shape = np.exp(-0.5 * ((bin_f - 2200.0) / 1250.0) ** 2)
+                    shape = shape * (0.5 + 0.5 * np.tanh((bin_f - 300.0) / 180.0))
+                elif kind == 'z':
+                    shape = np.exp(-0.5 * ((bin_f - 5600.0) / 1700.0) ** 2)
+                    shape = shape * (0.5 + 0.5 * np.tanh((bin_f - 3000.0) / 500.0))
+                elif kind == 'x':
+                    shape = np.exp(-0.5 * ((bin_f - 6600.0) / 1500.0) ** 2)
+                    shape = shape * (0.5 + 0.5 * np.tanh((bin_f - 3600.0) / 450.0))
+                else:
+                    shape = np.exp(-0.5 * ((bin_f - 3800.0) / 2300.0) ** 2)
+                    shape = shape * (0.5 + 0.5 * np.tanh((bin_f - 900.0) / 350.0))
+                shape = np.clip(shape, 0.0, 1.0)
+                ripple = 0.55 + 0.45 * np.sin(
+                    2.3 * bin_index + 0.75 * np.sin(0.9 * bin_index) + 0.21 * fi
+                )
+                spec[:, fi] = spec[:, fi] + 100.0 * level * ng * shape * ripple
+
+    spec[:, 0] = 0.0
+    spec[:, -1] = 0.0
+
+    active = spec > 0.01
+    grid[active] = 20.0 * np.log10(spec[active] / 100.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

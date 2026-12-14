@@ -1,0 +1,156 @@
+def draw():
+    fk = np.arange(513) * 15.625
+    kk = np.arange(513).astype(np.float64)
+
+    def mk(cl, bu, blo, bhi, nz, nlo, nhi, nl, sh, tot, vs, vow, f0, nas, lvl, gap, ramp):
+        d = dict()
+        d["cl"] = cl
+        d["bu"] = bu
+        d["blo"] = blo
+        d["bhi"] = bhi
+        d["nz"] = nz
+        d["nlo"] = nlo
+        d["nhi"] = nhi
+        d["nl"] = nl
+        d["sh"] = sh
+        d["tot"] = tot
+        d["vs"] = vs
+        d["vow"] = vow
+        d["f0"] = f0
+        d["nas"] = nas
+        d["lvl"] = lvl
+        d["gap"] = gap
+        d["ramp"] = ramp
+        return d
+
+    specs = []
+    # ta1
+    specs.append(mk(6, 1, 3000, 8000, 6, 2500, 8000, 0.02, 0, 52, 14,
+                    [(0, 800, 1300, 2700), (1, 750, 1250, 2700)],
+                    [(0, 270), (1, 265)], 0, 0.12, 0, 4))
+    # de0
+    specs.append(mk(4, 1, 2000, 6000, 2, 1500, 6000, 0.008, 0, 30, 8,
+                    [(0, 500, 1500, 2500)],
+                    [(0, 230), (1, 205)], 0, 0.07, 0, 3))
+    # xing4
+    specs.append(mk(0, 0, 0, 0, 22, 3500, 7800, 0.035, 0, 60, 20,
+                    [(0, 300, 2200, 3000), (0.7, 320, 2100, 2900), (1, 330, 2000, 2800)],
+                    [(0, 290), (1, 185)], 12, 0.11, 0, 4))
+    # ge2
+    specs.append(mk(4, 1, 1200, 3500, 2, 1000, 3500, 0.01, 0, 50, 8,
+                    [(0, 500, 1400, 2500), (1, 450, 1300, 2500)],
+                    [(0, 190), (0.3, 185), (1, 245)], 0, 0.1, 18, 3))
+    # he2
+    specs.append(mk(0, 0, 0, 0, 12, 0, 0, 0.03, 1, 50, 10,
+                    [(0, 500, 1400, 2500), (1, 450, 1300, 2500)],
+                    [(0, 195), (0.3, 190), (1, 245)], 0, 0.1, 0, 4))
+    # wo3
+    specs.append(mk(0, 0, 0, 0, 0, 0, 0, 0.0, 0, 56, 0,
+                    [(0, 300, 700, 2400), (0.35, 500, 900, 2500), (1, 450, 850, 2500)],
+                    [(0, 200), (0.5, 155), (1, 170)], 0, 0.1, 0, 8))
+    # de0
+    specs.append(mk(4, 1, 2000, 6000, 2, 1500, 6000, 0.008, 0, 28, 8,
+                    [(0, 500, 1500, 2500)],
+                    [(0, 190), (1, 170)], 0, 0.06, 0, 3))
+    # wan2
+    specs.append(mk(0, 0, 0, 0, 0, 0, 0, 0.0, 0, 58, 0,
+                    [(0, 300, 700, 2400), (0.3, 700, 1300, 2600), (1, 600, 1400, 2500)],
+                    [(0, 180), (1, 245)], 12, 0.11, 0, 8))
+    # quan2
+    specs.append(mk(5, 1, 3500, 8000, 17, 3500, 7800, 0.03, 0, 66, 22,
+                    [(0, 300, 2000, 2400), (0.5, 600, 1800, 2600), (1, 500, 1700, 2500)],
+                    [(0, 195), (1, 255)], 12, 0.1, 0, 4))
+    # xiang1
+    specs.append(mk(0, 0, 0, 0, 20, 3500, 7800, 0.035, 0, 72, 18,
+                    [(0, 300, 2200, 3000), (0.45, 750, 1350, 2600), (1, 700, 1200, 2600)],
+                    [(0, 265), (1, 245)], 12, 0.11, 0, 4))
+    # fan3
+    specs.append(mk(0, 0, 0, 0, 14, 1500, 8000, 0.015, 0, 84, 12,
+                    [(0, 700, 1300, 2700), (1, 650, 1400, 2600)],
+                    [(0, 190), (0.45, 150), (1, 180)], 14, 0.1, 0, 4))
+
+    cur = 30
+    starts = []
+    for sp in specs:
+        starts.append(cur)
+        cur += sp["tot"] + sp["gap"]
+    T = cur + 30
+    total_voiced_end = float(cur)
+
+    M = np.zeros((513, T))
+
+    def env(f, F):
+        g = 1.0 / (1.0 + ((f - F[0]) / 90.0) ** 2)
+        g = g + 0.5 / (1.0 + ((f - F[1]) / 130.0) ** 2)
+        g = g + 0.3 / (1.0 + ((f - F[2]) / 200.0) ** 2)
+        g = g + 0.12 / (1.0 + ((f - 3600.0) / 300.0) ** 2)
+        g = g + 0.06 / (1.0 + ((f - 4600.0) / 400.0) ** 2)
+        g = g + 0.03 * np.exp(-f / 3000.0)
+        return g
+
+    def band(lo, hi):
+        a = 1.0 / (1.0 + np.exp(-(fk - lo) / 250.0))
+        b = 1.0 / (1.0 + np.exp((fk - hi) / 250.0))
+        return a * b
+
+    for si in range(len(specs)):
+        sp = specs[si]
+        s = starts[si]
+        tot = sp["tot"]
+        cl = sp["cl"]
+        bu = sp["bu"]
+        nz = sp["nz"]
+        vs = sp["vs"]
+        nas = sp["nas"]
+        ve = tot - nas
+        vow = sp["vow"]
+        vf = [p[0] for p in vow]
+        v1 = [p[1] for p in vow]
+        v2 = [p[2] for p in vow]
+        v3 = [p[3] for p in vow]
+        fx = [p[0] for p in sp["f0"]]
+        fy = [p[1] for p in sp["f0"]]
+        cd = cl + 2 * bu + nz
+        onsetF = (vow[0][1], vow[0][2], vow[0][3])
+        for j in range(tot):
+            g = s + j
+            col = np.zeros(513)
+            if j < cd:
+                if bu == 1 and j >= cl and j < cl + 2:
+                    col = col + band(sp["blo"], sp["bhi"]) * 0.05
+                elif j >= cl + 2 * bu:
+                    i = j - cl - 2 * bu
+                    e = min(i + 1, nz - i) / 3.0
+                    e = min(1.0, max(0.0, e))
+                    if sp["sh"] == 1:
+                        col = col + sp["nl"] * e * env(fk, onsetF) * band(300.0, 6500.0)
+                    else:
+                        col = col + band(sp["nlo"], sp["nhi"]) * sp["nl"] * e
+                        col = col + 0.004 * e * band(1500.0, 8000.0)
+            if j >= vs:
+                if j < ve:
+                    fr = (j - vs) / max(1.0, float(ve - vs - 1))
+                    F = (np.interp(fr, vf, v1), np.interp(fr, vf, v2), np.interp(fr, vf, v3))
+                    wn = 0.0
+                else:
+                    fr = 1.0
+                    wn = min(1.0, (j - ve + 1) / 3.0)
+                    F1 = (np.interp(1.0, vf, v1), np.interp(1.0, vf, v2), np.interp(1.0, vf, v3))
+                    F = (F1[0] * (1 - wn) + 260.0 * wn, F1[1] * (1 - wn) + 1300.0 * wn, F1[2] * (1 - wn) + 2300.0 * wn)
+                ain = min(1.0, (j - vs + 1) / float(sp["ramp"]))
+                aout = min(1.0, (tot - j) / 6.0)
+                amp = sp["lvl"] * ain * aout * (1.0 - 0.45 * wn)
+                u = (j - vs) / max(1.0, float(tot - vs - 1))
+                decl = 1.0 - 0.14 * (g / total_voiced_end)
+                f0 = np.interp(u, fx, fy) * decl
+                nh = int(5500.0 / f0)
+                hf = np.arange(1, nh + 1) * f0
+                ha = amp * env(hf, F) * (1.0 / (1.0 + (hf / 4500.0) ** 2))
+                c = hf / 15.625
+                col = col + np.sum(ha[:, None] * np.exp(-((kk[None, :] - c[:, None]) / 2.8) ** 2), axis=0)
+            M[:, g] = M[:, g] + col
+
+    db = 20.0 * np.log10(np.maximum(M, 1e-4) / 1.0)
+    grid = np.full((513, T), -80.0)
+    grid = np.clip(db, -80.0, 0.0)
+    return grid

@@ -1,0 +1,291 @@
+```python
+def draw():
+    F = 513
+    T = 1451
+    power = np.zeros((F, T), dtype=np.float64)
+    bins = np.arange(F, dtype=np.float64)[:, None]
+    sigma0 = 2.15
+
+    def interp_contour(u, f_pts, shape_pow=1.0):
+        uw = u**shape_pow
+        n_seg = len(f_pts) - 1
+        if n_seg == 0:
+            return np.full_like(u, float(f_pts[0]))
+        pos = np.clip(uw * n_seg, 0.0, float(n_seg) - 1e-9)
+        idx = np.floor(pos).astype(np.int64)
+        frac = pos - idx
+        s = 0.5 - 0.5 * np.cos(np.pi * frac)
+        f_arr = np.asarray(f_pts, dtype=np.float64)
+        return f_arr[idx] * (1.0 - s) + f_arr[idx + 1] * s
+
+    def add_chirp(
+        t0,
+        t1,
+        f_pts,
+        amp_db=-2.5,
+        shape_pow=1.0,
+        vib_hz=0.0,
+        vib_depth=0.0,
+        hook_hz=0.0,
+        h2_rel=0.14,
+        h3_rel=0.035,
+        att_frac=0.18,
+        dec_frac=0.25,
+    ):
+        t0 = max(0, int(t0))
+        t1 = min(T, int(t1))
+        n = t1 - t0
+        if n < 3:
+            return
+        u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+        t_sec = np.arange(n, dtype=np.float64) * 0.004
+
+        f0 = interp_contour(u, f_pts, shape_pow=shape_pow)
+        if hook_hz != 0.0:
+            f0 = f0 + hook_hz * np.exp(-u * 11.0)
+        if vib_hz > 0.0 and vib_depth != 0.0:
+            f0 = f0 + vib_depth * np.sin(2.0 * np.pi * vib_hz * t_sec) * np.sin(
+                np.pi * u
+            )
+
+        env = np.ones(n, dtype=np.float64)
+        n_att = max(2, int(round(n * att_frac)))
+        n_dec = max(2, int(round(n * dec_frac)))
+        if n_att + n_dec > n:
+            n_att = max(1, n // 2)
+            n_dec = n - n_att
+        env[:n_att] = 0.5 - 0.5 * np.cos(
+            np.pi * np.linspace(0.0, 1.0, n_att, dtype=np.float64)
+        )
+        env[-n_dec:] = 0.5 + 0.5 * np.cos(
+            np.pi * np.linspace(0.0, 1.0, n_dec, dtype=np.float64)
+        )
+
+        f_norm = (f0 - np.min(f0)) / (np.ptp(f0) + 100.0)
+        env = env * (0.78 + 0.22 * np.sin(np.pi * u)) * (0.88 + 0.12 * f_norm)
+
+        peak_mag = 100.0 * (10.0 ** (amp_db / 20.0))
+
+        for mult, rel in ((1.0, 1.0), (2.0, h2_rel), (3.0, h3_rel)):
+            if rel <= 0.0:
+                continue
+            k_traj = f0 * mult * 0.064
+            if np.min(k_traj) >= 506.0:
+                continue
+            dk = np.gradient(k_traj)
+            ddk = np.gradient(dk)
+            sigma = np.sqrt(
+                sigma0**2 + (1.33 * dk) ** 2 + 0.5 * (1.77 * ddk) ** 2
+            )
+            scale = np.sqrt(sigma0 / sigma)
+            nyq_mask = np.clip((506.0 - k_traj) / 24.0, 0.0, 1.0)
+            amp_t = (peak_mag * rel) * env * scale * nyq_mask
+            diff = (bins - k_traj[None, :]) / sigma[None, :]
+            spec = amp_t[None, :] * np.exp(-0.5 * (diff**2))
+            power[:, t0:t1] += spec**2
+
+    # Phrase 1: Foreground Bird 1 (Finch / Sparrow-like lively chirps & warble)
+    add_chirp(
+        70, 92, [2950, 4850, 4350], amp_db=-2.2, shape_pow=0.72, hook_hz=-220.0
+    )
+    add_chirp(
+        102, 126, [3150, 5250, 4600], amp_db=-1.4, shape_pow=0.68, hook_hz=-180.0
+    )
+    add_chirp(
+        138,
+        178,
+        [4950, 3150, 4650, 3450],
+        amp_db=-1.8,
+        shape_pow=0.95,
+        vib_hz=48.0,
+        vib_depth=85.0,
+    )
+    add_chirp(188, 206, [3550, 5400, 4900], amp_db=-2.5, shape_pow=0.70)
+    add_chirp(213, 233, [3750, 5680, 5100], amp_db=-1.9, shape_pow=0.70)
+    add_chirp(240, 264, [3500, 5300, 3850], amp_db=-2.3, shape_pow=0.78)
+
+    # Phrase 2: Bird 2 responds (Higher Warbler / Wren sweet whistles & rapid trill)
+    add_chirp(
+        296,
+        319,
+        [3750, 6100, 5850],
+        amp_db=-3.2,
+        shape_pow=0.65,
+        hook_hz=-150.0,
+        h2_rel=0.10,
+    )
+    add_chirp(
+        326,
+        350,
+        [3950, 6450, 6150],
+        amp_db=-2.6,
+        shape_pow=0.65,
+        hook_hz=-150.0,
+        h2_rel=0.10,
+    )
+    for m in range(7):
+        tm = 358 + m * 8
+        add_chirp(
+            tm,
+            tm + 8,
+            [5600 + 40 * m, 4050 + 30 * m],
+            amp_db=-3.0 + 0.15 * m,
+            shape_pow=0.85,
+            h2_rel=0.10,
+            att_frac=0.25,
+            dec_frac=0.30,
+        )
+    add_chirp(
+        424, 456, [5800, 3400, 4850], amp_db=-2.8, shape_pow=0.82, h2_rel=0.12
+    )
+
+    # Phrase 3: Bird 3 (Cardinal / Robin-like sweeping whistles) + Bird 1 reply
+    add_chirp(
+        498,
+        536,
+        [3450, 4650, 2350],
+        amp_db=-1.8,
+        shape_pow=0.85,
+        h2_rel=0.18,
+        h3_rel=0.05,
+    )
+    add_chirp(
+        546,
+        586,
+        [4850, 2250, 2150],
+        amp_db=-1.5,
+        shape_pow=0.74,
+        hook_hz=260.0,
+        h2_rel=0.18,
+        h3_rel=0.05,
+    )
+    add_chirp(
+        596,
+        636,
+        [2550, 5350, 2750],
+        amp_db=-2.0,
+        shape_pow=0.90,
+        h2_rel=0.16,
+        h3_rel=0.04,
+    )
+    add_chirp(
+        650, 670, [3300, 5150, 4700], amp_db=-2.6, shape_pow=0.70, hook_hz=-180.0
+    )
+    add_chirp(677, 702, [4950, 3150, 4450], amp_db=-2.4, shape_pow=0.82)
+
+    # Phrase 4: Lively multi-bird call-and-response chorus
+    add_chirp(
+        738, 758, [3000, 4950, 4600], amp_db=-2.2, shape_pow=0.68, hook_hz=-200.0
+    )
+    add_chirp(
+        764, 785, [3200, 5300, 4850], amp_db=-1.7, shape_pow=0.68, hook_hz=-200.0
+    )
+    add_chirp(
+        780, 810, [4850, 6650, 5500], amp_db=-5.5, shape_pow=0.75, h2_rel=0.08
+    )
+    add_chirp(
+        818,
+        866,
+        [5050, 3300, 4850, 3150, 4550],
+        amp_db=-1.6,
+        shape_pow=0.95,
+        vib_hz=52.0,
+        vib_depth=70.0,
+    )
+    for m in range(6):
+        tm = 875 + m * 9
+        add_chirp(
+            tm,
+            tm + 8,
+            [4200, 5950, 4700],
+            amp_db=-2.8,
+            shape_pow=0.75,
+            h2_rel=0.11,
+            att_frac=0.25,
+            dec_frac=0.28,
+        )
+    add_chirp(938, 962, [3550, 5550, 4800], amp_db=-2.1, shape_pow=0.72)
+    add_chirp(968, 992, [5250, 3350, 3900], amp_db=-2.5, shape_pow=0.80)
+
+    # Phrase 5: Expressive Songbird Motif (with two-voice syrinx biphony & flutter)
+    add_chirp(
+        1024,
+        1050,
+        [2850, 4850, 3950],
+        amp_db=-1.8,
+        shape_pow=0.74,
+        hook_hz=-210.0,
+    )
+    add_chirp(
+        1030, 1046, [3450, 3720, 3580], amp_db=-10.5, shape_pow=1.0, h2_rel=0.08
+    )
+    add_chirp(
+        1057,
+        1084,
+        [3100, 5350, 4200],
+        amp_db=-1.5,
+        shape_pow=0.72,
+        hook_hz=-190.0,
+    )
+    add_chirp(
+        1094,
+        1132,
+        [5450, 2650, 2950],
+        amp_db=-1.9,
+        shape_pow=0.76,
+        vib_hz=58.0,
+        vib_depth=90.0,
+        h2_rel=0.16,
+    )
+    add_chirp(1140, 1159, [3300, 4980, 4700], amp_db=-2.6, shape_pow=0.68)
+    add_chirp(1165, 1185, [3500, 5380, 5050], amp_db=-2.1, shape_pow=0.68)
+    add_chirp(1191, 1215, [3700, 5950, 5150], amp_db=-1.7, shape_pow=0.70)
+
+    # Phrase 6: Closing foreground call & distant bird response
+    add_chirp(
+        1240,
+        1264,
+        [3150, 5150, 4500],
+        amp_db=-2.2,
+        shape_pow=0.72,
+        hook_hz=-180.0,
+    )
+    add_chirp(
+        1272,
+        1308,
+        [4850, 3200, 4650, 3550],
+        amp_db=-2.0,
+        shape_pow=0.90,
+        vib_hz=45.0,
+        vib_depth=65.0,
+    )
+    add_chirp(
+        1320,
+        1342,
+        [3900, 5750, 5100],
+        amp_db=-7.5,
+        shape_pow=0.70,
+        hook_hz=-140.0,
+        h2_rel=0.10,
+    )
+    add_chirp(
+        1348,
+        1372,
+        [4100, 6050, 5300],
+        amp_db=-8.5,
+        shape_pow=0.70,
+        hook_hz=-140.0,
+        h2_rel=0.10,
+    )
+
+    # Subtle natural woodland reflections (44 ms and 92 ms delayed copies)
+    echo1 = np.zeros_like(power)
+    echo2 = np.zeros_like(power)
+    echo1[:, 11:] = power[:, :-11] * 0.008
+    echo2[:, 23:] = power[:, :-23] * 0.0015
+    power = power + echo1 + echo2
+
+    mag = np.sqrt(power)
+    db = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    return np.clip(db, -80.0, 0.0).astype(np.float32)
+```

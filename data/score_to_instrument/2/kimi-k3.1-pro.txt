@@ -1,0 +1,129 @@
+def draw():
+    grid = np.full((513, 1375), -80.0)
+    mag = np.zeros((513, 1375), dtype=np.float64)
+    times = np.arange(1375, dtype=np.float64) * 0.004
+    bins = np.arange(513, dtype=np.float64)
+    freqs = bins * 15.625
+
+    score = [
+        (71, 0.025, 0.177),
+        (72, 0.176, 0.315),
+        (74, 0.379, 0.571),
+        (71, 0.634, 0.930),
+        (69, 0.983, 1.825),
+        (67, 1.865, 1.975),
+        (71, 1.987, 2.167),
+        (69, 2.173, 3.067),
+        (67, 3.125, 3.241),
+        (71, 3.275, 3.420),
+        (69, 3.426, 3.815),
+        (74, 4.373, 4.623),
+        (74, 4.663, 4.936),
+        (76, 4.976, 5.098),
+        (78, 5.104, 5.238),
+        (79, 5.238, 5.469)
+    ]
+
+    noise_color = (
+        (1.0 - np.exp(-(freqs / 170.0) ** 2))
+        * (0.22 + 0.78 * np.exp(-((freqs - 1750.0) / 2350.0) ** 2))
+        * np.exp(-freqs / 9500.0)
+    )
+
+    for note_index, item in enumerate(score):
+        pitch, onset, offset = item
+        duration = offset - onset
+        f0 = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+
+        start = int(np.floor(onset / 0.004))
+        stop = int(np.ceil(offset / 0.004)) + 1
+        start = int(np.clip(start, 0, 1375))
+        stop = int(np.clip(stop, start, 1375))
+        if stop <= start:
+            continue
+
+        local_t = times[start:stop] - onset
+        u = local_t / duration
+        valid = np.where(
+            np.logical_and(local_t >= 0.0, local_t <= duration),
+            1.0,
+            0.0
+        )
+
+        attack = min(0.030, duration * 0.20)
+        release = min(0.052, duration * 0.25)
+        a = np.clip(local_t / attack, 0.0, 1.0)
+        r = np.clip((duration - local_t) / release, 0.0, 1.0)
+        attack_shape = 0.5 - 0.5 * np.cos(np.pi * a)
+        release_shape = 0.5 - 0.5 * np.cos(np.pi * r)
+        envelope = attack_shape * release_shape
+        envelope *= (
+            0.94
+            + 0.075 * np.sin(np.pi * np.clip(u, 0.0, 1.0))
+            - 0.035 * np.clip(u, 0.0, 1.0)
+        )
+
+        vib_delay = min(0.095, duration * 0.32)
+        vib_env = np.clip((local_t - vib_delay) / 0.105, 0.0, 1.0)
+        vib_env = vib_env * vib_env * (3.0 - 2.0 * vib_env)
+        depth = 0.0022 + 0.0014 * np.clip((duration - 0.14) / 0.65, 0.0, 1.0)
+        phase = 0.71 * note_index
+        vib_rate = 5.05 + 0.13 * (note_index % 3)
+        vibrato = depth * vib_env * np.sin(
+            2.0 * np.pi * vib_rate * local_t + phase
+        )
+        drift = 0.00045 * np.sin(2.0 * np.pi * 0.73 * local_t + phase * 0.4)
+        instantaneous_f0 = f0 * (1.0 + vibrato + drift)
+
+        level = 30.0 * (0.965 + 0.055 * np.sin(note_index * 1.73))
+        block = mag[:, start:stop]
+
+        max_harmonic = int(np.floor(7850.0 / f0))
+        max_harmonic = min(max_harmonic, 24)
+        for harmonic in range(1, max_harmonic + 1):
+            nominal_hf = harmonic * f0
+            weight = harmonic ** -0.82
+            weight *= (
+                0.85
+                + 0.42 * np.exp(-((nominal_hf - 1000.0) / 650.0) ** 2)
+                + 0.22 * np.exp(-((nominal_hf - 2400.0) / 1000.0) ** 2)
+            )
+            weight *= np.exp(-(nominal_hf / 7900.0) ** 4)
+            weight *= 1.0 + 0.055 * np.cos(harmonic * 1.9 + note_index * 0.31)
+
+            centers = harmonic * instantaneous_f0 / 15.625
+            distance = bins[:, None] - centers[None, :]
+            response = (
+                np.sinc(distance)
+                + 0.5 * np.sinc(distance - 1.0)
+                + 0.5 * np.sinc(distance + 1.0)
+            )
+            response = np.abs(response)
+            response = np.where(np.abs(distance) < 6.0, response, 0.0)
+
+            brightness = 1.0 + 0.045 * np.sin(
+                2.0 * np.pi * 1.15 * local_t + harmonic * 0.43
+            )
+            amplitude = level * weight * envelope * brightness
+            block += response * amplitude[None, :]
+
+        texture = 0.70 + 0.30 * np.sin(
+            0.037 * freqs[:, None]
+            + 2.1 * local_t[None, :]
+            + note_index * 0.83
+        ) ** 2
+        breath_level = (
+            0.13 * envelope[None, :]
+            + 0.34 * np.exp(-np.maximum(local_t, 0.0)[None, :] / 0.024)
+        )
+        block += (
+            noise_color[:, None]
+            * texture
+            * breath_level
+            * valid[None, :]
+        )
+        mag[:, start:stop] = block
+
+    grid = 20.0 * np.log10(np.maximum(mag, 0.01) / 100.0)
+    grid = np.clip(grid, -80.0, 0.0)
+    return grid

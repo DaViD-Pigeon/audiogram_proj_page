@@ -1,0 +1,124 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+    magnitudes = np.zeros_like(grid)
+
+    sample_rate = 16000.0
+    n_fft = 1024
+    window_length = 400
+    hop_length = 64
+    frame_count = 1451
+
+    frequencies = np.arange(513) * (sample_rate / n_fft)
+    times = np.arange(frame_count) * (hop_length / sample_rate)
+
+    window_seconds = window_length / sample_rate
+    attack_time = 0.32 * window_seconds
+    minimum_bandwidth = 2.0 / window_seconds
+
+    profiles = dict()
+    high_bird = dict()
+    high_bird["name"] = "high_bird"
+    high_bird["harmonics"] = ((1.0, 1.0),)
+    profiles[1] = high_bird
+
+    low_bird = dict()
+    low_bird["name"] = "low_bird"
+    low_bird["harmonics"] = ((1.0, 1.0), (2.0, 0.16))
+    profiles[2] = low_bird
+
+    phrases = [
+        (0.28, 1, 2, 0.110, 0.060, 3600.0, 4300.0, 0.68, 90.0),
+        (0.62, 2, 3, 0.100, 0.070, 2500.0, 3200.0, 0.66, 120.0),
+        (0.98, 1, 2, 0.100, 0.055, 4000.0, 4600.0, 0.62, 80.0),
+        (1.28, 2, 2, 0.120, 0.080, 2300.0, 3000.0, 0.60, 130.0),
+        (1.60, 1, 4, 0.075, 0.050, 3700.0, 4400.0, 0.64, 90.0),
+        (1.98, 2, 3, 0.095, 0.065, 2700.0, 3300.0, 0.60, 115.0),
+        (2.36, 1, 2, 0.110, 0.060, 4200.0, 4750.0, 0.58, 75.0),
+        (2.66, 2, 4, 0.080, 0.055, 2200.0, 2900.0, 0.66, 125.0),
+        (3.08, 1, 3, 0.090, 0.055, 3500.0, 4200.0, 0.62, 95.0),
+        (3.45, 2, 2, 0.130, 0.080, 2600.0, 3100.0, 0.55, 135.0),
+        (3.80, 1, 5, 0.070, 0.045, 3900.0, 4550.0, 0.62, 85.0),
+        (4.26, 2, 3, 0.095, 0.060, 2400.0, 3200.0, 0.60, 120.0),
+        (4.64, 1, 2, 0.100, 0.055, 4100.0, 4700.0, 0.56, 80.0),
+        (4.94, 2, 3, 0.090, 0.055, 2800.0, 3400.0, 0.60, 110.0),
+        (5.30, 1, 2, 0.110, 0.060, 3700.0, 4400.0, 0.64, 90.0)
+    ]
+
+    def add_syllable(magnitudes, f_bins, t_bins, start_time, duration,
+                     f_start, f_end, peak_amplitude, width_hz,
+                     harmonics, chirp_index):
+        x = (t_bins - start_time) / duration
+        inside = np.logical_and(x >= 0.0, x <= 1.0)
+
+        attack_x = attack_time / duration
+        attack = np.power(np.maximum(x / attack_x, 0.0), 1.3)
+        release = np.power(
+            np.maximum((1.0 - x) / (1.0 - attack_x), 0.0),
+            2.0
+        )
+        envelope = np.where(x < attack_x, attack, release)
+        envelope = np.where(inside, envelope, 0.0)
+
+        phase_x = np.clip(x, 0.0, 1.0)
+        rise = 0.5 - 0.5 * np.cos(np.pi * phase_x)
+        track = f_start + (f_end - f_start) * rise
+        track = track + (
+            22.0
+            * np.sin(
+                2.0 * np.pi * (2.0 + 0.12 * chirp_index) * x
+                + float(chirp_index)
+            )
+            * np.sin(np.pi * phase_x)
+        )
+
+        effective_width = np.maximum(width_hz, minimum_bandwidth)
+
+        for harmonic in harmonics:
+            multiplier, level = harmonic
+            harmonic_track = track * multiplier
+            harmonic_width = effective_width * (
+                1.0 + 0.20 * (multiplier - 1.0)
+            )
+            distance = (
+                f_bins[:, np.newaxis]
+                - harmonic_track[np.newaxis, :]
+            )
+            gaussian = np.exp(
+                -0.5 * (distance / harmonic_width) ** 2
+            )
+            magnitudes += (
+                peak_amplitude
+                * level
+                * envelope[np.newaxis, :]
+                * gaussian
+            )
+
+    for phrase in phrases:
+        (start, bird_id, syllable_count, period, duration,
+         f0, f1, peak, width) = phrase
+        harmonics = profiles[bird_id]["harmonics"]
+
+        for j in range(syllable_count):
+            syllable_start = start + float(j) * period
+            tune = 40.0 * np.sin(1.45 * float(j) + 0.37 * start)
+            add_syllable(
+                magnitudes,
+                frequencies,
+                times,
+                syllable_start,
+                duration,
+                f0 + tune,
+                f1 - 0.5 * tune,
+                peak,
+                width,
+                harmonics,
+                j
+            )
+
+    active = magnitudes > 1.0e-7
+    safe_magnitudes = np.where(active, magnitudes, 1.0)
+    decibels = 20.0 * np.log10(safe_magnitudes / 100.0)
+    grid[:] = np.where(active, decibels, -80.0)
+    grid[:] = np.clip(grid, -80.0, 0.0)
+
+    return grid

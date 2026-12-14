@@ -1,0 +1,120 @@
+def draw():
+    T = 420
+    grid = np.full((513, T), -80.0)
+    work = np.zeros_like(grid)
+    settings = dict()
+    settings["T"] = T
+    settings["bin_hz"] = 16000.0 / 1024.0
+    settings["floor_mag"] = 0.01
+    settings["max_mag"] = 79.5
+    settings["db_floor"] = -80.0
+    settings["db_ceil"] = 0.0
+    bin_hz = settings["bin_hz"]
+    frames = np.arange(T, dtype=np.float64)
+    bidx = np.arange(513, dtype=np.float64)
+    freqs = bidx * bin_hz
+
+    def curve(knots, values):
+        return np.interp(frames, np.array(knots, dtype=np.float64), np.array(values, dtype=np.float64))
+
+    f0 = curve([0, 27, 34, 48, 62, 78, 90, 100, 112, 128, 146, 160, 176, 190, 210, 222, 238, 252, 270, 288, 304, 318, 332, 419],
+               [112, 112, 126, 141, 138, 124, 112, 109, 111, 107, 106, 112, 107, 100, 100, 116, 136, 145, 139, 124, 110, 100, 96, 96])
+    f0 = f0 * (1.0 + 0.0045 * np.sin(2.0 * np.pi * frames / 43.0 + 0.3) + 0.0025 * np.sin(2.0 * np.pi * frames / 17.0))
+
+    voice_amp = curve([0, 27, 31, 39, 50, 62, 74, 82, 88, 96, 100, 112, 126, 132, 145, 151, 160, 174, 180, 186, 198, 210, 218, 228, 240, 258, 276, 292, 302, 312, 330, 419],
+                      [0, 0, 2.5, 8, 19, 23, 22, 10, 0, 0, 7, 14, 11, 8, 7, 8, 15, 14, 6, 0, 0, 0, 5, 12, 22, 26, 23, 17, 10, 0, 0, 0])
+    f1 = curve([0, 28, 35, 45, 55, 68, 80, 92, 100, 112, 130, 150, 165, 178, 190, 210, 220, 235, 248, 262, 278, 292, 304, 320, 419],
+               [500, 350, 400, 620, 740, 720, 650, 500, 440, 420, 470, 480, 430, 460, 500, 500, 380, 500, 780, 820, 620, 420, 500, 500, 500])
+    f2 = curve([0, 28, 35, 45, 55, 68, 80, 92, 100, 112, 130, 145, 155, 170, 180, 195, 210, 220, 235, 248, 262, 278, 292, 304, 320, 419],
+               [1200, 650, 700, 900, 1180, 1320, 1400, 1600, 1850, 1920, 1860, 1800, 1750, 1920, 1850, 1600, 1500, 1050, 1100, 1200, 1300, 1650, 2050, 1900, 1900, 1900])
+    f3 = curve([0, 28, 55, 80, 100, 130, 160, 190, 220, 245, 275, 295, 320, 419],
+               [2500, 2350, 2550, 2600, 2650, 2600, 2650, 2600, 2800, 2600, 2700, 2800, 2700, 2700])
+    bw1 = 85.0 + 0.030 * f1
+    bw2 = 115.0 + 0.045 * f2
+    bw3 = 190.0 + 0.030 * f3
+
+    def envelope_for(vf1, vf2, vf3, b1, b2, b3):
+        d1 = (freqs - vf1) / b1
+        d2 = (freqs - vf2) / b2
+        d3 = (freqs - vf3) / b3
+        d4 = (freqs - 3500.0) / 480.0
+        r1 = np.exp(-0.5 * d1 * d1)
+        r2 = np.exp(-0.5 * d2 * d2)
+        r3 = np.exp(-0.5 * d3 * d3)
+        r4 = np.exp(-0.5 * d4 * d4)
+        res = 0.55 + 3.10 * r1 + 2.15 * r2 + 1.05 * r3 + 0.28 * r4
+        tilt = np.exp(-freqs / 6500.0) / np.sqrt(1.0 + freqs / 450.0)
+        return res * tilt
+
+    def noise_texture(f):
+        t1 = np.sin(0.83 * bidx + 2.21 * f + 0.021 * bidx * bidx)
+        t2 = np.sin(1.71 * bidx - 0.93 * f + 0.007 * bidx * bidx)
+        t3 = np.cos(0.37 * bidx + 0.61 * f + 0.013 * bidx * np.sin(0.09 * f))
+        return np.maximum(0.10, 0.58 + 0.20 * t1 + 0.13 * t2 + 0.09 * t3)
+
+    def add_noise(start, end, center, width, level, lowcut, high_tilt, burst):
+        span = end - start
+        for f in range(start, end):
+            u = (f - start + 0.5) / span
+            s = np.sin(np.pi * u)
+            tenv = s * s
+            if burst > 0.5:
+                d = (u - 0.28) / 0.26
+                tenv = tenv * np.exp(-0.5 * d * d) * 1.45
+            else:
+                tenv = tenv * (0.78 + 0.22 * np.sin(np.pi * u))
+            d = (freqs - center) / width
+            shape = 0.16 + 0.84 * np.exp(-0.5 * d * d)
+            hp = freqs / (freqs + lowcut)
+            tilt = np.exp(-freqs / high_tilt)
+            tex = noise_texture(f)
+            add = level * tenv * shape * hp * tilt * tex
+            work[:, f] = work[:, f] + add
+
+    for f in range(T):
+        va = voice_amp[f]
+        if va <= 0.001:
+            continue
+        env = envelope_for(f1[f], f2[f], f3[f], bw1[f], bw2[f], bw3[f])
+        f0v = f0[f]
+        n_h = int(np.floor(7900.0 / f0v)) + 1
+        for h in range(1, n_h + 1):
+            center = h * f0v
+            if center >= 7900.0:
+                break
+            env_h = np.interp(center, freqs, env)
+            roll = 1.0 / np.sqrt(1.0 + center / 900.0)
+            base = va * env_h * roll / np.sqrt(1.0 + h / 22.0)
+            if base <= 0.02:
+                continue
+            cb = center / bin_hz
+            width = 1.00 + center / 9500.0
+            reach = 4.0 * width
+            lo = int(np.floor(cb - reach))
+            hi = int(np.ceil(cb + reach)) + 1
+            if lo < 0:
+                lo = 0
+            if hi > 513:
+                hi = 513
+            if hi <= lo:
+                continue
+            bins = np.arange(lo, hi, dtype=np.float64)
+            d = (bins - cb) / width
+            ds = (bins - cb) / (2.4 * width)
+            lobe = (np.exp(-0.5 * d * d) + 0.18 * np.exp(-0.5 * ds * ds)) / 1.18
+            work[lo:hi, f] = work[lo:hi, f] + base * lobe
+
+    add_noise(91, 97, 4300.0, 2400.0, 42.0, 1400.0, 9000.0, 1.0)
+    add_noise(93, 101, 4500.0, 2500.0, 10.0, 1800.0, 9000.0, 0.0)
+    add_noise(131, 149, 5400.0, 1800.0, 32.0, 2100.0, 8500.0, 0.0)
+    add_noise(187, 193, 4700.0, 2400.0, 40.0, 1500.0, 9000.0, 1.0)
+    add_noise(190, 198, 4800.0, 2600.0, 10.0, 1900.0, 9000.0, 0.0)
+    add_noise(316, 323, 2300.0, 1200.0, 48.0, 1000.0, 7000.0, 1.0)
+    add_noise(320, 329, 3400.0, 2200.0, 12.0, 1400.0, 8000.0, 0.0)
+
+    work = np.minimum(work, settings["max_mag"])
+    work = np.maximum(work, settings["floor_mag"])
+    grid = 20.0 * np.log10(work / 100.0)
+    grid = np.where(np.isfinite(grid), grid, settings["db_floor"])
+    grid = np.clip(grid, settings["db_floor"], settings["db_ceil"])
+    return grid.astype(np.float64)

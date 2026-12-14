@@ -1,0 +1,210 @@
+def draw():
+    sp = [
+        ("k", 20, 1600, 900, [(750, 1250, 2500), (650, 1500, 2500)], 26, "n", 10, 4, 1.0, 0),
+        ("s", 20, 6500, 1800, [(350, 1400, 2400)], 28, "", 0, 4, 0.85, 12),
+        ("m", 10, 0, 0, [(520, 1700, 2500), (350, 2200, 2900)], 26, "", 0, 2, 0.9, 0),
+        ("y", 6, 0, 0, [(320, 2200, 2900), (480, 1000, 2400), (340, 800, 2300)], 30, "", 0, 3, 0.75, 0),
+        ("f", 14, 4000, 3500, [(750, 1200, 2500)], 30, "ng", 12, 1, 1.0, 0),
+        ("x", 18, 4300, 1300, [(320, 2250, 3000), (760, 1300, 2500)], 32, "ng", 12, 4, 1.0, 0),
+        ("d", 8, 2000, 1200, [(500, 1500, 2500)], 12, "", 0, 0, 0.55, 14),
+        ("j", 18, 4000, 1300, [(330, 2200, 2900), (430, 1900, 2600)], 26, "ng", 12, 4, 1.0, 0),
+        ("zh", 20, 2800, 1000, [(520, 1400, 2300)], 30, "ng", 12, 1, 1.0, 14),
+        ("f", 14, 4000, 3500, [(750, 1200, 2500)], 30, "ng", 12, 2, 0.95, 0),
+        ("f", 12, 4000, 3500, [(350, 800, 2300)], 28, "", 0, 2, 0.9, 12),
+        ("b", 10, 900, 600, [(400, 800, 2400), (520, 950, 2500)], 32, "", 0, 1, 1.0, 0),
+        ("y", 6, 0, 0, [(300, 2000, 2400), (380, 1700, 2400)], 26, "n", 10, 2, 0.9, 0),
+        ("j", 18, 4000, 1300, [(330, 2200, 2900), (550, 1900, 2500)], 24, "n", 10, 4, 1.0, 0),
+        ("r", 12, 2500, 1000, [(400, 1400, 1700)], 36, "", 0, 4, 0.9, 0),
+    ]
+    lead = 60
+    total = lead + 70
+    for s in sp:
+        total = total + s[1] + s[5] + s[7] + s[10]
+    T = total
+    grid = np.full((513, T), -80.0)
+
+    nz = np.zeros(T)
+    nc = np.full(T, 1000.0)
+    nw = np.full(T, 1000.0)
+    va = np.zeros(T)
+    nas = np.zeros(T)
+    f0 = np.full(T, 110.0)
+    F1 = np.full(T, 500.0)
+    F2 = np.full(T, 1500.0)
+    F3 = np.full(T, 2500.0)
+
+    stops = dict()
+    stops["k"] = (0.4, 10.0, 4.0)
+    stops["b"] = (0.55, 4.0, 1.0)
+    stops["d"] = (0.5, 6.0, 1.5)
+    affs = dict()
+    affs["j"] = (0.35, 6.0)
+    affs["zh"] = (0.35, 6.0)
+    frics = dict()
+    frics["s"] = 8.0
+    frics["x"] = 7.0
+    frics["f"] = 2.5
+    ntar = dict()
+    ntar["n"] = (280.0, 1700.0, 2600.0)
+    ntar["ng"] = (300.0, 1200.0, 2400.0)
+    tonepts = dict()
+    tonepts[1] = [0.8, 0.82, 0.8]
+    tonepts[2] = [0.35, 0.3, 0.5, 0.85]
+    tonepts[3] = [0.4, 0.15, 0.05]
+    tonepts[4] = [1.0, 0.85, 0.4, 0.05]
+    tonepts[0] = [0.4, 0.3]
+
+    cur = lead
+    nsyl = len(sp)
+    for si in range(nsyl):
+        s = sp[si]
+        on = s[0]
+        cn = s[1]
+        ncen = s[2]
+        nwid = s[3]
+        keys = s[4]
+        vd = s[5]
+        coda = s[6]
+        cd = s[7]
+        tone = s[8]
+        amp = s[9]
+        gap = s[10]
+        a = cur
+        v0 = a + cn
+        v1 = v0 + vd
+        e = v1 + cd
+
+        # formants
+        trk = [F1, F2, F3]
+        for j in range(3):
+            arr = trk[j]
+            vals = []
+            for k in keys:
+                vals.append(float(k[j]))
+            arr[a:v0] = vals[0]
+            xs = np.linspace(0, vd - 1, len(vals))
+            arr[v0:v1] = np.interp(np.arange(vd), xs, np.array(vals))
+            if cd > 0:
+                tg = ntar[coda][j]
+                arr[v1:e] = np.interp(np.arange(cd), [0, 5], [vals[-1], tg])
+        if on == "m":
+            locus = [250.0, 1100.0, 2300.0]
+            for j in range(3):
+                arr = trk[j]
+                endv = arr[v0 + 5]
+                arr[a:v0] = locus[j]
+                arr[v0:v0 + 6] = np.linspace(locus[j], endv, 6)
+            nas[a:v0] = 1.0
+            nas[v0:v0 + 6] = np.linspace(1.0, 0.0, 6)
+
+        # noise
+        if on in stops:
+            fr = stops[on][0]
+            bamp = stops[on][1]
+            aamp = stops[on][2]
+            c = int(cn * fr)
+            b0 = a + c
+            b1 = min(b0 + 2, v0)
+            nz[b0:b1] = bamp
+            if v0 > b1:
+                nz[b1:v0] = np.linspace(aamp, aamp * 0.5, v0 - b1)
+            nc[b0:v0] = ncen
+            nw[b0:v0] = nwid
+        elif on in affs or on in frics:
+            if on in affs:
+                c = int(cn * affs[on][0])
+                famp = affs[on][1]
+            else:
+                c = 0
+                famp = frics[on]
+            b0 = a + c
+            n = v0 - b0
+            idx = np.arange(n)
+            env = np.minimum(1.0, np.minimum(idx + 1.0, n - idx) / 3.0)
+            nz[b0:v0] = famp * env
+            nc[b0:v0] = ncen
+            nw[b0:v0] = nwid
+        elif on == "r":
+            nz[a:v0] = 1.5
+            nc[a:v0] = ncen
+            nw[a:v0] = nwid
+
+        # voiced span
+        if on == "m" or on == "y" or on == "r":
+            vs = a
+        else:
+            vs = v0 - 1
+        L = e - vs
+        prof = np.ones(L)
+        if on == "m":
+            prof[:cn] = 0.6
+        elif on == "r":
+            prof[:cn] = 0.65
+        elif on == "y":
+            prof[:cn] = 0.85
+        if cd > 0:
+            prof[v1 - vs:] = 0.65
+        prof = prof * np.linspace(1.0, 0.85, L)
+        tmp = np.zeros(L + 10)
+        tmp[5:5 + L] = prof
+        ker = np.hanning(11)
+        ker = ker / ker.sum()
+        smf = np.convolve(tmp, ker, mode="same")
+        if si == nsyl - 1:
+            smf[-20:] = smf[-20:] * np.linspace(1.0, 0.0, 20)
+        x0 = vs - 5
+        x1 = e + 5
+        va[x0:x1] = np.maximum(va[x0:x1], amp * smf)
+
+        # pitch
+        pts = np.array(tonepts[tone])
+        prog = si / 14.0
+        xx = np.linspace(0.0, 1.0, L)
+        pc = np.interp(xx, np.linspace(0.0, 1.0, len(pts)), pts)
+        pe = pc * 0.85 + 0.1 - 0.2 * prog
+        fz = 110.0 * np.power(2.0, 0.75 * pe)
+        f0[vs:e] = fz
+        f0[vs - 5:vs] = fz[0]
+        f0[e:e + 5] = fz[-1]
+
+        if cd > 0:
+            nas[v1:e] = np.minimum(1.0, (np.arange(cd) + 1.0) / 4.0)
+            nas[e:e + 5] = 1.0
+
+        cur = e + gap
+
+    kk = np.arange(513) * 1.0
+    freqs = kk * 15.625
+    lowcut = 1.0 - np.exp(-freqs / 400.0)
+    for i in range(T):
+        spec = np.zeros(513)
+        if va[i] > 0.01:
+            f = f0[i]
+            nh = int(6800.0 / f)
+            if nh > 60:
+                nh = 60
+            h = np.arange(1, nh + 1) * 1.0
+            fh = h * f
+            env = 1.0 / (1.0 + ((fh - F1[i]) / 90.0) ** 2)
+            env = env + 0.7 / (1.0 + ((fh - F2[i]) / 120.0) ** 2)
+            env = env + 0.4 / (1.0 + ((fh - F3[i]) / 160.0) ** 2)
+            env = env + 0.2 / (1.0 + ((fh - 3500.0) / 250.0) ** 2)
+            env = env + 0.12 + 0.3 / (1.0 + (fh / 400.0) ** 2)
+            tilt = 1.0 / np.sqrt(1.0 + (fh / 2500.0) ** 2)
+            nf = 1.0 - 0.8 * nas[i] / (1.0 + np.exp(-(fh - 1000.0) / 250.0))
+            amps = 25.0 * va[i] * env * tilt * nf
+            fb = fh / 15.625
+            d = (kk[newaxis_idx(0)] if False else kk)[None, :] - fb[:, None]
+            spec = np.sum(amps[:, None] * np.exp(-0.5 * (d / 1.7) ** 2), axis=0)
+        if nz[i] > 0.01:
+            shape = 1.0 / (1.0 + ((freqs - nc[i]) / nw[i]) ** 4)
+            rip = 1.0 + 0.3 * np.sin(1.3 * kk + 0.9 * i)
+            spec = spec + nz[i] * shape * rip * lowcut
+        db = 20.0 * np.log10(np.maximum(spec, 1e-9) / 100.0)
+        grid[:, i] = db
+    grid = np.where(grid < -70.0, -80.0, grid)
+    grid = np.clip(grid, -80.0, -3.0)
+    return grid
+
+def newaxis_idx(x):
+    return x

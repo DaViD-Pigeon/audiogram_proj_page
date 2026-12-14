@@ -1,0 +1,157 @@
+def draw():
+    T = 1000
+    df = 16000.0 / 1024.0
+    fv = np.arange(513, dtype=float) * df
+    base = 100.0 * np.power(10.0, -80.0 / 20.0)
+    M = np.full((513, T), base, dtype=float)
+
+    f0_knots = np.array([
+        [45, 190], [62, 205], [80, 232], [100, 220], [130, 168],
+        [160, 146], [214, 142], [292, 138], [330, 150], [344, 164],
+        [370, 177], [405, 195], [430, 162], [480, 156], [535, 151],
+        [590, 148], [650, 146], [737, 152], [780, 141], [865, 146],
+        [925, 130]
+    ], dtype=float)
+
+    def f0_at(j):
+        return float(np.interp(j, f0_knots[:, 0], f0_knots[:, 1]))
+
+    def gate(start, end, attack=3, release=4):
+        e = np.zeros(T, dtype=float)
+        a = max(1.0, float(attack))
+        r = max(1.0, float(release))
+        for j in range(start, end):
+            x = min(1.0, (j - start + 0.5) / a)
+            y = min(1.0, (end - j - 0.5) / r)
+            e[j] = (0.5 - 0.5 * np.cos(np.pi * x)) * (0.5 - 0.5 * np.cos(np.pi * y))
+        return e
+
+    def env_value(x, fm, gains, bws, g0):
+        v = g0
+        for i in range(4):
+            v = v + gains[i] * np.exp(-0.5 * ((x - fm[i]) / bws[i]) ** 2)
+        return v * np.exp(-x / 11000.0)
+
+    def add_voiced(start, end, amp, fmA, fmB, gains, bws, g0=0.16,
+                   attack=3, release=4, sigma=34.0, tilt=0.62):
+        ge = gate(start, end, attack, release)
+        fmA = np.array(fmA, dtype=float)
+        fmB = np.array(fmB, dtype=float)
+        for j in range(start, end):
+            a = amp * ge[j]
+            if a <= 0.0:
+                continue
+            u = (j - start) / float(max(1, end - start - 1))
+            fm = fmA * (1.0 - u) + fmB * u
+            f00 = f0_at(j) * (1.0 + 0.010 * np.sin(2.0 * np.pi * j / 31.0)
+                              + 0.005 * np.sin(2.0 * np.pi * j / 11.0))
+            nmax = int(7900.0 / f00) + 1
+            for n in range(1, nmax + 1):
+                c = n * f00
+                if c > 7900.0:
+                    break
+                ev = env_value(c, fm, gains, bws, g0)
+                h = a * ev * np.power(float(n), -tilt)
+                M[:, j] += h * np.exp(-0.5 * ((fv - c) / sigma) ** 2)
+
+    def noise_texture(start, end, phase):
+        kk = np.arange(513, dtype=float)[:, None] + 1.0
+        tt = np.arange(start, end, dtype=float)[None, :] + 1.0
+        z = np.sin(kk * 12.9898 + tt * 78.233 + phase * 17.17
+                   + 0.29 * np.sin(kk * 0.37 - tt * 0.91)) * 43758.5453
+        z = z - np.floor(z)
+        z2 = np.sin(kk * 78.233 + tt * 12.9898 + phase * 5.31) * 24634.6345
+        z2 = z2 - np.floor(z2)
+        return 0.22 + 0.78 * (0.70 * z + 0.30 * z2)
+
+    def shape_from(parts):
+        s = np.zeros(513, dtype=float)
+        for c, w, a in parts:
+            s += a * np.exp(-0.5 * ((fv - c) / w) ** 2)
+        return s
+
+    def add_noise(start, end, amp, parts, attack=1, release=2, phase=0.0):
+        ge = gate(start, end, attack, release)[start:end]
+        sh = shape_from(parts)
+        tex = noise_texture(start, end, phase)
+        M[:, start:end] += amp * sh[:, None] * ge[None, :] * tex
+
+    Oral = ((1.80, 1.10, 0.55, 0.20), (95.0, 130.0, 190.0, 280.0))
+    Glide = ((1.25, 0.90, 0.42, 0.14), (100.0, 150.0, 210.0, 300.0))
+    Nasal = ((1.35, 0.55, 0.22, 0.08), (110.0, 170.0, 240.0, 320.0))
+    Rhotic = ((1.40, 0.95, 0.80, 0.20), (105.0, 150.0, 190.0, 280.0))
+
+    add_voiced(45, 62, 56.0, (300, 650, 2400, 3300), (650, 1100, 2500, 3400),
+               Glide[0], Glide[1], g0=0.11, attack=3, release=3, sigma=35.0)
+    add_voiced(62, 130, 105.0, (800, 1250, 2550, 3500), (420, 820, 2400, 3300),
+               Oral[0], Oral[1], g0=0.16, attack=4, release=7)
+
+    add_noise(160, 178, 14.0, [(5500, 2300, 0.55), (2500, 1500, 0.25), (8000, 1500, 0.20)],
+              attack=2, release=2, phase=1.0)
+    add_voiced(178, 214, 78.0, (720, 1700, 2550, 3500), (700, 1650, 2500, 3450),
+               Oral[0], Oral[1], attack=3, release=3)
+    add_voiced(214, 229, 38.0, (280, 1900, 2500, 3400), (300, 1850, 2500, 3400),
+               Nasal[0], Nasal[1], g0=0.60, attack=2, release=2)
+    add_noise(233, 240, 30.0, [(2100, 900, 0.85), (4200, 1800, 0.35), (6500, 1600, 0.15)],
+              attack=1, release=2, phase=2.0)
+
+    add_voiced(241, 253, 44.0, (300, 2250, 3000, 3600), (300, 2100, 2950, 3600),
+               Glide[0], Glide[1], g0=0.10, attack=2, release=2)
+    add_voiced(253, 292, 70.0, (330, 780, 2400, 3400), (310, 720, 2350, 3300),
+               Oral[0], Oral[1], attack=3, release=6)
+
+    add_noise(330, 344, 10.0, [(600, 500, 0.25), (1900, 1000, 0.45), (3800, 2200, 0.30)],
+              attack=2, release=3, phase=3.0)
+    add_voiced(336, 346, 14.0, (500, 1900, 2700, 3500), (520, 1850, 2650, 3500),
+               Oral[0], Oral[1], g0=0.08, attack=3, release=3, sigma=38.0, tilt=0.75)
+    add_voiced(344, 405, 88.0, (520, 1850, 2650, 3500), (380, 2200, 2900, 3600),
+               Oral[0], Oral[1], attack=4, release=8)
+
+    add_voiced(430, 480, 76.0, (760, 1250, 2550, 3500), (400, 2050, 2850, 3600),
+               Oral[0], Oral[1], attack=4, release=5)
+    add_voiced(480, 497, 36.0, (280, 1100, 2300, 3300), (260, 1050, 2250, 3300),
+               Nasal[0], Nasal[1], g0=0.75, attack=2, release=3)
+
+    add_noise(505, 535, 28.0, [(3000, 1100, 0.95), (5000, 1700, 0.45), (1800, 700, 0.20)],
+              attack=3, release=4, phase=4.0)
+    add_voiced(535, 585, 70.0, (450, 1050, 1600, 3100), (420, 1150, 1550, 3100),
+               Rhotic[0], Rhotic[1], attack=4, release=6)
+
+    add_noise(592, 603, 9.0, [(500, 500, 0.20), (2300, 1200, 0.40), (4200, 2200, 0.30)],
+              attack=1, release=2, phase=5.0)
+    add_voiced(598, 606, 12.0, (300, 2250, 3000, 3700), (300, 2250, 3000, 3700),
+               Oral[0], Oral[1], g0=0.08, attack=2, release=2, tilt=0.75)
+    add_voiced(603, 642, 70.0, (280, 2250, 3000, 3700), (300, 2300, 3050, 3700),
+               Oral[0], Oral[1], attack=3, release=5)
+
+    add_voiced(650, 665, 46.0, (300, 650, 2400, 3300), (400, 820, 2400, 3300),
+               Glide[0], Glide[1], g0=0.12, attack=2, release=2)
+    add_voiced(665, 700, 67.0, (430, 900, 2400, 3300), (420, 850, 2400, 3300),
+               Oral[0], Oral[1], attack=2, release=4)
+    add_noise(705, 715, 26.0, [(3500, 1500, 0.65), (5500, 1800, 0.35), (1200, 700, 0.18)],
+              attack=1, release=2, phase=6.0)
+    add_voiced(707, 715, 24.0, (400, 1500, 2500, 3400), (400, 1600, 2500, 3400),
+               Oral[0], Oral[1], g0=0.22, attack=1, release=2, tilt=0.80)
+
+    add_voiced(722, 737, 44.0, (350, 1200, 2600, 3400), (400, 1250, 2600, 3400),
+               Nasal[0], Nasal[1], g0=0.35, attack=2, release=3)
+    add_voiced(737, 780, 80.0, (780, 1250, 2550, 3500), (400, 2050, 2850, 3600),
+               Oral[0], Oral[1], attack=3, release=5)
+    add_noise(784, 793, 32.0, [(2100, 900, 0.85), (4200, 1800, 0.32), (6500, 1600, 0.15)],
+              attack=1, release=2, phase=7.0)
+
+    add_voiced(805, 817, 42.0, (300, 2250, 3000, 3600), (300, 2100, 2950, 3600),
+               Glide[0], Glide[1], g0=0.10, attack=2, release=2)
+    add_voiced(817, 858, 68.0, (330, 760, 2400, 3400), (310, 720, 2350, 3300),
+               Oral[0], Oral[1], attack=2, release=5)
+
+    add_noise(870, 884, 40.0, [(4800, 1600, 0.75), (6500, 1700, 0.55), (2500, 1200, 0.20)],
+              attack=1, release=5, phase=8.0)
+    add_voiced(878, 925, 72.0, (320, 740, 2350, 3300), (300, 720, 2300, 3300),
+               Oral[0], Oral[1], attack=3, release=10)
+
+    M[:, :45] = base
+    M[:, 930:] = base
+    M = np.clip(M, base, 100.0)
+    db = 20.0 * np.log10(M / 100.0)
+    return np.clip(db, -80.0, 0.0)

@@ -1,0 +1,156 @@
+def draw():
+    grid = np.full((513, 1171), -80.0)
+    spec = np.zeros_like(grid)
+    df = 15.625
+    freqs = np.arange(513) * df
+    times = np.arange(1171) * 0.004
+    notes = [
+        (66, 0.0, 1.45, 0.94),
+        (59, 1.8, 2.777, 0.86),
+        (71, 2.777, 3.417, 0.96),
+        (69, 3.417, 4.084, 0.91),
+        (68, 4.084, 4.341, 0.84),
+        (68, 4.341, 4.681, 0.80)
+    ]
+    depths = [27.0, 21.0, 18.0, 17.0, 12.0, 10.0]
+    scoops = [12.0, 25.0, 42.0, 28.0, 16.0, 12.0]
+    formant_gains = [1.25, 0.85, 0.42, 0.18]
+    formant_widths = [95.0, 135.0, 200.0, 310.0]
+
+    def clamp(x):
+        return max(0.0, min(1.0, x))
+
+    def smooth(x):
+        x = clamp(x)
+        return x * x * (3.0 - 2.0 * x)
+
+    def get_formants(idx, age, remaining):
+        f4 = 3400.0
+        if idx == 0:
+            q = smooth(age / 0.16)
+            f1 = 430.0 + 380.0 * q
+            f2 = 950.0 + 250.0 * q
+            f3 = 2450.0
+            q = smooth((0.24 - remaining) / 0.24)
+            f1 = f1 + (520.0 - f1) * q
+            f2 = f2 + (1120.0 - f2) * q
+            f3 = f3 + (1720.0 - f3) * q
+        elif idx == 1:
+            q = smooth(age / 0.18)
+            f1 = 300.0 + 320.0 * q
+            f2 = 700.0 + 1150.0 * q
+            f3 = 2300.0 + 250.0 * q
+            q = smooth((0.22 - remaining) / 0.22)
+            f1 = f1 + (430.0 - f1) * q
+            f2 = f2 + (1250.0 - f2) * q
+            f3 = f3 + (1650.0 - f3) * q
+        elif idx == 2:
+            q = smooth(age / 0.12)
+            f1 = 430.0 + 150.0 * q
+            f2 = 1250.0 + 650.0 * q
+            f3 = 1650.0 + 850.0 * q
+            q = smooth((0.07 - remaining) / 0.07)
+            f1 = f1 + (500.0 - f1) * q
+            f2 = f2 + (1450.0 - f2) * q
+        elif idx == 3:
+            f1 = 500.0
+            f2 = 1400.0
+            f3 = 2400.0
+            q = smooth((0.17 - remaining) / 0.17)
+            f1 = f1 + (420.0 - f1) * q
+            f2 = f2 + (1220.0 - f2) * q
+            f3 = f3 + (1660.0 - f3) * q
+        elif idx == 4:
+            q = smooth(age / 0.16)
+            f1 = 420.0 + 30.0 * q
+            f2 = 1220.0 + 100.0 * q
+            f3 = 1660.0 + 90.0 * q
+        else:
+            q = smooth(age / 0.065)
+            f1 = 260.0 + 50.0 * q
+            f2 = 2250.0 - 1500.0 * q
+            f3 = 2800.0 - 500.0 * q
+            q = smooth((0.055 - remaining) / 0.055)
+            f2 = f2 + (620.0 - f2) * q
+        return f1, f2, f3, f4
+
+    def add_peak(j, freq, amp):
+        if freq < 40.0 or freq > 7900.0 or amp < 0.00001:
+            return
+        center = int(freq / df)
+        k0 = max(1, center - 7)
+        k1 = min(513, center + 9)
+        if k1 <= k0:
+            return
+        ks = np.arange(k0, k1)
+        delta = (freq - ks * df) * 0.025
+        den = 1.0 - delta * delta
+        safe_den = np.where(np.abs(den) < 0.0000001, 0.0000001, den)
+        kernel = np.abs(np.sinc(delta) / safe_den)
+        kernel = np.where(np.abs(np.abs(delta) - 1.0) < 0.000001, 0.5, kernel)
+        spec[k0:k1, j] += 99.5 * amp * kernel
+
+    def add_noise(j, amp, kind, t):
+        if amp <= 0.000001:
+            return
+        if kind == 0:
+            shape = (1.0 - np.exp(-freqs / 900.0)) * np.exp(-0.5 * ((freqs - 4300.0) / 2600.0) ** 2)
+        elif kind == 1:
+            shape = 0.65 * np.exp(-0.5 * ((freqs - 1500.0) / 950.0) ** 2) + 0.35 * np.exp(-0.5 * ((freqs - 3900.0) / 1700.0) ** 2)
+        else:
+            shape = (1.0 - np.exp(-freqs / 1800.0)) * np.exp(-0.5 * ((freqs - 4800.0) / 3000.0) ** 2)
+        texture = 0.76 + 0.14 * np.sin(freqs * 0.013 + t * 37.0) + 0.10 * np.cos(freqs * 0.031 - t * 53.0)
+        spec[:, j] += amp * shape * texture
+
+    for idx in range(len(notes)):
+        pitch, onset, offset, level = notes[idx]
+        duration = offset - onset
+        base_f0 = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+        start = int(np.ceil(onset / 0.004))
+        end = int(np.ceil(offset / 0.004))
+        for j in range(start, end):
+            t = times[j]
+            age = t - onset
+            remaining = offset - t
+            if age < 0.0 or remaining <= 0.0:
+                continue
+            attack_time = 0.055 if idx == 0 else 0.024
+            release_time = 0.055 if idx == 0 else 0.038
+            if idx == 5:
+                release_time = 0.060
+            env = smooth(age / attack_time) * smooth(remaining / release_time)
+            env *= 0.88 + 0.12 * np.sin(np.pi * clamp(age / duration))
+            env *= 0.97 + 0.03 * np.sin(2.0 * np.pi * 5.3 * age + idx)
+            vib_ramp = smooth((age - 0.09) / 0.22)
+            phase = 2.0 * np.pi * (5.35 * age + 0.012 * np.sin(2.0 * np.pi * 0.7 * age)) + idx * 0.8
+            cents = depths[idx] * vib_ramp * np.sin(phase)
+            cents -= scoops[idx] * np.exp(-age * 23.0)
+            f0 = base_f0 * np.exp2(cents / 1200.0)
+            f1, f2, f3, f4 = get_formants(idx, age, remaining)
+            formants = [f1, f2, f3, f4]
+            voice_env = level * env
+            if idx == 0:
+                voice_env *= smooth(age / 0.072)
+            nh = min(42, int(7850.0 / f0))
+            for h in range(1, nh + 1):
+                fh = f0 * h
+                gain = 0.65
+                for q in range(4):
+                    gain += formant_gains[q] * np.exp(-0.5 * ((fh - formants[q]) / formant_widths[q]) ** 2)
+                amp = 0.78 * voice_env * (h ** -0.78) * gain
+                if h == 1:
+                    amp *= 1.18
+                amp = min(amp, 0.85)
+                add_peak(j, fh, amp)
+            add_noise(j, 0.00065 * voice_env, 2, t)
+            if idx == 0:
+                frication = smooth(age / 0.012) * (1.0 - smooth(age / 0.105))
+                add_noise(j, 0.036 * frication, 0, t)
+            if idx == 3 and age < 0.09:
+                q = clamp(age / 0.09)
+                frication = np.sin(np.pi * q) ** 0.7
+                add_noise(j, 0.014 * frication, 1, t)
+
+    magnitude = np.maximum(spec, 0.01)
+    grid[:] = np.clip(20.0 * np.log10(magnitude / 100.0), -80.0, 0.0)
+    return grid

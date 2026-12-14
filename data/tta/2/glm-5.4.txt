@@ -1,0 +1,91 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+    T = 1451
+    f = np.arange(513) * 15.625
+    fsafe = np.maximum(f, 31.25)
+    t = np.arange(T) * 0.004
+
+    # ---- continuous rain bed: broadband hiss, tilted toward high frequencies
+    tilt = -64.0 + 16.0 * np.log10(fsafe / 1000.0)
+    tilt = np.clip(tilt, -72.0, -36.0)
+
+    # slow deterministic intensity fluctuation per frame
+    n1 = np.mod(np.sin(np.arange(T) * 12.9898 + 4.1) * 43758.5453, 1.0)
+    n2 = np.mod(np.sin(np.arange(T) * 78.233 + 1.7) * 24634.6345, 1.0)
+    fluct = 3.0 * (n1 - 0.5) + 2.0 * (n2 - 0.5)
+
+    # fine per-bin noise texture
+    fn = np.mod(np.sin(np.arange(513)[:, np.newaxis] * 39.425 + np.arange(T)[np.newaxis, :] * 2.13) * 12345.678, 1.0)
+
+    bed = tilt[:, np.newaxis] + fluct[np.newaxis, :] + 4.0 * (fn - 0.5)
+
+    # leading / trailing silence envelope
+    fade = 60
+    env = np.ones(T)
+    env[:fade] = np.linspace(0.0, 1.0, fade)
+    env[T - fade:] = np.linspace(1.0, 0.0, fade)
+    env_db = np.where(env > 0.001, 20.0 * np.log10(np.maximum(env, 1.0e-3)), -80.0)
+    bed = bed + env_db[np.newaxis, :]
+    grid = np.maximum(grid, bed)
+
+    # ---- individual droplet impacts
+    for i in range(150):
+        r1 = np.mod(np.sin(i * 12.9898 + 7.3) * 43758.5453, 1.0)
+        r2 = np.mod(np.sin(i * 93.989 + 3.1) * 24634.6345, 1.0)
+        r3 = np.mod(np.sin(i * 45.164 + 9.2) * 39871.21, 1.0)
+        tc = 0.25 + r1 * 5.3
+        fc = 1200.0 + r2 * 6500.0
+        amp = -30.0 - r3 * 18.0
+        dur = 0.02 + r2 * 0.06
+        frame_c = int(tc / 0.004)
+        if frame_c < 5 or frame_c >= T - 5:
+            continue
+        shape = amp - 7.0 * np.log2(fsafe / fc) ** 2
+        shape = np.clip(shape, -80.0, 0.0)
+        nfr = int(dur / 0.004) + 2
+        for j in range(nfr):
+            col = frame_c + j
+            if col >= T:
+                break
+            tt = j * 0.004
+            if j == 0:
+                dec = 0.0
+            else:
+                dec = -18.0 * np.log10(1.0 + tt / 0.012)
+            envj = env[col]
+            if envj <= 0.001:
+                continue
+            envj_db = 20.0 * np.log10(envj)
+            grid[:, col] = np.maximum(grid[:, col], shape + dec + envj_db)
+
+    # ---- occasional heavier drops: low-frequency thumps
+    for i in range(18):
+        r1 = np.mod(np.sin(i * 27.341 + 11.7) * 43758.5453, 1.0)
+        r2 = np.mod(np.sin(i * 51.127 + 5.9) * 24634.6345, 1.0)
+        tc = 0.4 + r1 * 5.0
+        fc = 250.0 + r2 * 500.0
+        amp = -34.0 - r2 * 10.0
+        frame_c = int(tc / 0.004)
+        if frame_c < 5 or frame_c >= T - 5:
+            continue
+        shape = amp - 9.0 * np.log2(fsafe / fc) ** 2
+        shape = np.clip(shape, -80.0, 0.0)
+        nfr = 12
+        for j in range(nfr):
+            col = frame_c + j
+            if col >= T:
+                break
+            tt = j * 0.004
+            if j == 0:
+                dec = 0.0
+            else:
+                dec = -14.0 * np.log10(1.0 + tt / 0.02)
+            envj = env[col]
+            if envj <= 0.001:
+                continue
+            envj_db = 20.0 * np.log10(envj)
+            grid[:, col] = np.maximum(grid[:, col], shape + dec + envj_db)
+
+    grid = np.clip(grid, -80.0, 0.0)
+    grid = np.where(np.isnan(grid), -80.0, grid)
+    return grid.astype(np.float64)

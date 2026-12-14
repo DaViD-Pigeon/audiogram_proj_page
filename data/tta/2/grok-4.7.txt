@@ -1,0 +1,137 @@
+def draw():
+    grid = np.full((513, 1451), -80.0)
+    mag = np.zeros_like(grid)
+    freq = np.arange(513) * (16000.0 / 1024.0)
+    idx = np.arange(1451) * 1.0
+
+    def fract(x):
+        return x - np.floor(x)
+
+    def rnd(i, s):
+        return fract(np.sin(i * 12.9898 + s * 78.233) * 43758.5453)
+
+    knots_f = np.array([0.0, 90.0, 250.0, 700.0, 1600.0, 3200.0, 5200.0, 7000.0, 8000.0])
+    knots_g = np.array([0.03, 0.14, 0.38, 0.72, 1.0, 0.92, 0.7, 0.42, 0.24])
+    env = np.interp(freq, knots_f, knots_g)
+    drop_knots_g = np.array([0.08, 0.22, 0.5, 0.78, 0.95, 1.0, 0.88, 0.6, 0.36])
+    drop_env = np.interp(freq, knots_f, drop_knots_g)
+
+    fi = np.arange(513).reshape((513, 1))
+    ti = np.arange(1451).reshape((1, 1451))
+    n_a = fract(np.sin(fi * 0.391 + ti * 1.827 + 1.7) * 43758.5453)
+    n_b = fract(np.sin(fi * 1.193 + ti * 0.641 + 4.4) * 24631.77)
+    n_c = fract(np.sin(fi * 2.771 + ti * 2.963 + 8.2) * 13579.13)
+    texture = 0.34 * n_a + 0.33 * n_b + 0.33 * n_c
+
+    rise = np.clip((idx - 70.0) / 150.0, 0.0, 1.0)
+    fall = np.clip((1378.0 - idx) / 190.0, 0.0, 1.0)
+    body = np.minimum(rise, fall)
+    gust = 0.86 + 0.14 * np.sin(idx * 0.0067) * np.sin(idx * 0.0025 + 0.9)
+    squall = np.exp(-((idx - 760.0) * (idx - 760.0)) / (2.0 * 100.0 * 100.0))
+    act = body * (gust + 0.38 * squall)
+    act = np.where(idx < 70.0, 0.0, act)
+    act = np.where(idx > 1378.0, 0.0, act)
+
+    flicker = 0.78 + 0.22 * fract(np.sin(idx * 1.51 + 0.35) * 43758.5453)
+    bed = env.reshape((513, 1)) * (0.42 + 0.58 * texture) * 6.0
+    bed = bed * act.reshape((1, 1451)) * flicker.reshape((1, 1451))
+    hf_g = np.array([0.0, 0.0, 0.02, 0.08, 0.2, 0.45, 0.85, 0.7, 0.4])
+    hf_env = np.interp(freq, knots_f, hf_g)
+    hf_noise = fract(np.sin(fi * 3.77 + ti * 2.21 + 6.6) * 97531.1)
+    hf = hf_env.reshape((513, 1)) * hf_noise * 4.4
+    hf = hf * act.reshape((1, 1451)) * (0.85 + 0.3 * flicker.reshape((1, 1451)))
+    mag = mag + bed + hf
+
+    def make_layer(count, t0, t1, amp_lo, amp_hi, f_lo, f_hi, dur_lo, dur_hi, bw_lo, bw_hi, seed, broad, low_mix):
+        spec = dict()
+        spec["count"] = count
+        spec["t0"] = t0
+        spec["t1"] = t1
+        spec["amp_lo"] = amp_lo
+        spec["amp_hi"] = amp_hi
+        spec["f_lo"] = f_lo
+        spec["f_hi"] = f_hi
+        spec["dur_lo"] = dur_lo
+        spec["dur_hi"] = dur_hi
+        spec["bw_lo"] = bw_lo
+        spec["bw_hi"] = bw_hi
+        spec["seed"] = seed
+        spec["broad"] = broad
+        spec["low_mix"] = low_mix
+        return spec
+
+    layers = []
+    layers.append(make_layer(34, 95, 300, 8.0, 18.0, 650.0, 4600.0, 2, 5, 650.0, 2100.0, 5.0, 0.64, 0.22))
+    layers.append(make_layer(380, 210, 1290, 2.4, 8.0, 1700.0, 7400.0, 1, 3, 900.0, 2800.0, 19.0, 0.8, 0.03))
+    layers.append(make_layer(150, 230, 1270, 7.0, 19.0, 380.0, 3400.0, 2, 5, 480.0, 1700.0, 31.0, 0.56, 0.38))
+    layers.append(make_layer(24, 280, 1220, 15.0, 32.0, 160.0, 1300.0, 3, 7, 320.0, 980.0, 67.0, 0.46, 1.05))
+    layers.append(make_layer(90, 640, 910, 9.0, 22.0, 420.0, 5200.0, 2, 4, 560.0, 2000.0, 47.0, 0.6, 0.45))
+    layers.append(make_layer(40, 1160, 1368, 4.5, 13.0, 550.0, 4300.0, 2, 5, 620.0, 1900.0, 53.0, 0.68, 0.16))
+
+    def add_layer(spec):
+        n = 0
+        count = spec["count"]
+        while n < count:
+            base = n + spec["seed"] * 13.0
+            u1 = rnd(base, 1.1)
+            u2 = rnd(base, 2.2)
+            u3 = rnd(base, 3.3)
+            u4 = rnd(base, 4.4)
+            u5 = rnd(base, 5.5)
+            u6 = rnd(base, 6.6)
+            span = spec["t1"] - spec["t0"]
+            t0 = int(spec["t0"] + float(u1) * span)
+            if t0 < 0:
+                t0 = 0
+            if t0 > 1450:
+                t0 = 1450
+            gain = 0.34 + 0.66 * float(act[t0])
+            if gain < 0.08:
+                n = n + 1
+                continue
+            amp = (spec["amp_lo"] + float(u2) * (spec["amp_hi"] - spec["amp_lo"])) * gain
+            fpk = spec["f_lo"] + float(u3) * (spec["f_hi"] - spec["f_lo"])
+            bw = spec["bw_lo"] + float(u4) * (spec["bw_hi"] - spec["bw_lo"])
+            dur = spec["dur_lo"] + int(float(u5) * (spec["dur_hi"] - spec["dur_lo"] + 1))
+            if dur > spec["dur_hi"]:
+                dur = spec["dur_hi"]
+            if dur < 1:
+                dur = 1
+            emph = np.exp(-((freq - fpk) * (freq - fpk)) / (2.0 * bw * bw))
+            broad = spec["broad"]
+            shape = drop_env * (broad + (1.25 - broad) * emph)
+            low_shape = np.exp(-((freq - 260.0) * (freq - 260.0)) / (2.0 * 210.0 * 210.0))
+            shape = shape + low_shape * spec["low_mix"] * (0.65 + 0.35 * float(u6))
+            tau = 0.75 + float(u5) * 1.9
+            dt = 0
+            while dt < dur:
+                frame = t0 + dt
+                if frame >= 0 and frame < 1451 and act[frame] > 0.0:
+                    decay = np.exp(-dt / tau)
+                    if dt == 0:
+                        decay = 1.0
+                    jitter = 0.62 + 0.55 * float(rnd(n * 29 + frame, spec["seed"] + 8.5))
+                    grain = 0.7 + 0.6 * texture[:, frame]
+                    mag[:, frame] = mag[:, frame] + shape * grain * amp * decay * jitter
+                dt = dt + 1
+            n = n + 1
+
+    li = 0
+    while li < len(layers):
+        add_layer(layers[li])
+        li = li + 1
+
+    kernel = np.array([0.12, 0.76, 0.12])
+    smoothed = np.zeros_like(mag)
+    k = 0
+    while k < 513:
+        smoothed[k, :] = np.convolve(mag[k, :], kernel, "same")
+        k = k + 1
+    mag = smoothed
+    mag[:, 0:68] = 0.0
+    mag[:, 1382:1451] = 0.0
+    mag = np.clip(mag, 0.01, 100.0)
+    db = 20.0 * np.log10(mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    grid[:, :] = db
+    return grid

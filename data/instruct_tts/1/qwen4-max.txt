@@ -1,0 +1,230 @@
+```python
+def draw():
+    fs = 16000.0
+    nfft = 1024
+    nb = 513
+    df = fs / nfft
+    freqs = np.arange(nb) * df
+
+    SIL, V, NAS, LIQ, CLO, BUR, FRI, VFR = 0, 1, 2, 3, 4, 5, 6, 7
+    segs = []
+
+    def add(ms, code, F=(500.0, 1500.0, 2500.0), av=0.0, an=0.0,
+            nc=4000.0, nw=1500.0, acc=0.0, drop=0.0):
+        segs.append(dict(n=max(1, int(round(ms / 4.0))), code=code, F=F,
+                         av=float(av), an=float(an), nc=float(nc),
+                         nw=float(nw), acc=float(acc), drop=float(drop)))
+
+    add(120, SIL)
+    # and
+    add(80, V, (520, 1500, 2500), av=0.55)
+    add(60, NAS, (260, 1250, 2400), av=0.38)
+    add(35, CLO, (280, 1350, 2450), av=0.06)
+    add(12, BUR, an=0.30, nc=2800, nw=1400)
+    # pull
+    add(45, CLO)
+    add(12, BUR, an=0.35, nc=1300, nw=900)
+    add(110, V, (420, 1000, 2200), av=0.90, acc=8.0)
+    add(70, LIQ, (360, 950, 2650), av=0.60)
+    # your
+    add(50, LIQ, (300, 2050, 2900), av=0.50)
+    add(110, V, (520, 950, 2500), av=0.80, acc=5.0)
+    add(70, LIQ, (400, 1100, 1700), av=0.60)
+    # polka
+    add(40, CLO)
+    add(12, BUR, an=0.35, nc=1400, nw=900)
+    add(110, V, (720, 1120, 2500), av=0.95, acc=12.0)
+    add(60, LIQ, (360, 950, 2650), av=0.60)
+    add(45, CLO)
+    add(14, BUR, an=0.40, nc=2100, nw=1000)
+    add(55, V, (500, 1500, 2500), av=0.50)
+    # dotted
+    add(35, CLO, (300, 1400, 2500), av=0.06)
+    add(10, BUR, an=0.30, nc=3000, nw=1400)
+    add(110, V, (730, 1150, 2500), av=0.90, acc=9.0)
+    add(40, CLO)
+    add(12, BUR, an=0.40, nc=4500, nw=1800)
+    add(65, V, (420, 1800, 2600), av=0.65)
+    add(30, CLO, (300, 1700, 2600), av=0.06)
+    add(10, BUR, an=0.28, nc=3200, nw=1500)
+    # keister
+    add(45, CLO)
+    add(16, BUR, an=0.42, nc=2600, nw=1200)
+    add(110, V, (300, 2250, 3000), av=0.90, acc=12.0)
+    add(100, FRI, an=0.50, nc=6500, nw=1900)
+    add(40, CLO)
+    add(12, BUR, an=0.40, nc=4600, nw=1800)
+    add(110, V, (460, 1350, 1700), av=0.65)
+    # out
+    add(100, V, (760, 1250, 2500), av=0.90, acc=9.0)
+    add(60, V, (420, 950, 2300), av=0.60)
+    add(40, CLO)
+    add(12, BUR, an=0.38, nc=4500, nw=1800)
+    # of
+    add(55, V, (500, 1400, 2500), av=0.45)
+    add(55, VFR, (400, 1300, 2400), av=0.25, an=0.12, nc=3500, nw=2000)
+    # the
+    add(50, VFR, (400, 1450, 2500), av=0.28, an=0.12, nc=3000, nw=1800)
+    add(55, V, (500, 1500, 2500), av=0.50)
+    # fire
+    add(90, FRI, an=0.30, nc=4800, nw=2600)
+    add(110, V, (770, 1250, 2500), av=0.92, acc=10.0)
+    add(60, V, (430, 1900, 2600), av=0.60)
+    add(120, V, (460, 1350, 1700), av=0.62, drop=10.0)
+    add(120, SIL)
+    # You...
+    add(60, LIQ, (300, 2100, 2900), av=0.50, acc=8.0)
+    add(170, V, (320, 820, 2200), av=0.85, drop=14.0)
+    add(380, SIL)
+    # need
+    add(65, NAS, (260, 1400, 2500), av=0.40)
+    add(150, V, (300, 2250, 3000), av=0.92, acc=12.0)
+    add(35, CLO, (300, 2100, 2900), av=0.06)
+    add(12, BUR, an=0.30, nc=3200, nw=1500)
+    # a
+    add(60, V, (500, 1500, 2500), av=0.45)
+    # partner
+    add(40, CLO)
+    add(12, BUR, an=0.35, nc=1400, nw=900)
+    add(130, V, (730, 1150, 2500), av=0.95, acc=10.0)
+    add(70, LIQ, (400, 1150, 1650), av=0.60)
+    add(35, CLO)
+    add(10, BUR, an=0.25, nc=4300, nw=1800)
+    add(60, NAS, (260, 1300, 2400), av=0.40)
+    add(150, V, (460, 1350, 1700), av=0.60, drop=18.0)
+    add(150, SIL)
+
+    T = 0
+    for s in segs:
+        T += s['n']
+
+    times = np.arange(T) * 0.004
+    av = np.zeros(T)
+    an = np.zeros(T)
+    ncv = np.zeros(T)
+    nwv = np.ones(T) * 1500.0
+    codes = np.zeros(T, dtype=int)
+
+    def is_voiced(s):
+        return s['code'] in (V, NAS, LIQ, VFR) or (s['code'] == CLO and s['av'] > 0.0)
+
+    ct, f1s, f2s, f3s = [], [], [], []
+    accents = []
+    idx = 0
+    for si, s in enumerate(segs):
+        n = s['n']
+        sl = slice(idx, idx + n)
+        codes[sl] = s['code']
+        p = np.arange(n) / float(max(1, n - 1))
+        a = np.full(n, s['av'])
+        if is_voiced(s):
+            pv = si > 0 and is_voiced(segs[si - 1])
+            nv = si < len(segs) - 1 and is_voiced(segs[si + 1])
+            k = min(6, n)
+            if not pv:
+                a[:k] *= np.linspace(0.40, 1.0, k)
+            if not nv:
+                a[-k:] *= np.linspace(1.0, 0.45, k)
+            ctime = (idx + 0.5 * n) * 0.004
+            ct.append(ctime)
+            f1s.append(s['F'][0])
+            f2s.append(s['F'][1])
+            f3s.append(s['F'][2])
+        nn = np.full(n, s['an'])
+        if s['code'] in (FRI, VFR):
+            k1 = max(1, int(0.20 * n))
+            k2 = max(1, int(0.25 * n))
+            nn[:k1] *= np.linspace(0.30, 1.0, k1)
+            nn[-k2:] *= np.linspace(1.0, 0.25, k2)
+        elif s['code'] == BUR:
+            nn *= np.exp(-1.2 * p)
+        av[sl] = a
+        an[sl] = nn
+        ncv[sl] = s['nc']
+        nwv[sl] = s['nw']
+        if s['acc'] > 0.0:
+            accents.append(((idx + 0.5 * n) * 0.004, s['acc']))
+        if s['drop'] > 0.0:
+            av_drop = (idx, n, s['drop'])
+            accents.append(None)
+            accents.pop()
+            segs[si]['drop_slice'] = (idx, n)
+        idx += n
+
+    av = np.convolve(av, np.array([0.25, 0.5, 0.25]), mode='same')
+
+    ct = np.array(ct)
+    F1v = np.interp(times, ct, np.array(f1s))
+    F2v = np.interp(times, ct, np.array(f2s))
+    F3v = np.interp(times, ct, np.array(f3s))
+
+    act = np.where(av > 0.02)[0]
+    t0 = times[act[0]]
+    t1 = times[act[-1]]
+    frac = np.clip((times - t0) / max(1e-6, (t1 - t0)), 0.0, 1.0)
+    f0v = 116.0 - 20.0 * frac
+    for tc, amp in accents:
+        f0v += amp * np.exp(-0.5 * ((times - tc) / 0.065) ** 2)
+    for s in segs:
+        if 'drop_slice' in s:
+            i0, n = s['drop_slice']
+            f0v[i0:i0 + n] -= s['drop'] * np.linspace(0.0, 1.0, n)
+    f0v += 1.1 * np.sin(2.0 * np.pi * 4.7 * times)
+    jit = np.sin((np.arange(T) + 1.0) * 3.7719) * 9137.13
+    f0v += 1.2 * ((jit - np.floor(jit)) - 0.5)
+    f0v = np.clip(f0v, 78.0, 165.0)
+
+    Bs = (90.0, 120.0, 170.0, 260.0)
+    As = (1.0, 0.55, 0.30, 0.16)
+    kbase = np.arange(nb) + 1.0
+    hp_f = 1.0 / (1.0 + np.exp(-(freqs - 1200.0) / 400.0))
+    breath_shape = 1.0 / (1.0 + np.exp(-(freqs - 2500.0) / 700.0))
+
+    spec = np.zeros((nb, T))
+    for t in range(T):
+        mags = np.zeros(nb)
+        rr = np.sin(kbase * 12.9898 + (t + 1) * 78.233) * 43758.5453
+        rr = rr - np.floor(rr)
+        a = av[t]
+        if a > 0.005:
+            f0 = f0v[t]
+            Fs = (F1v[t], F2v[t], F3v[t], 3600.0)
+            nasal = codes[t] == NAS
+            mod = 0.86 + 0.14 * np.cos(2.0 * np.pi * f0 * times[t])
+            scale = 230.0 * a * mod
+            nh = int(7900.0 / f0)
+            for h in range(1, nh + 1):
+                fh = h * f0
+                src = 1.0 / (1.0 + (fh / 260.0) ** 1.6)
+                tr = 0.0
+                for Fi, Bi, Ai in zip(Fs, Bs, As):
+                    d = fh - Fi
+                    tr += Ai * Bi * Bi / (d * d + Bi * Bi)
+                if nasal:
+                    tr *= np.exp(-fh / 2600.0)
+                    dn = fh - 250.0
+                    tr += 0.55 * 14400.0 / (dn * dn + 14400.0)
+                m = scale * src * tr
+                kc = int(fh / df)
+                i0 = kc - 4
+                i1 = kc + 5
+                if i0 < 0:
+                    i0 = 0
+                if i1 > nb:
+                    i1 = nb
+                if i0 >= i1:
+                    continue
+                mags[i0:i1] += m * np.exp(-0.5 * ((freqs[i0:i1] - fh) / 26.0) ** 2)
+            mags += 80.0 * (0.05 * a) * breath_shape * (0.4 + 0.6 * rr)
+        if an[t] > 0.002:
+            sh = np.exp(-0.5 * ((freqs - ncv[t]) / nwv[t]) ** 2)
+            if codes[t] in (FRI, VFR):
+                sh = sh * hp_f
+            mags += 80.0 * an[t] * sh * (0.30 + 0.80 * rr)
+        spec[:, t] = mags
+
+    db = 20.0 * np.log10(np.maximum(spec, 1e-8) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db[~np.isfinite(db)] = -80.0
+    return db.astype(float)
+```

@@ -1,0 +1,170 @@
+def draw():
+    spectrogram = np.full((513, 1375), -80.0)
+    magnitude = np.zeros((513, 1375), dtype=np.float64)
+
+    sample_rate = 16000.0
+    hop = 64.0
+    bin_spacing = sample_rate / 1024.0
+    frame_times = np.arange(1375, dtype=np.float64) * hop / sample_rate
+    frequencies = np.arange(513, dtype=np.float64) * bin_spacing
+
+    window = np.hann(400)
+    window_sum = np.sum(window)
+    sample_offsets = (np.arange(400, dtype=np.float64) - 199.5) / sample_rate
+
+    score = [
+        (71, 0.025, 0.177, "saxophone"),
+        (72, 0.176, 0.315, "saxophone"),
+        (74, 0.379, 0.571, "saxophone"),
+        (71, 0.634, 0.930, "saxophone"),
+        (69, 0.983, 1.825, "saxophone"),
+        (67, 1.865, 1.975, "saxophone"),
+        (71, 1.987, 2.167, "saxophone"),
+        (69, 2.173, 3.067, "saxophone"),
+        (67, 3.125, 3.241, "saxophone"),
+        (71, 3.275, 3.420, "saxophone"),
+        (69, 3.426, 3.815, "saxophone"),
+        (74, 4.373, 4.623, "saxophone"),
+        (74, 4.663, 4.936, "saxophone"),
+        (76, 4.976, 5.098, "saxophone"),
+        (78, 5.104, 5.238, "saxophone"),
+        (79, 5.238, 5.469, "saxophone"),
+    ]
+
+    def hann_dirichlet(d):
+        return (
+            400.0
+            * np.sinc(d * (400.0 / 399.0))
+            / np.sinc(d / 399.0)
+            * np.exp(1j * np.pi * d)
+        )
+
+    def hann_line(d):
+        response = (
+            0.5 * hann_dirichlet(d)
+            - 0.25 * hann_dirichlet(d - 1.0)
+            - 0.25 * hann_dirichlet(d + 1.0)
+        )
+        return 0.5 * np.abs(response)
+
+    def formant(f):
+        return (
+            0.82
+            + 0.30 * np.exp(-0.5 * ((f - 950.0) / 420.0) ** 2)
+            + 0.22 * np.exp(-0.5 * ((f - 2200.0) / 650.0) ** 2)
+            + 0.14 * np.exp(-0.5 * ((f - 3900.0) / 950.0) ** 2)
+        )
+
+    air_band = (
+        np.exp(-0.5 * ((frequencies - 4300.0) / 1800.0) ** 2)
+        * np.clip((frequencies - 1600.0) / 700.0, 0.0, 1.0)
+    )
+    air_bins = np.flatnonzero(air_band > 0.002)
+    air_shape = air_band[air_bins]
+
+    for pitch, onset, offset, instrument in score:
+        active = np.flatnonzero(
+            (frame_times >= onset - 0.020)
+            & (frame_times <= offset + 0.020)
+        )
+        if active.size == 0:
+            continue
+
+        local_times = frame_times[active, None] + sample_offsets[None, :]
+        age = local_times - onset
+
+        attack = np.clip((local_times - onset) / 0.009, 0.0, 1.0)
+        release = np.clip((offset - local_times) / 0.030, 0.0, 1.0)
+        attack = 0.5 - 0.5 * np.cos(np.pi * attack)
+        release = 0.5 - 0.5 * np.cos(np.pi * release)
+
+        body = (
+            0.80 + 0.20 * np.exp(-np.maximum(age, 0.0) / 0.10)
+        ) * (
+            0.97 + 0.03 * np.sin(2.0 * np.pi * 3.3 * age + 0.4)
+        )
+        envelope = attack * release * body
+        weight = np.sum(envelope * window[None, :], axis=1) / window_sum
+
+        frame_age = frame_times[active] - onset
+        vibrato_ramp = np.clip(frame_age / 0.12, 0.0, 1.0)
+        cents = (
+            -22.0 * np.exp(-np.maximum(frame_age, 0.0) / 0.035)
+            + 6.0
+            * vibrato_ramp
+            * np.sin(2.0 * np.pi * 5.2 * frame_age + 0.2)
+        )
+        fundamental = 440.0 * np.exp2(
+            (pitch - 69.0) / 12.0 + cents / 1200.0
+        )
+        fundamental_center = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+        fundamental_formant = formant(fundamental_center)
+        max_harmonic = int(np.floor(7600.0 / fundamental_center))
+
+        for harmonic in range(1, max_harmonic + 1):
+            harmonic_frequency = fundamental * harmonic
+
+            if harmonic == 1:
+                profile = 1.0
+            elif harmonic == 2:
+                profile = 0.66
+            elif harmonic == 3:
+                profile = 0.48
+            elif harmonic == 4:
+                profile = 0.44
+            elif harmonic == 5:
+                profile = 0.34
+            elif harmonic == 6:
+                profile = 0.30
+            else:
+                profile = 0.25 * (7.0 / harmonic) ** 0.75
+
+            parity = 1.0 if harmonic % 2 == 1 else 0.92
+            rolloff = 1.0 / (1.0 + (harmonic_frequency / 7200.0) ** 2)
+            amplitude = (
+                0.60
+                * profile
+                * parity
+                * formant(harmonic_frequency)
+                / fundamental_formant
+                * rolloff
+            )
+
+            lo = int(np.floor(np.min(harmonic_frequency) / bin_spacing)) - 8
+            hi = int(np.ceil(np.max(harmonic_frequency) / bin_spacing)) + 8
+            lo = max(0, lo)
+            hi = min(512, hi)
+            bins = np.arange(lo, hi + 1)
+
+            delta = (
+                frequencies[bins][None, :] - harmonic_frequency[:, None]
+            ) / bin_spacing
+            contribution = (
+                amplitude * weight
+            )[:, None] * hann_line(delta)
+            magnitude[bins[:, None], active[None, :]] += contribution.T
+
+        texture = (
+            0.65
+            + 0.35
+            * np.sin(
+                0.61 * frame_times[active, None]
+                + 0.13 * frequencies[air_bins][None, :]
+                + 0.37 * pitch
+            )
+            * np.sin(
+                0.23 * frame_times[active, None]
+                - 0.07 * frequencies[air_bins][None, :]
+                + 0.8
+            )
+        )
+        air_amplitude = weight * (
+            0.020
+            + 0.060 * np.exp(-np.maximum(frame_age, 0.0) / 0.025)
+        )
+        air = air_amplitude[:, None] * air_shape[None, :] * texture
+        magnitude[air_bins[:, None], active[None, :]] += air.T
+
+    decibels = 20.0 * np.log10(np.maximum(magnitude, 1.0e-8) / 100.0)
+    spectrogram[:] = np.clip(decibels, -80.0, 0.0)
+    return spectrogram

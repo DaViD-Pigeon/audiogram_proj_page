@@ -1,0 +1,61 @@
+def draw():
+    syllables = [
+        (44, 520, 1450, 2500, 3, 1),
+        (40, 300, 2300, 3000, 3, 0),
+        (42, 500, 1800, 2800, 1, 1),
+        (38, 450, 2100, 2900, 2, 1),
+        (28, 500, 1700, 2700, 0, 0),
+        (46, 420, 1600, 2800, 4, 0),
+        (30, 450, 1900, 2700, 0, 0),
+        (40, 300, 2300, 3000, 3, 0),
+        (42, 350, 1900, 2900, 4, 0),
+        (44, 450, 1900, 2900, 1, 1),
+        (40, 350, 2500, 3200, 3, 0),
+        (44, 400, 1800, 2900, 4, 0),
+        (42, 450, 1600, 2800, 1, 1),
+        (46, 500, 1300, 2600, 4, 1),
+        (42, 350, 2200, 3000, 2, 0),
+        (40, 300, 2300, 3000, 3, 0),
+        (46, 350, 1800, 2800, 2, 1),
+        (42, 400, 1900, 2900, 2, 0),
+        (44, 700, 1250, 2700, 0, 0)
+    ]
+    total = 900
+    spec = np.full((513, total), -80.0, dtype=np.float64)
+    freq = np.arange(513, dtype=np.float64) * 15.625
+    t = 30
+    for i, item in enumerate(syllables):
+        dur, f1, f2, f3, tone, noisy = item
+        for j in range(dur):
+            u = j / max(1, dur - 1)
+            if tone == 1:
+                f0 = 132.0 + 8.0 * u
+            elif tone == 2:
+                f0 = 112.0 + 38.0 * u
+            elif tone == 3:
+                f0 = 128.0 - 24.0 * np.sin(np.pi * u) + 12.0 * u
+            elif tone == 4:
+                f0 = 154.0 - 42.0 * u
+            else:
+                f0 = 124.0 - 4.0 * u
+            if i == len(syllables) - 1:
+                f0 = 116.0 + 52.0 * u
+            v = np.zeros(513, dtype=np.float64)
+            v = v - 27.0 - 18.0 * np.log10(1.0 + freq / 700.0)
+            v = v + 19.0 * np.exp(-0.5 * ((freq - f1) / 105.0) ** 2)
+            v = v + 18.0 * np.exp(-0.5 * ((freq - f2) / 180.0) ** 2)
+            v = v + 12.0 * np.exp(-0.5 * ((freq - f3) / 260.0) ** 2)
+            nearest = np.rint(freq / f0) * f0
+            dist = freq - nearest
+            harmonic = -17.0 + 17.0 * np.exp(-0.5 * (dist / 11.0) ** 2)
+            v = v + harmonic
+            if noisy and j < max(5, dur // 4):
+                strength = 1.0 - j / max(5.0, dur / 4.0)
+                noise = -38.0 - 10.0 * np.log10(1.0 + freq / 900.0)
+                v = np.maximum(v, noise + 12.0 * strength)
+            v = np.clip(v, -80.0, 0.0)
+            spec[:, t + j] = v
+        t += dur + (3 if i in (2, 6, 10, 14) else 1)
+    mag = 100.0 * np.power(10.0, spec / 20.0)
+    out = 20.0 * np.log10(np.maximum(mag, 1e-6) / 100.0)
+    return np.clip(out, -80.0, 0.0)

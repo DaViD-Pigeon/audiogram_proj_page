@@ -1,0 +1,158 @@
+def draw():
+    hop = 4.0
+    FM = {
+        'ae': (660, 1720, 2410), 'n': (250, 1250, 2300), 'u': (300, 870, 2250),
+        'U': (440, 1020, 2240), 'j': (270, 2200, 3000), 'o': (570, 840, 2410),
+        'r': (450, 1300, 1650), 'l': (360, 1000, 2700), 'o1': (450, 950, 2400),
+        'o2': (340, 800, 2300), 'schwa': (500, 1450, 2500), 'a': (730, 1090, 2440),
+        'I': (390, 1990, 2550), 'i': (270, 2200, 3000), 'er': (480, 1350, 1700),
+        'a2': (330, 2000, 2700), 'au2': (440, 1020, 2240), 'bar': (250, 1200, 2300),
+        'dh': (300, 1400, 2500),
+    }
+    segs = []
+    cur = [0]
+
+    def add(d, fm=None, v=0.0, n=0.0, nc=3000, nw=1500):
+        segs.append([d, fm, v, n, nc, nw, cur[0]])
+
+    def vow(d, name, v=1.0):
+        add(d, FM[name], v)
+
+    def stop(clo, nc, nw, nb, asp, voiced=False, bd=12):
+        if voiced:
+            add(clo, FM['bar'], 0.12)
+        else:
+            add(clo)
+        add(bd, None, 0.0, nb, nc, nw)
+        if asp > 0:
+            add(asp, None, 0.0, nb * 0.35, 1800, 1300)
+
+    def pause(d):
+        add(d)
+        cur[0] += 1
+
+    pause(200)
+    # and
+    vow(110, 'ae', 1.0); vow(55, 'n', 0.4)
+    stop(35, 3500, 1500, 1.5, 0, True)
+    # pull
+    stop(55, 1500, 1000, 2.0, 28)
+    vow(100, 'U', 1.0); vow(65, 'l', 0.6)
+    # your
+    vow(45, 'j', 0.6); vow(105, 'o', 1.0); vow(75, 'r', 0.7)
+    # polka
+    stop(55, 1500, 1000, 2.0, 28)
+    vow(65, 'o1', 1.0); vow(65, 'o2', 0.9); vow(55, 'l', 0.6)
+    stop(55, 2200, 1200, 2.0, 30)
+    vow(70, 'schwa', 0.8)
+    # dotted
+    stop(38, 3500, 1500, 1.5, 0, True)
+    vow(105, 'a', 1.0)
+    stop(50, 4000, 1800, 1.8, 20)
+    vow(55, 'I', 0.8)
+    stop(38, 3500, 1500, 1.5, 0, True)
+    # keister
+    stop(55, 2500, 1200, 2.0, 30)
+    vow(95, 'a', 1.0); vow(85, 'a2', 0.9)
+    add(100, None, 0.0, 2.5, 6200, 1600)
+    stop(40, 4500, 1800, 1.8, 15)
+    vow(110, 'er', 0.85)
+    # out
+    vow(95, 'a', 1.0); vow(75, 'au2', 0.9)
+    stop(50, 4000, 1800, 1.8, 0)
+    # of
+    vow(55, 'schwa', 0.7)
+    add(50, FM['dh'], 0.3, 0.6, 4500, 2000)
+    # the
+    add(40, FM['dh'], 0.3, 0.8, 4500, 2000)
+    vow(55, 'schwa', 0.8)
+    # fire
+    add(90, None, 0.0, 1.2, 5000, 2500)
+    vow(95, 'a', 0.95); vow(75, 'a2', 0.85); vow(90, 'er', 0.6)
+    pause(330)
+    # You
+    vow(45, 'j', 0.6); vow(230, 'u', 0.95)
+    pause(480)
+    # need
+    vow(60, 'n', 0.4); vow(130, 'i', 1.0)
+    stop(38, 3500, 1500, 1.5, 0, True)
+    # a
+    vow(65, 'schwa', 0.8)
+    # partner
+    stop(55, 1500, 1000, 2.0, 28)
+    vow(115, 'a', 1.0); vow(65, 'r', 0.7)
+    stop(45, 4000, 1800, 1.8, 20)
+    vow(55, 'n', 0.4); vow(150, 'er', 0.65)
+    pause(250)
+
+    total = sum(s[0] for s in segs)
+    sc = min(1.0, 1400.0 * hop / total)
+    # fill formants
+    last = None
+    for s in reversed(segs):
+        if s[1] is None:
+            s[1] = last
+        else:
+            last = s[1]
+    prev = (500, 1500, 2500)
+    for s in segs:
+        if s[1] is None:
+            s[1] = prev
+        else:
+            prev = s[1]
+
+    F = []; V = []; N = []; NC = []; NW = []; PH = []
+    for s in segs:
+        k = max(1, int(round(s[0] * sc / hop)))
+        for _ in range(k):
+            F.append(s[1]); V.append(s[2]); N.append(s[3])
+            NC.append(s[4]); NW.append(s[5]); PH.append(s[6])
+    T = len(V)
+    F = np.array(F, dtype=float); V = np.array(V, dtype=float)
+    N = np.array(N, dtype=float); NC = np.array(NC, dtype=float)
+    NW = np.array(NW, dtype=float); PH = np.array(PH)
+
+    def smooth(x, w):
+        ker = np.ones(w) / w
+        p = w // 2
+        if x.ndim == 1:
+            xp = np.concatenate([np.full(p, x[0]), x, np.full(p, x[-1])])
+            return np.convolve(xp, ker, mode='valid')
+        return np.stack([smooth(x[:, j], w) for j in range(x.shape[1])], axis=1)
+
+    F = smooth(F, 9)
+    V = smooth(V, 3)
+
+    # f0 contour
+    f0s = np.zeros(T)
+    starts = {0: (128, 98), 1: (116, 100), 2: (112, 90), 3: (100, 90)}
+    for p in np.unique(PH):
+        idx = np.where(PH == p)[0]
+        a, b = starts.get(int(p), (110, 95))
+        fr = np.linspace(0, 1, len(idx))
+        f0s[idx] = a + (b - a) * fr + 4.0 * np.sin(2 * np.pi * fr * 4.0)
+    f0s = smooth(f0s, 9)
+
+    f = np.arange(513) * 16000.0 / 1024.0
+    tilt = 1.0 / (1.0 + (f / 2500.0) ** 2)
+    low = np.minimum(1.0, f / 150.0)
+    Bw = (70.0, 100.0, 150.0)
+    G = (1.0, 0.7, 0.4)
+    out = np.full((513, T), -80.0)
+    for i in range(T):
+        m = np.zeros(513)
+        if V[i] > 0.01:
+            f0 = f0s[i]
+            hv = np.arange(1, int(5800 / f0) + 1) * f0
+            comb = np.exp(-0.5 * ((f[None, :] - hv[:, None]) / 28.0) ** 2).sum(0)
+            env = np.zeros(513)
+            for k in range(3):
+                env += G[k] / (1.0 + ((f - F[i, k]) / Bw[k]) ** 2)
+            base = env * tilt * low
+            m += V[i] * (0.2 * comb * base + 0.004 * base)
+        if N[i] > 0.0:
+            m += 0.01 * N[i] * np.exp(-0.5 * ((f - NC[i]) / NW[i]) ** 2)
+        db = 20.0 * np.log10(m + 1e-9)
+        out[:, i] = np.clip(db, -80.0, 0.0)
+    out = np.nan_to_num(out, nan=-80.0, neginf=-80.0, posinf=0.0)
+    return out.astype(float)

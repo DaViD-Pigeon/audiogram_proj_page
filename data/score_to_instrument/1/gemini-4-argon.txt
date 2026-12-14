@@ -1,0 +1,189 @@
+```python
+def draw():
+    score = [
+        {"pitch": 66, "onset": 0.025, "offset": 0.313, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 0.313, "offset": 0.443, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 0.448, "offset": 0.611, "instrument": "saxophone"},
+        {"pitch": 71, "onset": 0.617, "offset": 0.867, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 0.936, "offset": 1.168, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 1.256, "offset": 1.493, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 1.569, "offset": 1.888, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 1.887, "offset": 2.457, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 2.532, "offset": 2.758, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 2.805, "offset": 3.066, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 3.113, "offset": 3.434, "instrument": "saxophone"},
+        {"pitch": 62, "onset": 3.434, "offset": 3.554, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 3.583, "offset": 3.727, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 3.727, "offset": 4.054, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 4.054, "offset": 4.188, "instrument": "saxophone"},
+        {"pitch": 67, "onset": 4.188, "offset": 4.321, "instrument": "saxophone"},
+        {"pitch": 69, "onset": 4.326, "offset": 4.610, "instrument": "saxophone"},
+        {"pitch": 66, "onset": 4.640, "offset": 4.872, "instrument": "saxophone"},
+    ]
+
+    n_bins = 513
+    n_frames = 1225
+    hop_sec = 0.004
+    bin_hz = 15.625
+    win_ratio = 400.0 / 1024.0
+
+    mag_sq = np.zeros((n_bins, n_frames), dtype=np.float64)
+    freqs_all = np.arange(n_bins, dtype=np.float64)[:, None] * bin_hz
+
+    # Saxophone body and mouthpiece acoustic formant function
+    def sax_formant(f):
+        f1 = 0.48 * np.exp(-0.5 * ((f - 780.0) / 370.0) ** 2)
+        f2 = 0.42 * np.exp(-0.5 * ((f - 1950.0) / 520.0) ** 2)
+        f3 = 0.22 * np.exp(-0.5 * ((f - 3250.0) / 600.0) ** 2)
+        roll = np.exp(-((f / 5100.0) ** 2.2))
+        return (1.0 + f1 + f2 + f3) * roll
+
+    base_weights = {
+        1: 1.00,
+        2: 1.12,
+        3: 0.86,
+        4: 0.60,
+        5: 0.48,
+        6: 0.36,
+    }
+
+    n_notes = len(score)
+    for i, note in enumerate(score):
+        pitch = note["pitch"]
+        onset = note["onset"]
+        offset = note["offset"]
+        dur = offset - onset
+
+        f_base = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+
+        touches_next = (i + 1 < n_notes) and (score[i + 1]["onset"] - offset <= 0.016)
+        same_pitch_next = touches_next and (score[i + 1]["pitch"] == pitch)
+        touches_prev = (i > 0) and (onset - score[i - 1]["offset"] <= 0.016)
+        same_pitch_prev = touches_prev and (score[i - 1]["pitch"] == pitch)
+
+        if same_pitch_next:
+            eff_offset = offset - 0.014
+            rel_time = 0.014
+            tail_time = 0.004
+            tail_level = 0.015
+        elif touches_next:
+            eff_offset = offset - 0.004
+            rel_time = 0.016
+            tail_time = 0.006
+            tail_level = 0.03
+        else:
+            gap_next = (score[i + 1]["onset"] - offset) if (i + 1 < n_notes) else 0.016
+            eff_offset = offset
+            rel_time = min(0.026, 0.35 * dur)
+            tail_time = min(0.020, max(0.004, 0.45 * gap_next))
+            tail_level = 0.07
+
+        atk_time = 0.015 if (same_pitch_prev or touches_prev) else 0.022
+        atk_time = min(atk_time, 0.35 * dur)
+
+        t_start = max(0, int(np.floor(onset / hop_sec)))
+        t_end = min(n_frames - 1, int(np.ceil((eff_offset + tail_time) / hop_sec)) + 1)
+        if t_end <= t_start:
+            continue
+
+        t_idx = np.arange(t_start, t_end, dtype=np.float64)[None, :]
+        t_sec = t_idx * hop_sec
+        tau = t_sec - onset
+        eff_dur = max(0.020, eff_offset - onset)
+
+        # Piecewise smooth temporal envelope
+        env = np.zeros_like(tau)
+
+        m_atk = (tau >= 0.0) & (tau < atk_time)
+        env = np.where(m_atk, 0.5 - 0.5 * np.cos(np.pi * np.clip(tau / atk_time, 0.0, 1.0)), env)
+
+        sus_end = eff_dur - rel_time
+        m_sus = (tau >= atk_time) & (tau <= sus_end)
+        sus_prog = np.clip((tau - atk_time) / max(0.01, sus_end - atk_time), 0.0, 1.0)
+        bite = 0.06 * np.exp(-((tau - atk_time - 0.012) / 0.018) ** 2)
+        swell = (0.07 * np.sin(np.pi * sus_prog)) if dur > 0.22 else 0.0
+        sus_val = 0.93 + bite + swell
+        env = np.where(m_sus, sus_val, env)
+
+        m_rel = (tau > sus_end) & (tau <= eff_dur)
+        rel_prog = np.clip((tau - sus_end) / max(0.004, rel_time), 0.0, 1.0)
+        end_sus_val = 0.93 + (0.07 * np.sin(np.pi * 1.0) if dur > 0.22 else 0.0)
+        rel_val = tail_level + (end_sus_val - tail_level) * (0.5 + 0.5 * np.cos(np.pi * rel_prog))
+        env = np.where(m_rel, rel_val, env)
+
+        m_tail = (tau > eff_dur) & (tau <= eff_dur + tail_time)
+        tail_prog = np.clip((tau - eff_dur) / max(0.002, tail_time), 0.0, 1.0)
+        tail_val = tail_level * (0.5 + 0.5 * np.cos(np.pi * tail_prog))
+        env = np.where(m_tail, tail_val, env)
+
+        # Reed pitch scoop at attack + delayed vibrato on sustained notes
+        scoop_depth = -0.006 if touches_prev else -0.0085
+        scoop = scoop_depth * np.exp(-np.maximum(0.0, tau) / 0.009)
+
+        vib_env = (
+            np.clip((tau - 0.065) / 0.095, 0.0, 1.0)
+            * np.clip((eff_dur - tau) / 0.045, 0.0, 1.0)
+        )
+        if dur < 0.18:
+            vib_env = 0.0 * vib_env
+        vib_phase = 2.0 * np.pi * 5.4 * (tau - 0.065)
+        vib_fm = 0.0052 * vib_env * np.sin(vib_phase)
+        vib_am = 1.0 + 0.038 * vib_env * np.sin(vib_phase + 0.45)
+
+        f0_t = f_base * (1.0 + scoop + vib_fm)
+        base_amp = 30.5 * vib_am
+
+        # Attack brightness boost for upper harmonics
+        atk_bright = np.exp(-((tau - (atk_time + 0.010)) / 0.020) ** 2)
+
+        for h in range(1, 23):
+            fh_t = h * f0_t
+            if np.min(fh_t) >= 7650.0:
+                break
+
+            w_h = base_weights.get(h, 1.85 * (h ** -1.35))
+            formant_h = sax_formant(fh_t)
+
+            # Nonlinear reed brightness scaling with envelope
+            gamma = 1.0 + 0.055 * (h - 1)
+            env_h = (np.maximum(env, 0.0) ** gamma)
+            bright_h = 1.0 + 0.24 * (min(h - 1, 6) / 6.0) * atk_bright
+
+            amp_h = base_amp * w_h * formant_h * env_h * bright_h
+
+            k0_t = fh_t / bin_hz
+            k_min = max(1, int(np.floor(np.min(k0_t))) - 8)
+            k_max = min(n_bins - 1, int(np.ceil(np.max(k0_t))) + 8)
+            if k_max < k_min:
+                continue
+
+            k_bins = np.arange(k_min, k_max + 1, dtype=np.float64)[:, None]
+            delta = (k_bins - k0_t) * win_ratio
+
+            # Exact 400-sample Hann window main lobe + first sidelobe kernel
+            lobe = np.abs(
+                np.sinc(delta)
+                + 0.5 * np.sinc(delta - 1.0)
+                + 0.5 * np.sinc(delta + 1.0)
+            )
+            lobe = np.where(np.abs(delta) <= 2.75, lobe, 0.0)
+
+            mag_sq[k_min : k_max + 1, t_start:t_end] += (amp_h * lobe) ** 2
+
+        # Subtle reed chiff at onset and breath resonance floor during sustain
+        chiff_env = np.exp(-((tau - 0.008) / 0.011) ** 2) * (tau >= 0.0)
+        breath_env = (0.38 * (np.maximum(env, 0.0) ** 0.85) + 0.95 * chiff_env)
+        texture = 0.78 + 0.22 * np.sin(0.73 * freqs_all / bin_hz + 1.9 * t_idx)
+        breath_spec = (
+            np.exp(-0.5 * ((freqs_all - 850.0) / 420.0) ** 2)
+            + 0.85 * np.exp(-0.5 * ((freqs_all - 2050.0) / 650.0) ** 2)
+            + 0.35 * np.exp(-0.5 * ((freqs_all - 3400.0) / 700.0) ** 2)
+        ) * np.clip((freqs_all - 180.0) / 250.0, 0.0, 1.0)
+
+        breath_mag = 0.62 * breath_env * breath_spec * texture
+        mag_sq[:, t_start:t_end] += breath_mag ** 2
+
+    mag = np.sqrt(mag_sq)
+    db = 20.0 * np.log10(np.maximum(mag, 1e-2) / 100.0)
+    return np.clip(db, -80.0, 0.0)
+```

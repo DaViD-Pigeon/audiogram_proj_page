@@ -1,0 +1,75 @@
+def draw():
+    S = np.zeros((513, 1390), dtype=np.float64)
+    t = np.arange(1390) * 0.004
+    idx = np.arange(1390)
+    notes = [
+        (67, 0.025, 1.058, 'clarinet'),
+        (79, 0.066, 0.759, 'flute'),
+        (72, 0.078, 0.791, 'oboe'),
+        (60, 0.095, 0.81, 'bassoon'),
+        (76, 0.107, 0.738, 'flute'),
+        (76, 0.738, 1.109, 'flute'),
+        (79, 0.759, 1.128, 'flute'),
+        (72, 0.79, 1.143, 'oboe'),
+        (60, 0.81, 1.156, 'bassoon'),
+        (64, 1.064, 1.261, 'clarinet'),
+        (76, 1.11, 1.487, 'flute'),
+        (79, 1.128, 1.544, 'flute'),
+        (72, 1.143, 1.541, 'oboe'),
+        (60, 1.155, 1.516, 'bassoon'),
+        (64, 1.262, 1.503, 'clarinet'),
+        (76, 1.486, 2.87, 'flute'),
+        (64, 1.502, 2.841, 'clarinet'),
+        (60, 1.517, 2.858, 'bassoon'),
+        (72, 1.541, 2.817, 'oboe'),
+        (79, 1.544, 2.919, 'flute'),
+        (64, 2.841, 3.589, 'clarinet'),
+        (72, 2.847, 3.509, 'oboe'),
+        (60, 2.858, 3.654, 'bassoon'),
+        (76, 2.87, 3.718, 'flute'),
+        (79, 2.919, 3.485, 'flute'),
+        (72, 3.532, 4.618, 'oboe'),
+        (55, 4.269, 5.556, 'bassoon'),
+        (62, 4.304, 5.531, 'clarinet'),
+        (74, 4.629, 4.879, 'oboe'),
+        (70, 4.902, 5.192, 'oboe'),
+        (69, 5.191, 5.556, 'oboe'),
+    ]
+    params = {
+        'flute': (45.0, 0.06, 0.004),
+        'clarinet': (40.0, 0.045, 0.0),
+        'oboe': (35.0, 0.035, 0.005),
+        'bassoon': (48.0, 0.05, 0.0),
+    }
+    for pitch, onset, offset, inst in notes:
+        f0 = 440.0 * 2.0 ** ((pitch - 69) / 12.0)
+        amp0, att, vib = params[inst]
+        dur = offset - onset
+        rel = min(0.09, dur * 0.35)
+        env = np.clip((t - onset) / att, 0.0, 1.0) * np.clip((offset - t) / rel, 0.0, 1.0)
+        env = env * np.exp(-0.25 * np.clip(t - onset, 0.0, None))
+        K = int(min(16, 8000.0 / f0))
+        for k in range(1, K + 1):
+            if inst == 'flute':
+                w = 1.0 / k ** 1.8 if k <= 8 else 0.0
+            elif inst == 'clarinet':
+                w = (1.0 / k ** 1.05) if (k % 2 == 1) else (0.12 / k ** 1.2)
+            elif inst == 'oboe':
+                w = 1.0 / k ** 0.85 if k <= 14 else 0.0
+            else:
+                w = 1.0 / k if k <= 10 else 0.0
+            if w <= 0.0:
+                continue
+            if vib > 0.0:
+                f = f0 * k * (1.0 + vib * np.sin(2.0 * np.pi * 5.2 * t + 0.7 * k))
+            else:
+                f = np.full(1390, f0 * k)
+            bpos = f / 15.625
+            b0 = np.floor(bpos).astype(np.int64)
+            fr = bpos - b0
+            a = amp0 * w * env
+            np.add.at(S, (np.clip(b0, 0, 512), idx), a * (1.0 - fr))
+            np.add.at(S, (np.clip(b0 + 1, 0, 512), idx), a * fr)
+    dB = 20.0 * np.log10(np.maximum(S, 1e-12) / 100.0)
+    dB = np.clip(dB, -80.0, 0.0)
+    return np.where(S > 0.0, dB, -80.0)

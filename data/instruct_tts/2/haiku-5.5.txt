@@ -1,0 +1,66 @@
+def draw():
+    sr = 16000.0
+    nb = 513
+    T = 950
+    hop = 0.004
+    tt = np.arange(T) * hop
+    fr = np.arange(nb) * sr / 1024.0
+    S = np.full((nb, T), -80.0)
+
+    def fenv(f, F1, F2, F3):
+        lvl = -0.012 * f
+        for F, B, A in ((F1, 80.0, 25.0), (F2, 120.0, 18.0), (F3, 160.0, 10.0)):
+            lvl = lvl + A * np.exp(-0.5 * ((f - F) / B) ** 2)
+        return lvl
+
+    # Pitch contour: high exclamatory "Wow", elevated range, upward inflections on "Hey"
+    pt = [0.20, 0.25, 0.45, 0.62, 0.90, 1.05, 1.10, 1.30, 1.62, 1.80,
+          1.95, 2.10, 2.30, 2.50, 2.70, 2.92, 3.10, 3.35]
+    pf = [200.0, 235.0, 215.0, 170.0, 150.0, 140.0, 135.0, 130.0, 140.0, 165.0,
+          150.0, 160.0, 140.0, 135.0, 130.0, 128.0, 130.0, 120.0]
+
+    # (start, end, F1 start, F1 end, F2 start, F2 end, F3, amplitude)
+    voiced = [
+        (0.20, 0.62, 700.0, 450.0, 1200.0, 800.0, 2500.0, 1.0),   # Wow
+        (0.90, 1.05, 700.0, 650.0, 1700.0, 1600.0, 2500.0, 0.9),  # thank
+        (1.10, 1.30, 300.0, 320.0, 800.0, 850.0, 2400.0, 0.9),    # you
+        (1.62, 1.95, 500.0, 420.0, 2000.0, 2300.0, 2800.0, 1.0),  # Hey
+        (2.10, 2.25, 700.0, 650.0, 1200.0, 1300.0, 2500.0, 0.9),  # I'm
+        (2.30, 2.45, 450.0, 450.0, 1000.0, 1000.0, 2400.0, 0.9),  # sure
+        (2.50, 2.65, 300.0, 300.0, 2200.0, 2200.0, 3000.0, 0.8),  # he
+        (2.72, 2.85, 450.0, 400.0, 900.0, 850.0, 2400.0, 0.8),    # would
+        (2.95, 3.10, 700.0, 400.0, 1200.0, 2000.0, 2500.0, 0.9),  # like
+        (3.15, 3.35, 300.0, 300.0, 800.0, 800.0, 2400.0, 0.8),    # too
+    ]
+
+    for a, b, F1a, F1b, F2a, F2b, F3, amp in voiced:
+        idx = np.where((tt >= a) & (tt < b))[0]
+        for i in idx:
+            u = (tt[i] - a) / (b - a)
+            f0 = np.interp(tt[i], pt, pf)
+            F1 = F1a + (F1b - F1a) * u
+            F2 = F2a + (F2b - F2a) * u
+            hs = np.arange(f0, 7500.0, f0)
+            lev = -10.0 + 20.0 * np.log10(amp) + fenv(hs, F1, F2, F3)
+            bins = np.round(hs * 1024.0 / sr).astype(int)
+            for dk, dl in ((0, 0.0), (-1, -6.0), (1, -6.0)):
+                bb = np.clip(bins + dk, 0, nb - 1)
+                S[bb, i] = np.maximum(S[bb, i], lev + dl)
+
+    # Unvoiced fricative / breath segments
+    noise = [
+        (0.80, 0.90, 6000.0, 1500.0, -20.0),  # th
+        (1.50, 1.62, 2500.0, 1200.0, -28.0),  # h
+        (2.22, 2.32, 3500.0, 1000.0, -20.0),  # sh
+        (2.45, 2.50, 2500.0, 1200.0, -30.0),  # h
+    ]
+    for a, b, c, w, lv in noise:
+        idx = np.where((tt >= a) & (tt < b))[0]
+        for i in idx:
+            S[:, i] = np.maximum(S[:, i], lv - 0.5 * ((fr - c) / w) ** 2)
+
+    # Convert through magnitude domain with reference 100, then clip to [-80, 0]
+    mag = 100.0 * 10.0 ** (S / 20.0)
+    out = 20.0 * np.log10(np.maximum(mag, 1e-12) / 100.0)
+    out = np.clip(out, -80.0, 0.0)
+    return out.astype(np.float64)

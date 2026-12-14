@@ -1,0 +1,145 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    win_len = 400
+    hop = 64
+    n_frames = 1375
+    n_bins = 513
+
+    times = np.arange(n_frames, dtype=float) * hop / sr
+    bin_hz = np.arange(n_bins, dtype=float) * sr / nfft
+    magnitude = np.zeros((n_bins, n_frames), dtype=float)
+
+    notes = [
+        (71, 0.025, 0.177),
+        (72, 0.176, 0.315),
+        (74, 0.379, 0.571),
+        (71, 0.634, 0.930),
+        (69, 0.983, 1.825),
+        (67, 1.865, 1.975),
+        (71, 1.987, 2.167),
+        (69, 2.173, 3.067),
+        (67, 3.125, 3.241),
+        (71, 3.275, 3.420),
+        (69, 3.426, 3.815),
+        (74, 4.373, 4.623),
+        (74, 4.663, 4.936),
+        (76, 4.976, 5.098),
+        (78, 5.104, 5.238),
+        (79, 5.238, 5.469),
+    ]
+
+    def dirichlet(x):
+        return (
+            win_len
+            * np.sinc(x * win_len / nfft)
+            / np.sinc(x / nfft)
+            * np.exp(-1j * np.pi * x * (win_len - 1) / nfft)
+        )
+
+    def hann_response(delta):
+        shift = nfft / win_len
+        return np.abs(
+            0.5 * dirichlet(delta)
+            - 0.25 * dirichlet(delta - shift)
+            - 0.25 * dirichlet(delta + shift)
+        )
+
+    def formant_gain(freq):
+        lf = np.log2(np.maximum(freq, 1.0))
+        gain = (
+            0.20
+            + 0.95 * np.exp(-0.5 * ((lf - np.log2(650.0)) / 0.50) ** 2)
+            + 0.80 * np.exp(-0.5 * ((lf - np.log2(1450.0)) / 0.42) ** 2)
+            + 0.42 * np.exp(-0.5 * ((lf - np.log2(2700.0)) / 0.48) ** 2)
+            + 0.14 * np.exp(-0.5 * ((lf - np.log2(4800.0)) / 0.55) ** 2)
+        )
+        return gain / (1.0 + (freq / 6800.0) ** 4)
+
+    attack = 0.026
+    release = 0.046
+
+    for note_index, (pitch, onset, offset) in enumerate(notes):
+        f0 = 440.0 * 2.0 ** ((pitch - 69) / 12.0)
+        max_harmonic = int(7600.0 // f0)
+        harmonic_numbers = np.arange(1, max_harmonic + 1, dtype=float)
+        harmonic_freqs = harmonic_numbers * f0
+
+        harmonic_amps = (
+            harmonic_numbers ** -0.72
+            * formant_gain(harmonic_freqs)
+        )
+        harmonic_amps *= 0.38 / np.max(harmonic_amps)
+
+        attack_phase = np.clip((times - onset) / attack, 0.0, 1.0)
+        release_phase = np.clip((offset - times) / release, 0.0, 1.0)
+        envelope = (
+            (0.5 - 0.5 * np.cos(np.pi * attack_phase))
+            * (0.5 - 0.5 * np.cos(np.pi * release_phase))
+        )
+        envelope *= 0.92 + 0.08 * np.exp(-np.maximum(times - onset, 0.0) / 0.22)
+
+        active = np.nonzero(envelope > 0.0)[0]
+        if active.size == 0:
+            continue
+
+        tt = times[active]
+        env = envelope[active]
+        rel = release_phase[active]
+
+        vibrato_depth = 9.0 * np.clip((tt - onset - 0.14) / 0.18, 0.0, 1.0)
+        vibrato_phase = 2.0 * np.pi * 5.2 * (tt - onset) + 0.7 * note_index
+        vibrato = vibrato_depth * np.sin(vibrato_phase)
+        instantaneous_f0 = f0 * 2.0 ** (vibrato / 1200.0)
+        tremolo = 1.0 + 0.05 * (vibrato_depth / 9.0) * np.sin(vibrato_phase + 0.6)
+
+        brightness = (
+            1.0 + 0.45 * np.exp(-np.maximum(tt - onset, 0.0) / 0.045)
+        ) * (0.80 + 0.20 * rel)
+
+        for h_index, h in enumerate(harmonic_numbers):
+            harmonic_f = h * instantaneous_f0
+            delta = (
+                harmonic_f[:, None] - bin_hz[None, :]
+            ) / (sr / nfft)
+            line = hann_response(delta)
+            harmonic_envelope = (
+                harmonic_amps[h_index]
+                * env
+                * tremolo
+                * brightness ** (0.16 * (h - 1.0))
+            )
+            magnitude[:, active] += line.T * harmonic_envelope[None, :]
+
+        noise_lf = np.log2(np.maximum(bin_hz, 1.0))
+        noise_shape = (
+            0.06
+            + 0.85 * np.exp(-0.5 * ((noise_lf - np.log2(1200.0)) / 0.70) ** 2)
+            + 0.55 * np.exp(-0.5 * ((noise_lf - np.log2(3200.0)) / 0.60) ** 2)
+            + 0.20 * np.exp(-0.5 * ((noise_lf - np.log2(5800.0)) / 0.50) ** 2)
+        )
+        noise_shape *= np.clip(bin_hz / 350.0, 0.0, 1.0)
+
+        frame_ids = active[None, :].astype(float)
+        bin_ids = np.arange(n_bins, dtype=float)[:, None]
+        hash_value = np.sin(
+            bin_ids * 12.9898
+            + frame_ids * 78.233
+            + note_index * 17.123
+        ) * 43758.5453
+        noise_fraction = hash_value - np.floor(hash_value)
+
+        breath = (
+            0.16
+            + 0.75 * np.exp(-np.maximum(tt - onset, 0.0) / 0.035)
+        ) * np.sqrt(env)
+        magnitude[:, active] += (
+            noise_shape[:, None]
+            * breath[None, :]
+            * (0.35 + 0.65 * noise_fraction)
+        )
+
+    output = np.full(magnitude.shape, -80.0, dtype=float)
+    nonzero = magnitude > 1e-12
+    output[nonzero] = 20.0 * np.log10(magnitude[nonzero] / 100.0)
+    return np.clip(output, -80.0, 0.0)

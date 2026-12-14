@@ -1,0 +1,97 @@
+def draw():
+    n_fft = 1024
+    sr = 16000
+    hop = 64
+    n_frames = 1171
+    n_bins = 513
+    bin_hz = sr / n_fft
+    grid = np.full((n_bins, n_frames), -80.0)
+    mag = np.zeros_like(grid)
+    lead = 0.04
+    trail = 0.04
+    total_time = n_frames * hop / sr
+    span = total_time - lead - trail
+    compress = span / 4.681
+    def midi_to_freq(m):
+        return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
+    def formant_env(f):
+        env = 0.0
+        formants = [(700.0, 130.0, 1.0), (1200.0, 200.0, 0.6), (2600.0, 250.0, 0.4), (3400.0, 300.0, 0.2)]
+        for fc, bw, gain in formants:
+            env += gain * np.exp(-0.5 * ((f - fc) / bw) ** 2)
+        return env
+    def get_pitch_env(score_t):
+        if 0.0 <= score_t < 1.45:
+            if score_t < 0.05:
+                env = score_t / 0.05
+            elif score_t > 1.35:
+                env = (1.45 - score_t) / 0.1
+            else:
+                env = 1.0
+            env = max(0.0, min(1.0, env))
+            if env <= 0:
+                return None
+            return midi_to_freq(66), env
+        if 1.8 <= score_t <= 4.681:
+            if score_t < 2.777:
+                pitch = 59
+            elif score_t < 3.417:
+                pitch = 71
+            elif score_t < 4.084:
+                pitch = 69
+            else:
+                pitch = 68
+            if score_t < 1.8 + 0.05:
+                env = (score_t - 1.8) / 0.05
+            elif score_t > 4.681 - 0.12:
+                env = (4.681 - score_t) / 0.12
+            else:
+                env = 1.0
+            if abs(score_t - 4.341) < 0.03:
+                d = abs(score_t - 4.341) / 0.03
+                env *= 0.7 + 0.3 * d
+            env = max(0.0, min(1.0, env))
+            if env <= 0:
+                return None
+            return midi_to_freq(pitch), env
+        return None
+    for i in range(n_frames):
+        time = i * 0.004
+        score_t = (time - lead) / compress
+        pe = get_pitch_env(score_t)
+        if pe is None:
+            continue
+        f0_base, env = pe
+        vib = 0.35 * np.sin(2.0 * np.pi * 5.5 * score_t + 1.0)
+        drift = 0.08 * np.sin(2.0 * np.pi * 0.7 * score_t)
+        f0 = f0_base * (2.0 ** ((vib + drift) / 12.0))
+        max_h = int(7900.0 / f0)
+        if max_h < 1:
+            max_h = 1
+        for h in range(1, max_h + 1):
+            freq = h * f0
+            if freq > 7900:
+                break
+            amp_source = 1.0 / (h ** 0.8)
+            amp_form = formant_env(freq)
+            amp = amp_source * amp_form * env * 100.0
+            if amp < 1e-5:
+                continue
+            bin_f = freq / bin_hz
+            b = int(np.floor(bin_f))
+            frac = bin_f - b
+            for off in range(-2, 3):
+                idx = b + off
+                if idx < 0 or idx >= n_bins:
+                    continue
+                d = idx - bin_f
+                if abs(d) <= 2.0:
+                    w = 0.5 * (1.0 + np.cos(np.pi * d / 2.0))
+                else:
+                    w = 0.0
+                mag[idx, i] += amp * w
+    safe_mag = np.maximum(mag, 1e-10)
+    db = 20.0 * np.log10(safe_mag / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    db = np.where(np.isnan(db), -80.0, db)
+    return db

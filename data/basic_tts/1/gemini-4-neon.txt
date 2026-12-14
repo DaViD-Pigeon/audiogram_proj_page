@@ -1,0 +1,410 @@
+def draw():
+    T = 344
+    grid = np.full((513, T), -80.0)
+
+    sr = 16000.0
+    n_fft = 1024
+    df = sr / float(n_fft)
+    hop_sec = 64.0 / sr
+    win_sec = 400.0 / sr
+    freqs = np.arange(513, dtype=np.float64) * df
+
+    def interp_curve(knots, length):
+        out = np.zeros(length, dtype=np.float64)
+        n_k = len(knots)
+        k_idx = 0
+        for t in range(length):
+            tf = float(t)
+            if tf <= knots[0][0]:
+                out[t] = knots[0][1]
+                continue
+            if tf >= knots[n_k - 1][0]:
+                out[t] = knots[n_k - 1][1]
+                continue
+            while k_idx < n_k - 2 and tf > knots[k_idx + 1][0]:
+                k_idx += 1
+            x0 = float(knots[k_idx][0])
+            y0 = float(knots[k_idx][1])
+            x1 = float(knots[k_idx + 1][0])
+            y1 = float(knots[k_idx + 1][1])
+            if x1 <= x0:
+                out[t] = y1
+            else:
+                s = (tf - x0) / (x1 - x0)
+                w = 0.5 * (1.0 - np.cos(np.pi * s))
+                out[t] = y0 + (y1 - y0) * w
+        return out
+
+    def res_mag(f, fc, bw):
+        num = fc * fc + 0.25 * bw * bw
+        den = np.sqrt((fc * fc - f * f) ** 2 + (bw * f) ** 2)
+        return num / np.maximum(den, 1e-6)
+
+    # Pitch contour (Hz) for conversational wh-question: "What is it like?"
+    f0_knots = [
+        (0, 142.0),
+        (36, 142.0),
+        (50, 150.0),
+        (64, 162.0),
+        (80, 150.0),
+        (98, 144.0),
+        (118, 136.0),
+        (142, 132.0),
+        (150, 134.0),
+        (162, 128.0),
+        (181, 134.0),
+        (198, 148.0),
+        (215, 168.0),
+        (232, 158.0),
+        (252, 126.0),
+        (266, 114.0),
+        (343, 114.0),
+    ]
+    f0_track = interp_curve(f0_knots, T)
+    df0_dt = np.gradient(f0_track) / hop_sec
+
+    # Voicing amplitude contour
+    voice_knots = [
+        (0, 0.0),
+        (35, 0.0),
+        (41, 2.8),
+        (47, 3.2),
+        (56, 4.7),
+        (68, 4.8),
+        (75, 4.3),
+        (79, 2.8),
+        (82, 0.0),
+        (96, 0.0),
+        (100, 3.8),
+        (110, 3.9),
+        (118, 3.5),
+        (123, 3.1),
+        (137, 3.1),
+        (143, 3.5),
+        (150, 3.6),
+        (157, 3.2),
+        (161, 2.0),
+        (163, 0.0),
+        (179, 0.0),
+        (183, 3.0),
+        (194, 3.1),
+        (202, 5.1),
+        (216, 5.3),
+        (236, 4.9),
+        (254, 4.2),
+        (262, 3.2),
+        (265, 1.4),
+        (267, 0.0),
+        (343, 0.0),
+    ]
+    voice_amp = interp_curve(voice_knots, T)
+
+    # Formant trajectories (Hz)
+    f1_knots = [
+        (0, 280.0),
+        (42, 285.0),
+        (56, 635.0),
+        (70, 645.0),
+        (80, 340.0),
+        (96, 360.0),
+        (102, 425.0),
+        (114, 425.0),
+        (122, 270.0),
+        (138, 270.0),
+        (146, 430.0),
+        (155, 430.0),
+        (162, 310.0),
+        (179, 320.0),
+        (184, 330.0),
+        (195, 335.0),
+        (203, 755.0),
+        (218, 765.0),
+        (252, 405.0),
+        (258, 390.0),
+        (266, 300.0),
+        (343, 300.0),
+    ]
+    f2_knots = [
+        (0, 620.0),
+        (42, 630.0),
+        (56, 1120.0),
+        (70, 1140.0),
+        (80, 1680.0),
+        (96, 1840.0),
+        (102, 1960.0),
+        (114, 1950.0),
+        (122, 1740.0),
+        (138, 1740.0),
+        (146, 1920.0),
+        (155, 1910.0),
+        (162, 1740.0),
+        (176, 1650.0),
+        (182, 1080.0),
+        (195, 1060.0),
+        (203, 1210.0),
+        (218, 1230.0),
+        (252, 2150.0),
+        (259, 2220.0),
+        (266, 2260.0),
+        (343, 2260.0),
+    ]
+    f3_knots = [
+        (0, 2340.0),
+        (42, 2350.0),
+        (56, 2480.0),
+        (70, 2480.0),
+        (80, 2600.0),
+        (98, 2600.0),
+        (104, 2600.0),
+        (116, 2600.0),
+        (122, 2640.0),
+        (138, 2640.0),
+        (146, 2580.0),
+        (156, 2580.0),
+        (162, 2620.0),
+        (180, 2660.0),
+        (184, 2690.0),
+        (195, 2680.0),
+        (204, 2480.0),
+        (218, 2480.0),
+        (252, 2720.0),
+        (266, 2430.0),
+        (343, 2430.0),
+    ]
+    f4_knots = [
+        (0, 3450.0),
+        (70, 3480.0),
+        (110, 3580.0),
+        (150, 3560.0),
+        (190, 3520.0),
+        (218, 3500.0),
+        (256, 3620.0),
+        (343, 3580.0),
+    ]
+    f5_knots = [
+        (0, 4480.0),
+        (120, 4520.0),
+        (220, 4480.0),
+        (343, 4540.0),
+    ]
+
+    f1_track = interp_curve(f1_knots, T)
+    f2_track = interp_curve(f2_knots, T)
+    f3_track = interp_curve(f3_knots, T)
+    f4_track = interp_curve(f4_knots, T)
+    f5_track = interp_curve(f5_knots, T)
+
+    # Consonant modifiers
+    z_mod = interp_curve(
+        [(0, 0.0), (117, 0.0), (123, 0.88), (137, 0.88), (143, 0.0), (343, 0.0)],
+        T,
+    )
+    l_mod = interp_curve(
+        [(0, 0.0), (179, 0.0), (183, 1.0), (195, 1.0), (202, 0.0), (343, 0.0)],
+        T,
+    )
+
+    # Voiced harmonic synthesis
+    mag_voiced = np.zeros_like(grid)
+    for t in range(T):
+        v_amp = voice_amp[t]
+        if v_amp <= 1e-6:
+            continue
+
+        f0 = f0_track[t]
+        slope = np.abs(df0_dt[t])
+        n_harm = int(np.floor(7700.0 / f0))
+        if n_harm < 1:
+            continue
+
+        h_arr = np.arange(1, n_harm + 1, dtype=np.float64)
+        fh = h_arr * f0
+
+        f1 = f1_track[t]
+        f2 = f2_track[t]
+        f3 = f3_track[t]
+        f4 = f4_track[t]
+        f5 = f5_track[t]
+
+        lm = l_mod[t]
+        zm = z_mod[t]
+
+        b1 = 50.0 + 0.06 * f1
+        b2 = 85.0 + 30.0 * lm
+        b3 = 125.0 + 35.0 * lm
+        b4 = 200.0
+        b5 = 280.0
+
+        h_vt = (
+            res_mag(fh, f1, b1)
+            * res_mag(fh, f2, b2)
+            * res_mag(fh, f3, b3)
+            * res_mag(fh, f4, b4)
+            * res_mag(fh, f5, b5)
+        )
+
+        rad = (fh / 100.0) / np.sqrt(1.0 + (fh / 100.0) ** 2)
+        glot1 = (1.0 + (fh / 250.0) ** 2) ** (-0.42)
+        glot2 = (1.0 + (fh / 3200.0) ** 2) ** (-0.5)
+        hpc = 1.0 + 0.55 * ((fh / 2200.0) ** 2)
+        taper = 1.0 / (1.0 + (fh / 4600.0) ** 4)
+        src = rad * glot1 * glot2 * hpc * taper
+
+        notch = 1.0 - (0.72 * lm) * np.exp(-0.5 * ((fh - 2050.0) / 250.0) ** 2)
+        lz = (1.0 - zm) + zm / (1.0 + (fh / 420.0) ** 3)
+
+        ah = v_amp * src * h_vt * notch * lz
+        frame_pow = np.zeros(513, dtype=np.float64)
+
+        for idx in range(n_harm):
+            a_cur = ah[idx]
+            if a_cur <= 1e-5:
+                continue
+            f_cur = fh[idx]
+            broad = np.sqrt(1.0 + (win_sec * float(idx + 1) * slope / 35.0) ** 2)
+            t_eff = win_sec / broad
+            if t_eff < 0.008:
+                t_eff = 0.008
+            scale_e = np.sqrt(t_eff / win_sec)
+            half_bw = 2.0 / t_eff
+
+            k_lo = int(np.ceil((f_cur - half_bw) / df))
+            k_hi = int(np.floor((f_cur + half_bw) / df))
+            if k_lo < 0:
+                k_lo = 0
+            if k_hi > 512:
+                k_hi = 512
+            if k_lo <= k_hi:
+                u = (freqs[k_lo : k_hi + 1] - f_cur) * t_eff
+                kern = np.sinc(u) + 0.5 * np.sinc(u - 1.0) + 0.5 * np.sinc(u + 1.0)
+                kern = np.maximum(kern, 0.0)
+                contrib = a_cur * scale_e * kern
+                frame_pow[k_lo : k_hi + 1] = frame_pow[k_lo : k_hi + 1] + contrib * contrib
+
+        mag_voiced[:, t] = np.sqrt(frame_pow)
+
+    # Smooth deterministic time-frequency speckle for realistic noise texture
+    k_col = np.arange(513, dtype=np.float64)[:, np.newaxis]
+    t_row = np.arange(T, dtype=np.float64)[np.newaxis, :]
+    tex = np.zeros_like(grid)
+    wave_params = [
+        (0.51, 0.63, 0.4),
+        (0.77, -0.54, 1.7),
+        (0.93, 0.81, 2.9),
+        (-0.62, 0.97, 4.1),
+        (0.43, -0.89, 5.2),
+        (0.84, 0.47, 0.9),
+    ]
+    for ak, bt, ph in wave_params:
+        tex = tex + np.cos(ak * k_col + bt * t_row + ph)
+    speckle = np.exp(0.20 * (tex / np.sqrt(float(len(wave_params)))))
+
+    noise_pow = np.zeros_like(grid)
+
+    def add_noise_band(spec_1d, env_1d):
+        nonlocal noise_pow
+        comp = spec_1d[:, np.newaxis] * env_1d[np.newaxis, :]
+        noise_pow = noise_pow + comp * comp
+
+    # 1) /t/ release burst + brief aspiration ("What" -> "is")
+    t1_hp = ((freqs / 3400.0) ** 4) / (1.0 + (freqs / 3400.0) ** 4)
+    t1_burst_spec = (
+        t1_hp
+        * (
+            np.exp(-0.5 * ((freqs - 4800.0) / 1400.0) ** 2)
+            + 0.35 * np.exp(-0.5 * ((freqs - 6600.0) / 900.0) ** 2)
+        )
+        + 0.25 * np.exp(-0.5 * ((freqs - 1850.0) / 350.0) ** 2)
+    )
+    t1_burst_env = interp_curve(
+        [(0, 0.0), (90, 0.0), (93, 1.75), (95, 1.35), (98, 0.0), (343, 0.0)],
+        T,
+    )
+    add_noise_band(t1_burst_spec, t1_burst_env)
+
+    t1_asp_spec = (
+        0.75 * np.exp(-0.5 * ((freqs - 1900.0) / 360.0) ** 2)
+        + 0.65 * np.exp(-0.5 * ((freqs - 2600.0) / 420.0) ** 2)
+        + 0.55 * np.exp(-0.5 * ((freqs - 3700.0) / 700.0) ** 2)
+    )
+    t1_asp_env = interp_curve(
+        [(0, 0.0), (93, 0.0), (95, 0.55), (99, 0.0), (343, 0.0)],
+        T,
+    )
+    add_noise_band(t1_asp_spec, t1_asp_env)
+
+    # 2) /z/ alveolar sibilant frication ("is")
+    z_hp = ((freqs / 4200.0) ** 5) / (1.0 + (freqs / 4200.0) ** 5)
+    z_spec = z_hp * (
+        np.exp(-0.5 * ((freqs - 5700.0) / 1350.0) ** 2)
+        + 0.45 * np.exp(-0.5 * ((freqs - 7000.0) / 800.0) ** 2)
+    )
+    z_env = interp_curve(
+        [(0, 0.0), (118, 0.0), (123, 1.45), (137, 1.45), (143, 0.0), (343, 0.0)],
+        T,
+    )
+    add_noise_band(z_spec, z_env)
+
+    # 3) /t/ release burst + brief aspiration ("it" -> "like")
+    t2_burst_spec = (
+        t1_hp
+        * (
+            np.exp(-0.5 * ((freqs - 4750.0) / 1400.0) ** 2)
+            + 0.35 * np.exp(-0.5 * ((freqs - 6600.0) / 900.0) ** 2)
+        )
+        + 0.25 * np.exp(-0.5 * ((freqs - 1700.0) / 360.0) ** 2)
+    )
+    t2_burst_env = interp_curve(
+        [(0, 0.0), (174, 0.0), (176, 1.70), (178, 1.25), (181, 0.0), (343, 0.0)],
+        T,
+    )
+    add_noise_band(t2_burst_spec, t2_burst_env)
+
+    t2_asp_spec = (
+        0.65 * np.exp(-0.5 * ((freqs - 1600.0) / 380.0) ** 2)
+        + 0.65 * np.exp(-0.5 * ((freqs - 2650.0) / 450.0) ** 2)
+        + 0.50 * np.exp(-0.5 * ((freqs - 3700.0) / 700.0) ** 2)
+    )
+    t2_asp_env = interp_curve(
+        [(0, 0.0), (176, 0.0), (178, 0.50), (182, 0.0), (343, 0.0)],
+        T,
+    )
+    add_noise_band(t2_asp_spec, t2_asp_env)
+
+    # 4) /k/ fronted velar burst + decaying aspiration ("like")
+    k_hp = ((freqs / 700.0) ** 3) / (1.0 + (freqs / 700.0) ** 3)
+    k_burst_spec = k_hp * (
+        np.exp(-0.5 * ((freqs - 2650.0) / 460.0) ** 2)
+        + 0.38 * np.exp(-0.5 * ((freqs - 4800.0) / 900.0) ** 2)
+        + 0.14 * np.exp(-0.5 * ((freqs - 1150.0) / 300.0) ** 2)
+    )
+    k_burst_env = interp_curve(
+        [(0, 0.0), (282, 0.0), (285, 2.75), (287, 2.30), (290, 0.55), (293, 0.0), (343, 0.0)],
+        T,
+    )
+    add_noise_band(k_burst_spec, k_burst_env)
+
+    k_asp_hp = ((freqs / 1200.0) ** 3) / (1.0 + (freqs / 1200.0) ** 3)
+    k_asp_spec = k_asp_hp * (
+        0.90 * np.exp(-0.5 * ((freqs - 2550.0) / 380.0) ** 2)
+        + 0.55 * np.exp(-0.5 * ((freqs - 3550.0) / 500.0) ** 2)
+        + 0.45 * np.exp(-0.5 * ((freqs - 5100.0) / 950.0) ** 2)
+    )
+    k_asp_env = interp_curve(
+        [(0, 0.0), (285, 0.0), (288, 1.15), (294, 0.72), (300, 0.28), (305, 0.0), (343, 0.0)],
+        T,
+    )
+    add_noise_band(k_asp_spec, k_asp_env)
+
+    # 5) Subtle voiced upper-band breathiness
+    breath_hp = ((freqs / 2000.0) ** 3) / (1.0 + (freqs / 2000.0) ** 3)
+    breath_spec = breath_hp * np.exp(-0.5 * ((freqs - 3600.0) / 1400.0) ** 2)
+    breath_env = 0.032 * voice_amp * (1.0 - 0.7 * z_mod)
+    add_noise_band(breath_spec, breath_env)
+
+    mag_noise = np.sqrt(noise_pow) * speckle
+    mag_total = np.sqrt(mag_voiced * mag_voiced + mag_noise * mag_noise)
+
+    db_vals = 20.0 * np.log10(np.maximum(mag_total, 1e-4) / 100.0)
+    grid[:, :] = np.clip(db_vals, -80.0, 0.0)
+    return grid

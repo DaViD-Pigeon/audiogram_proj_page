@@ -1,0 +1,160 @@
+def draw():
+    f = np.arange(513) * 15.625
+    phones = dict()
+    phones["e"] = (500, 1450, 2510)
+    phones["eng"] = (540, 1320, 2440)
+    phones["en"] = (510, 1540, 2560)
+    phones["i"] = (290, 2220, 3030)
+    phones["I"] = (365, 2010, 2830)
+    phones["v"] = (285, 1770, 2350)
+    phones["ie"] = (510, 1950, 2770)
+    phones["ei"] = (475, 1930, 2640)
+    phones["u"] = (310, 800, 2320)
+    phones["o"] = (440, 990, 2450)
+    phones["w"] = (290, 885, 2250)
+    phones["a"] = (755, 1330, 2530)
+    phones["ae"] = (672, 1640, 2600)
+    phones["r"] = (397, 1330, 2080)
+    phones["ng"] = (335, 1610, 2380)
+    phones["n"] = (315, 1660, 2520)
+    phones["l"] = (360, 1500, 2570)
+    phones["m"] = (285, 1100, 2350)
+    phones["ing"] = (290, 2050, 2830)
+
+    seq = [
+        ("d", 9, 42, ["eng","eng","ng"], [108,119,143], 0.93, 0),
+        ("n", 10, 30, ["I","i","i"], [127,104,101], 0.82, 0),
+        ("zh", 17, 37, ["r","en","n"], [143,146,141], 1.00, 0),
+        ("j", 12, 36, ["v","ie","ie"], [111,116,143], 0.95, 0),
+        ("d", 7, 22, ["e","e","e"], [129,122,117], 0.61, 0),
+        ("l", 10, 52, ["ei","ei","i"], [154,131,93], 1.04, 0),
+        ("l", 7, 31, ["e","e","e"], [99,96,91], 0.62, 43),
+        ("n", 9, 32, ["I","i","i"], [122,102,109], 0.87, 0),
+        ("j", 13, 39, ["i","o","u"], [150,126,106], 0.88, 0),
+        ("sh", 21, 38, ["r","en","n"], [140,143,140], 1.00, 0),
+        ("t", 17, 35, ["I","i","i"], [122,99,102], 0.87, 0),
+        ("h", 13, 40, ["w","ei","I"], [150,129,103], 0.96, 0),
+        ("ch", 24, 35, ["r","u","u"], [141,142,141], 0.93, 0),
+        ("w", 8, 43, ["w","en","n"], [151,124,97], 1.02, 0),
+        ("t", 18, 47, ["I","i","i"], [103,109,129], 0.87, 39),
+        ("n", 11, 35, ["I","i","i"], [123,102,111], 0.85, 0),
+        ("m", 11, 44, ["I","i","ing"], [111,120,144], 0.95, 0),
+        ("b", 9, 44, ["a","ae","I"], [139,134,144], 0.93, 0),
+        ("m", 11, 55, ["a","a","a"], [134,148,178], 0.84, 0)
+    ]
+    total = 22 + sum(c + v + p for _, c, v, _, _, _, p in seq) + 27
+    canvas = np.zeros((513,total))
+    pos = 22
+
+    def blend(x):
+        x = np.clip(x,0.,1.)
+        return x*x*(3.-2.*x)
+
+    def sound(k, ff, pitch, vol, nas, lat, breath):
+        hs = np.arange(1, int(8000/pitch)+1)
+        hz = hs*pitch
+        def band(center,bw):
+            return 1.0/(1.+((hz-center)/bw)**2)
+        a,b,c = ff
+        spec = (9.0*(125./hz)**1.38 + 19.0*band(a,80.) +
+                (7.6 if b < 1850 else 6.7)*band(b,108.) +
+                3.25*band(c,140.) + 1.18*band(3520.,180.) +
+                0.52*band(4480.,215.) + 0.23*band(5350.,240.))
+        ns = (12.5*(120./hz)**1.75 + 9.*band(270.,65.) +
+              1.7*band(1030.,100.) + 2.25*band(b,117.) + 1.1*band(c,140.))
+        spec = (spec*(1.-nas) + ns*nas) * (1.-lat*0.77*band(1720.,185.))
+        hidx = np.floor(f/pitch + 0.5).astype(np.int32)
+        power = np.zeros_like(f)
+        for off in [-2,-1,0,1,2]:
+            idx = hidx + off
+            delta = (f - pitch*idx)*0.025
+            win = np.sinc(delta) + 0.5*(np.sinc(delta+1.)+np.sinc(delta-1.))
+            part = spec[np.clip(idx-1,0,hs.size-1)] * win * (idx>0) * (idx<=hs.size)
+            power += part*part
+        air = breath * (0.10 + 0.40*np.exp(-((f-b)/590.)**2) + 0.18*np.exp(-((f-c)/750.)**2)) * (1.-np.exp(-f/440.))*np.exp(-f/6300.)
+        canvas[:,k] += (vol*vol)*(power + air*air)
+
+    prev = np.array(phones["e"])
+    for si,(on,cl,vl,keys,notes,gain,pause) in enumerate(seq):
+        pa,pb,pc = [np.array(phones[s],dtype=np.float64) for s in keys]
+        son = on in ["n","m","w","l"]
+        endnas = keys[2] in ["n","ng","ing"]
+        startphrase = si == 0 or seq[si-1][6] > 0
+        endphrase = pause > 0 or si == len(seq)-1
+        nprev = notes[0] if startphrase else seq[si-1][4][2]
+        for j in range(cl+vl):
+            k = pos+j
+            x = (j+0.5)/cl
+            u = (j-cl+0.5)/vl
+            tone = np.interp(max(0.,u),[0.,0.46,1.],notes)
+            pitch = (tone if u>=0 else nprev+(notes[0]-nprev)*blend(x))
+            pitch *= 1.+0.005*np.sin(k*0.23)+0.006*np.sin(k*0.073)
+            if j<cl:
+                if son:
+                    ff = np.array(phones[on])
+                    ff = ff + (prev-ff)*(1.-blend(x/0.34))*0.55
+                    ff = ff + (pa-ff)*0.37*blend((x-0.55)/0.45)
+                    amp = (0.52 if on!="w" else 0.66)*(0.89+0.11*np.cos(2*np.pi*x))
+                    if startphrase:
+                        amp *= blend(x/0.52)
+                    sound(k,ff,pitch,gain*amp,0.9 if on in ["n","m"] else 0.,float(on=="l"),0.16)
+                else:
+                    center = 4200.
+                    width = 1470.
+                    top = 0.0
+                    if on in ["zh","sh","ch","j"]:
+                        center = 4550. if on=="j" else 2810.
+                        center += 210.*np.cos(x*np.pi)
+                        width = 1200. if on=="j" else 900.
+                        top = (2.75 if on!="sh" else 2.6)*blend((x-(0.23 if on!="sh" else 0.))/0.17)*(1.-0.78*blend((x-.73)/.27))
+                    if on in ["d","t","b"]:
+                        rel = 0.45 if on=="t" else 0.68
+                        top = (3.5 if on!="b" else 1.7)*np.exp(-((x-rel)/0.085)**2)
+                        if x>rel:
+                            top += (1.35 if on=="t" else 0.48)*(1.-(x-rel)/(1.-rel))
+                        if on=="b":
+                            center,width = 1120.,1220.
+                    if on=="h":
+                        center,width = 1280.+220.*(1.-x),730.
+                        top = 1.9*np.sin(np.pi*x)**0.72
+                    pat = (0.94*np.exp(-0.5*((f-center)/width)**2) + 0.38*np.exp(-0.5*((f-center*1.72)/(width*1.4))**2) + 0.12*np.exp(-((f-6200.)/2200.)**2))
+                    tex = (0.77+0.21*np.sin(f*0.009+k*1.71)+0.17*np.sin(f*.023-k*.92)+0.14*np.sin(f*.046+k*2.25))
+                    noise = top*gain*tex*pat*(1.-np.exp(-(f/700.)**2))
+                    canvas[:,k] += noise*noise
+            else:
+                pivot = 0.50
+                if endnas:
+                    pivot = 0.47
+                if u<pivot:
+                    ff = pa+(pb-pa)*blend(u/pivot)
+                else:
+                    ff = pb+(pc-pb)*blend((u-pivot)/(1.-pivot))
+                initial = pa
+                if son:
+                    initial = np.array(phones[on])
+                elif on in ["d","t"]:
+                    initial = np.array([330.,1760.,2850.])
+                elif on=="b":
+                    initial = np.array([320.,1030.,2350.])
+                elif on=="j":
+                    initial = np.array([280.,2160.,2990.])
+                ff = ff + 0.73*(initial-pa)*(1.-blend(u/.21))
+                nas = (0.87*blend((u-.53)/.43) if endnas else 0.)
+                if on in ["m","n"]:
+                    nas += .49*(1.-blend(u/.18))
+                amp = 0.90+0.10*np.sin(np.pi*u)
+                amp *= 1.-(0.44 if son else 0.76)*(1.-blend((j-cl+.55)/4.5))
+                if endphrase:
+                    amp *= 1.-0.98*blend((u-.70)/.30)
+                else:
+                    nxt = seq[si+1][0]
+                    amp *= 1.-(0.42 if nxt in ["m","n","l","w"] else 0.84)*blend((u-.81)/.19)
+                sound(k,ff,pitch,gain*amp,nas,0.,0.68 if endphrase else 0.41)
+        prev = pc
+        pos += cl+vl+pause
+    smooth = canvas*0.52
+    smooth[:,1:] += 0.21*canvas[:,:-1]
+    smooth[:,:-1] += 0.21*canvas[:,1:]
+    smooth[:,2:] += 0.03*canvas[:,:-2]
+    smooth[:,:-2] += 0.03*canvas[:,2:]
+    return np.clip(10.*np.log10(np.maximum(smooth,0.0001))-40.,-80.,0.).astype(np.float32)

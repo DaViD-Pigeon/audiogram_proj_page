@@ -1,0 +1,114 @@
+def draw():
+    grid = np.full((513, 1375), -80.0)
+    power = np.zeros_like(grid)
+    time = 0.004 * np.arange(1375)
+    freq = 15.625 * np.arange(513)
+    score = (
+        (71, 0.025, 0.177, 37.0),
+        (72, 0.176, 0.315, 38.0),
+        (74, 0.379, 0.571, 42.0),
+        (71, 0.634, 0.930, 39.0),
+        (69, 0.983, 1.825, 41.0),
+        (67, 1.865, 1.975, 35.0),
+        (71, 1.987, 2.167, 40.0),
+        (69, 2.173, 3.067, 42.0),
+        (67, 3.125, 3.241, 35.0),
+        (71, 3.275, 3.420, 40.0),
+        (69, 3.426, 3.815, 38.0),
+        (74, 4.373, 4.623, 39.0),
+        (74, 4.663, 4.936, 42.0),
+        (76, 4.976, 5.098, 39.0),
+        (78, 5.104, 5.238, 41.0),
+        (79, 5.238, 5.469, 44.0),
+    )
+    partials = (
+        1.0, 0.71, 0.53, 0.34, 0.24, 0.162, 0.113, 0.083,
+        0.062, 0.047, 0.035, 0.027, 0.020, 0.015, 0.011,
+        0.0085, 0.0064, 0.0048, 0.0035, 0.0026,
+    )
+
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
+    def bell(x):
+        return np.exp(-0.5 * x * x)
+
+    def reed_color(f):
+        return (0.72 + 0.45 * bell((f - 1100.0) / 340.0)
+                + 0.33 * bell((f - 2250.0) / 490.0)
+                + 0.24 * bell((f - 3380.0) / 580.0))
+
+    fcol = freq[:, np.newaxis]
+    air_band = (
+        0.24 * bell((fcol - 620.0) / 270.0)
+        + 0.76 * bell((fcol - 2450.0) / 1090.0)
+        + 0.32 * bell((fcol - 4550.0) / 1330.0)
+    ) * smooth(fcol / 340.0)
+
+    for i, (pitch, start, stop, level) in enumerate(score):
+        duration = stop - start
+        gap = start - score[i - 1][2] if i else 1.0
+        tongue = 0.38 + 0.62 * smooth(gap / 0.056)
+        a = int(np.searchsorted(time, start - 0.012))
+        b = int(np.searchsorted(time, stop + 0.013))
+        t = time[a:b] - start
+        age = np.maximum(t, 0.0)
+        pos = np.clip(t / duration, 0.0, 1.0)
+        attack = smooth((t + 0.009) / (0.022 + 0.014 * tongue))
+        release = smooth((duration + 0.012 - t) /
+                         (0.024 + 0.009 * smooth(duration / 0.4)))
+        body = attack * release
+        grow = smooth(duration / 0.53)
+        breath = (1.0 + (0.045 + 0.10 * grow) * np.sin(np.pi * pos)
+                  - (0.055 + 0.06 * grow) * pos)
+        phase = 2.0 * np.pi * ((4.82 + 0.11 * np.sin(i * 1.6)) * age
+                              + 0.21 * age * age) + 0.39 * i
+        vib = smooth((age - 0.060) / 0.25)
+        depth = (5.0 + 15.0 * grow) * vib
+        fall = (9.0 if i in (4, 7, 10, 15) else 3.5)
+        cents = (-(7.0 + 9.0 * tongue) * np.exp(-age / 0.034)
+                 + 2.8 * np.sin(i * 1.91)
+                 + depth * np.sin(phase)
+                 + 1.15 * np.sin(2.0 * np.pi * 8.3 * age + i * 0.8)
+                 - fall * smooth((pos - 0.85) / 0.15))
+        f0 = 440.0 * np.exp2((pitch - 69.0) / 12.0)
+        fundamental = f0 * np.exp2(cents / 1200.0)
+        amplitude = (level * body * breath *
+                     (1.0 + (0.012 + 0.024 * vib) * np.sin(phase - 0.68)))
+        bite = bell((t - 0.025) / 0.017) * tongue
+        sheen = (0.24 * bite + 0.09 * grow * np.sin(np.pi * pos)
+                 - 0.16 * smooth((pos - 0.76) / 0.24))
+        for h, ratio in enumerate(partials, 1):
+            center = h * fundamental
+            if np.min(center) > 8200.0:
+                break
+            lo = max(0, int(np.floor(np.min(center) / 15.625)) - 29)
+            hi = min(513, int(np.ceil(np.max(center) / 15.625)) + 30)
+            if lo >= hi:
+                continue
+            sweep = np.gradient(center) * (0.025 / 0.004)
+            width = np.sqrt(1.0 + (sweep / 104.0) ** 2)
+            x = (freq[lo:hi, np.newaxis] - center) * (0.025 / width)
+            line = np.sinc(x) + 0.5 * (np.sinc(x - 1.0) + np.sinc(x + 1.0))
+            line *= smooth((10.0 - np.abs(x)) / 2.0)
+            overtone = (ratio * reed_color(center) / reed_color(f0)
+                        * np.exp(sheen * np.log(h))
+                        * (1.0 + 0.035 * np.log(h) *
+                           np.sin(phase + 0.71 * h)))
+            peak = amplitude * overtone / np.sqrt(width)
+            skirt = 0.00024 * bell(x / 1.9) * (0.55 + bite)
+            power[lo:hi, a:b] += (line * line + skirt) * (peak * peak)
+
+        airy_attack = tongue * bell((t - 0.007) / 0.013)
+        airy_envelope = (0.096 * body + 0.22 * airy_attack *
+                         smooth((t + 0.011) / 0.013) * release)
+        texture = (1.0 + 0.34 * np.sin(0.0547 * fcol + 129.0 * t + i * 2.2)
+                   * np.cos(0.0171 * fcol - 173.0 * t)
+                   + 0.21 * np.cos(0.1319 * fcol + 237.0 * t + 0.016 * fcol * t))
+        air = air_band * airy_envelope * texture
+        power[:, a:b] += air * air
+
+    grid[:, :] = np.clip(20.0 * np.log10(np.maximum(np.sqrt(power), 0.01) / 100.0),
+                         -80.0, 0.0)
+    return grid

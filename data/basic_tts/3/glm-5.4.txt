@@ -1,0 +1,144 @@
+def draw():
+    sr = 16000.0
+    nfft = 1024
+    freqs = np.arange(513) * sr / nfft
+    base = 175.0
+    frames = []
+
+    def sil(ms):
+        for _ in range(int(round(ms / 4.0))):
+            frames.append(('sil',))
+
+    def tf0(u, tone):
+        if tone == 1:
+            return 1.12
+        if tone == 2:
+            return 0.82 + 0.42 * u
+        if tone == 3:
+            w = max(0.0, (u - 0.45) / 0.55)
+            return 0.70 + 0.30 * w
+        if tone == 4:
+            return 1.28 - 0.55 * u
+        return 0.95
+
+    def vow(ms, f1a, f1b, f2a, f2b, f3a, f3b, tone, amp, nasal=0.0):
+        n = int(round(ms / 4.0))
+        for i in range(n):
+            u = (i + 0.5) / n
+            f1 = f1a + (f1b - f1a) * u
+            f2 = f2a + (f2b - f2a) * u
+            f3 = f3a + (f3b - f3a) * u
+            a = amp
+            if nasal > 0.0 and u > 1.0 - nasal:
+                w = min(1.0, (u - (1.0 - nasal)) / (nasal * 0.7))
+                f1 = f1 * (1 - w) + 300.0 * w
+                f2 = f2 * (1 - w) + 1000.0 * w
+                f3 = f3 * (1 - w) + 2350.0 * w
+                a = amp * (1.0 - 0.35 * w)
+            r = min(1.0, (u + 0.02) / 0.12, (1.02 - u) / 0.15)
+            a *= max(0.05, r) ** 0.7
+            f0 = base * tf0(u, tone)
+            frames.append(('v', f0, f1, f2, f3, a))
+
+    def fric(ms, lo, hi, amp):
+        n = int(round(ms / 4.0))
+        for i in range(n):
+            u = (i + 0.5) / n
+            r = min(1.0, (u + 0.05) / 0.25, (1.05 - u) / 0.3)
+            frames.append(('n', lo, hi, amp * max(0.05, r)))
+
+    def burst(ms, lo, hi, amp):
+        n = int(round(ms / 4.0))
+        for i in range(n):
+            u = (i + 0.5) / n
+            frames.append(('n', lo, hi, amp * max(0.05, 1.0 - u)))
+
+    def vbar(ms, amp):
+        n = int(round(ms / 4.0))
+        for i in range(n):
+            u = (i + 0.5) / n
+            frames.append(('v', base * 0.9, 250.0, 900.0, 2300.0, amp * (0.4 + 0.6 * u)))
+
+    # ---- timeline: kan si | mei you fang xiang de | jing zheng | fang fu | bo yun jian ri ----
+    sil(150)
+    # kan4
+    burst(45, 1500, 5000, 10); fric(55, 1000, 6000, 7)
+    vow(170, 780, 760, 1250, 1150, 2500, 2450, 4, 1.0, nasal=0.35)
+    # si4
+    fric(150, 4200, 8000, 12)
+    vow(150, 380, 360, 2100, 2150, 2600, 2600, 4, 0.85)
+    sil(70)
+    # mei2
+    vow(60, 280, 280, 1000, 1000, 2300, 2300, 2, 0.5)
+    vow(190, 520, 380, 1900, 2250, 2550, 2700, 2, 0.95)
+    # you3
+    vow(40, 300, 380, 2100, 1500, 2600, 2600, 3, 0.5)
+    vow(190, 480, 420, 1000, 1250, 2500, 2500, 3, 0.9)
+    # fang1
+    fric(90, 1200, 7000, 8)
+    vow(210, 760, 740, 1200, 1150, 2500, 2450, 1, 1.0, nasal=0.3)
+    # xiang4
+    fric(110, 2600, 6000, 10)
+    vow(210, 320, 760, 2200, 1200, 2700, 2500, 4, 1.0, nasal=0.25)
+    # de (neutral)
+    vow(90, 480, 460, 1500, 1450, 2450, 2450, 5, 0.45)
+    sil(60)
+    # jing4
+    burst(50, 2500, 6000, 11); fric(50, 2800, 6500, 8)
+    vow(190, 350, 330, 2000, 2050, 2600, 2600, 4, 0.95, nasal=0.3)
+    # zheng1
+    burst(55, 1800, 5000, 11); fric(55, 2000, 5500, 8)
+    vow(210, 480, 470, 1300, 1280, 2500, 2450, 1, 1.0, nasal=0.3)
+    sil(60)
+    # fang3
+    fric(80, 1200, 7000, 8)
+    vow(190, 760, 740, 1200, 1150, 2500, 2450, 3, 0.9, nasal=0.3)
+    # fu2
+    fric(75, 1200, 6500, 8)
+    vow(170, 300, 290, 850, 820, 2300, 2300, 2, 0.9)
+    sil(60)
+    # bo1
+    vbar(35, 0.4)
+    vow(170, 480, 460, 950, 900, 2500, 2450, 1, 0.95)
+    # yun2
+    vow(45, 300, 300, 1900, 1850, 2500, 2500, 2, 0.5)
+    vow(185, 320, 300, 1800, 1700, 2500, 2450, 2, 0.9, nasal=0.3)
+    # jian4
+    burst(50, 2500, 6000, 11); fric(45, 2800, 6500, 8)
+    vow(200, 320, 760, 2200, 1250, 2700, 2500, 4, 1.0, nasal=0.3)
+    # ri4
+    vow(60, 350, 340, 1600, 1600, 2500, 2500, 4, 0.5)
+    vow(150, 340, 330, 1600, 1650, 2500, 2500, 4, 0.85)
+    sil(250)
+
+    T = len(frames)
+    S = np.zeros((513, T))
+    kk = np.arange(513)
+    for t in range(T):
+        fr = frames[t]
+        col = np.zeros(513)
+        if fr[0] == 'v':
+            _, f0, F1, F2, F3, a = fr
+            f0 = f0 * (1.0 + 0.008 * np.sin(2 * np.pi * 5.0 * t * 0.004))
+            nh = int(7800.0 / f0)
+            hn = np.arange(1, nh + 1)
+            fh = hn * f0
+            env = (np.exp(-0.5 * ((fh - F1) / 95.0) ** 2)
+                   + 0.7 * np.exp(-0.5 * ((fh - F2) / 120.0) ** 2)
+                   + 0.45 * np.exp(-0.5 * ((fh - F3) / 170.0) ** 2)
+                   + 0.22 * np.exp(-0.5 * ((fh - 3600.0) / 300.0) ** 2))
+            tilt = 1.0 / (1.0 + 0.10 * hn)
+            ah = env * tilt * a * 42.0
+            w = 1.1
+            col = np.sum(ah[None, :] * np.exp(-0.5 * ((freqs[:, None] - fh[None, :]) / w) ** 2), axis=1)
+            r = np.fmod(np.abs(np.sin(kk * 12.9898 + t * 7.233)) * 43758.5453, 1.0)
+            col = col + 0.35 * a * r
+        elif fr[0] == 'n':
+            _, lo, hi, a = fr
+            r = np.fmod(np.abs(np.sin(kk * 12.9898 + t * 7.233)) * 43758.5453, 1.0)
+            band = (1.0 / (1.0 + np.exp(-(freqs - lo) / 150.0))) * (1.0 / (1.0 + np.exp((freqs - hi) / 300.0)))
+            col = a * r * band
+        S[:, t] = col
+    db = 20.0 * np.log10(np.maximum(S, 1e-6) / 100.0)
+    db = np.clip(db, -80.0, 0.0)
+    return db

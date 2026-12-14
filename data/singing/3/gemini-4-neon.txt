@@ -1,0 +1,479 @@
+def draw():
+    sr = 16000.0
+    n_fft = 1024
+    win_len = 400
+    hop = 64
+    n_bins = 513
+    n_frames = 1171
+
+    df = sr / n_fft
+    dt = hop / sr
+    t = np.arange(n_frames, dtype=np.float64) * dt
+    freqs = np.arange(n_bins, dtype=np.float64) * df
+    u_scale = win_len / float(n_fft)
+
+    def midi_to_hz(m):
+        return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
+
+    def smooth_interp(x, pts):
+        ts = np.array([p[0] for p in pts], dtype=np.float64)
+        vs = np.array([p[1] for p in pts], dtype=np.float64)
+        out = np.empty_like(x, dtype=np.float64)
+        out[x <= ts[0]] = vs[0]
+        out[x >= ts[-1]] = vs[-1]
+        for i in range(len(ts) - 1):
+            t0 = ts[i]
+            t1 = ts[i + 1]
+            v0 = vs[i]
+            v1 = vs[i + 1]
+            mask = (x >= t0) & (x <= t1)
+            if t1 > t0:
+                alpha = (x[mask] - t0) / (t1 - t0)
+                s = 0.5 - 0.5 * np.cos(np.pi * alpha)
+                out[mask] = v0 + (v1 - v0) * s
+            else:
+                out[mask] = v1
+        return out
+
+    def resonator(f, F, B):
+        return (F * F) / np.sqrt((F * F - f * f) ** 2 + (B * f) ** 2)
+
+    # Pitch contour (MIDI) following exact score timing with natural legato and onset scoop
+    midi_pts = [
+        (0.000, 65.72),
+        (0.130, 65.72),
+        (0.220, 66.00),
+        (1.450, 66.00),
+        (1.750, 58.78),
+        (1.800, 58.78),
+        (1.880, 59.00),
+        (2.742, 59.00),
+        (2.808, 71.00),
+        (3.388, 71.00),
+        (3.442, 69.00),
+        (4.058, 69.00),
+        (4.112, 68.00),
+        (4.325, 68.00),
+        (4.350, 67.88),
+        (4.385, 68.00),
+        (4.684, 68.00),
+    ]
+    midi_base = smooth_interp(t, midi_pts)
+    f0_base = midi_to_hz(midi_base)
+
+    # Delayed natural female singing vibrato (cents)
+    vib_depth = smooth_interp(t, [
+        (0.000, 0.0),
+        (0.420, 4.0),
+        (0.840, 44.0),
+        (1.160, 40.0),
+        (1.420, 10.0),
+        (1.460, 0.0),
+        (2.120, 0.0),
+        (2.480, 34.0),
+        (2.660, 12.0),
+        (2.820, 4.0),
+        (2.960, 16.0),
+        (3.140, 48.0),
+        (3.320, 12.0),
+        (3.480, 6.0),
+        (3.640, 38.0),
+        (3.980, 36.0),
+        (4.120, 18.0),
+        (4.320, 8.0),
+        (4.460, 18.0),
+        (4.630, 8.0),
+    ])
+    vib_phase = 2.0 * np.pi * (5.55 * t + 0.14 * np.sin(0.9 * t))
+    vib_wave = np.sin(vib_phase)
+    f0 = f0_base * (2.0 ** ((vib_depth * vib_wave) / 1200.0))
+
+    # Female vocal tract formants (Hz) for: "far" (/f A r/) | "wherever" (/w E r E v @`/) | "you" (/j u/)
+    F1 = smooth_interp(t, [
+        (0.000, 560.0),
+        (0.130, 560.0),
+        (0.195, 780.0),
+        (1.060, 785.0),
+        (1.260, 500.0),
+        (1.450, 490.0),
+        (1.780, 355.0),
+        (1.860, 355.0),
+        (2.010, 630.0),
+        (2.560, 630.0),
+        (2.740, 480.0),
+        (2.790, 485.0),
+        (2.900, 665.0),
+        (3.290, 660.0),
+        (3.370, 390.0),
+        (3.425, 395.0),
+        (3.500, 560.0),
+        (3.950, 545.0),
+        (4.270, 525.0),
+        (4.360, 405.0),
+        (4.480, 442.0),
+        (4.684, 442.0),
+    ])
+
+    F2 = smooth_interp(t, [
+        (0.000, 1040.0),
+        (0.130, 1040.0),
+        (0.195, 1220.0),
+        (1.060, 1230.0),
+        (1.260, 1380.0),
+        (1.450, 1390.0),
+        (1.780, 720.0),
+        (1.860, 730.0),
+        (2.020, 2050.0),
+        (2.560, 2040.0),
+        (2.740, 1390.0),
+        (2.790, 1410.0),
+        (2.900, 2080.0),
+        (3.290, 2060.0),
+        (3.370, 1260.0),
+        (3.425, 1280.0),
+        (3.500, 1500.0),
+        (3.950, 1460.0),
+        (4.270, 1440.0),
+        (4.360, 2550.0),
+        (4.480, 960.0),
+        (4.684, 950.0),
+    ])
+
+    F3 = smooth_interp(t, [
+        (0.000, 2650.0),
+        (0.130, 2650.0),
+        (0.200, 2760.0),
+        (1.050, 2740.0),
+        (1.250, 1820.0),
+        (1.450, 1800.0),
+        (1.780, 2500.0),
+        (1.870, 2520.0),
+        (2.020, 2860.0),
+        (2.550, 2840.0),
+        (2.735, 1810.0),
+        (2.795, 1840.0),
+        (2.910, 2900.0),
+        (3.290, 2880.0),
+        (3.375, 2380.0),
+        (3.430, 2360.0),
+        (3.510, 2180.0),
+        (3.860, 2040.0),
+        (4.120, 1870.0),
+        (4.270, 1860.0),
+        (4.360, 3200.0),
+        (4.480, 2560.0),
+        (4.684, 2550.0),
+    ])
+
+    F4 = smooth_interp(t, [
+        (0.000, 3650.0),
+        (1.100, 3650.0),
+        (1.300, 3550.0),
+        (1.800, 3600.0),
+        (2.050, 3740.0),
+        (2.750, 3560.0),
+        (2.950, 3760.0),
+        (3.450, 3620.0),
+        (4.250, 3580.0),
+        (4.360, 3850.0),
+        (4.500, 3600.0),
+        (4.684, 3600.0),
+    ])
+
+    F5 = smooth_interp(t, [
+        (0.000, 4600.0),
+        (2.050, 4700.0),
+        (2.950, 4720.0),
+        (3.500, 4600.0),
+        (4.684, 4600.0),
+    ])
+
+    B1 = smooth_interp(t, [
+        (0.000, 82.0),
+        (1.100, 84.0),
+        (1.300, 78.0),
+        (1.850, 72.0),
+        (2.050, 80.0),
+        (2.900, 88.0),
+        (3.400, 82.0),
+        (4.480, 74.0),
+        (4.684, 74.0),
+    ])
+    B2 = smooth_interp(t, [
+        (0.000, 115.0),
+        (1.850, 100.0),
+        (2.050, 125.0),
+        (2.900, 135.0),
+        (3.500, 125.0),
+        (4.480, 105.0),
+        (4.684, 105.0),
+    ])
+    B3 = np.full(n_frames, 168.0, dtype=np.float64)
+    B4 = np.full(n_frames, 225.0, dtype=np.float64)
+    B5 = np.full(n_frames, 310.0, dtype=np.float64)
+
+    # Vocal RMS amplitude envelope (physical waveform RMS scale)
+    target_rms = smooth_interp(t, [
+        (0.000, 0.000),
+        (0.118, 0.000),
+        (0.158, 0.145),
+        (0.550, 0.185),
+        (1.040, 0.175),
+        (1.240, 0.125),
+        (1.370, 0.075),
+        (1.444, 0.000),
+        (1.796, 0.000),
+        (1.832, 0.088),
+        (1.940, 0.122),
+        (2.150, 0.142),
+        (2.550, 0.138),
+        (2.740, 0.082),
+        (2.795, 0.095),
+        (2.890, 0.205),
+        (3.240, 0.212),
+        (3.345, 0.115),
+        (3.395, 0.056),
+        (3.435, 0.070),
+        (3.500, 0.182),
+        (3.960, 0.178),
+        (4.110, 0.158),
+        (4.280, 0.145),
+        (4.345, 0.105),
+        (4.420, 0.155),
+        (4.535, 0.142),
+        (4.624, 0.000),
+        (4.684, 0.000),
+    ])
+
+    # Subtle amplitude vibrato in phase with pitch vibrato
+    amp_vib = 1.0 + 0.06 * (vib_depth / 45.0) * vib_wave
+    target_rms = target_rms * amp_vib
+
+    # Spectral tilt exponent (warmer/softer on low B3, brighter on soaring high B4/A4)
+    tilt_exp = smooth_interp(t, [
+        (0.000, 0.94),
+        (1.450, 0.98),
+        (1.800, 1.18),
+        (2.680, 1.14),
+        (2.860, 0.86),
+        (3.320, 0.86),
+        (3.500, 0.92),
+        (4.100, 0.96),
+        (4.480, 1.04),
+        (4.684, 1.06),
+    ])
+
+    # Singer's formant / brilliance presence boost (dB) on strong vowels
+    pres_db = smooth_interp(t, [
+        (0.000, 4.5),
+        (1.150, 4.5),
+        (1.350, 2.0),
+        (1.800, 1.5),
+        (2.680, 2.0),
+        (2.880, 6.0),
+        (3.300, 6.0),
+        (3.480, 4.8),
+        (4.150, 3.8),
+        (4.480, 2.2),
+        (4.684, 2.0),
+    ])
+
+    # Voiced fricative /v/ upper-harmonic muffling (voice bar)
+    v_muffle = smooth_interp(t, [
+        (0.000, 0.0),
+        (3.310, 0.0),
+        (3.368, 0.88),
+        (3.418, 0.88),
+        (3.465, 0.0),
+        (4.684, 0.0),
+    ])
+
+    tail_poles = np.array([9100.0 + 1150.0 * k for k in range(18)], dtype=np.float64)
+
+    def eval_envelope(f, idx_mask=None):
+        if idx_mask is None:
+            f1, f2, f3, f4, f5 = F1, F2, F3, F4, F5
+            b1, b2, b3, b4, b5 = B1, B2, B3, B4, B5
+            te = tilt_exp
+            pdb = pres_db
+        else:
+            f1, f2, f3, f4, f5 = F1[idx_mask], F2[idx_mask], F3[idx_mask], F4[idx_mask], F5[idx_mask]
+            b1, b2, b3, b4, b5 = B1[idx_mask], B2[idx_mask], B3[idx_mask], B4[idx_mask], B5[idx_mask]
+            te = tilt_exp[idx_mask]
+            pdb = pres_db[idx_mask]
+
+        vt = (
+            resonator(f, f1, b1)
+            * resonator(f, f2, b2)
+            * resonator(f, f3, b3)
+            * resonator(f, f4, b4)
+            * resonator(f, f5, b5)
+            * resonator(f, 5650.0, 450.0)
+            * resonator(f, 6800.0, 600.0)
+            * resonator(f, 7950.0, 750.0)
+        )
+        # Smooth higher-pole correction tail for poles above Nyquist
+        hpc = np.ones_like(f, dtype=np.float64)
+        for fp in tail_poles:
+            hpc *= 1.0 / (1.0 - (f / fp) ** 2)
+
+        # Glottal source derivative + upper return-phase rolloff
+        src = 1.0 / ((1.0 + (f / 260.0) ** 2) ** (0.5 * te))
+        src = src / np.sqrt(1.0 + (f / 4200.0) ** 4)
+
+        # Gentle singer's presence resonance around 3.2 kHz
+        pres = 10.0 ** ((pdb / 20.0) * np.exp(-0.5 * ((f - 3250.0) / 680.0) ** 2))
+        return vt * hpc * src * pres
+
+    # Compute vowel normalization RMS using un-vibratoed base pitch (preserves vibrato shimmer)
+    rms_sq_base = np.zeros(n_frames, dtype=np.float64)
+    max_harm = 32
+    for h in range(1, max_harm + 1):
+        fh = h * f0_base
+        m = fh < 7800.0
+        if np.any(m):
+            val = eval_envelope(fh[m], m)
+            rms_sq_base[m] += 0.5 * (val * val)
+    rms_norm = np.sqrt(np.maximum(rms_sq_base, 1e-12))
+
+    # Draw voiced harmonics directly using exact 400-sample Hann window mainlobe
+    spec_power = np.zeros((n_bins, n_frames), dtype=np.float64)
+    voiced_active = target_rms > 1e-5
+
+    for h in range(1, max_harm + 1):
+        fh = h * f0
+        m = voiced_active & (fh < 7800.0)
+        if not np.any(m):
+            continue
+        t_idx = np.nonzero(m)[0]
+        f_sub = fh[m]
+
+        env_val = eval_envelope(f_sub, m)
+        amp = (env_val / rms_norm[m]) * target_rms[m]
+
+        # Apply /v/ upper-harmonic voice-bar muffling
+        vm = v_muffle[m]
+        if np.any(vm > 0.0):
+            lp = 1.0 / (1.0 + (f_sub / 650.0) ** 3)
+            amp = amp * (1.0 - vm * (1.0 - lp))
+
+        # Prevent individual harmonic over-peaking
+        amp = np.minimum(amp, 0.58)
+
+        b_h = f_sub / df
+        k_center = np.round(b_h).astype(np.int64)
+        for dk in range(-5, 6):
+            k_bin = k_center + dk
+            valid = (k_bin >= 0) & (k_bin < n_bins)
+            if not np.any(valid):
+                continue
+            kb = k_bin[valid]
+            ti = t_idx[valid]
+            u = (kb - b_h[valid]) * u_scale
+            in_lobe = np.abs(u) < 2.0
+            if not np.any(in_lobe):
+                continue
+            kb = kb[in_lobe]
+            ti = ti[in_lobe]
+            u_in = u[in_lobe]
+            w = np.sinc(u_in) + 0.5 * np.sinc(u_in - 1.0) + 0.5 * np.sinc(u_in + 1.0)
+            w = np.maximum(w, 0.0)
+            contrib = amp[valid][in_lobe] * w
+            spec_power[kb, ti] += contrib * contrib
+
+    # Deterministic fine-grained 2D texture for realistic fricative & aspiration noise
+    kk = np.arange(n_bins, dtype=np.float64)[:, None]
+    tt = np.arange(n_frames, dtype=np.float64)[None, :]
+    tex = (
+        0.34 * np.sin(1.713 * kk + 2.389 * tt + 0.41 * kk * (tt % 7.0))
+        + 0.33 * np.cos(3.147 * kk - 1.619 * tt + 0.29 * (kk % 11.0) * tt)
+        + 0.33 * np.sin(0.877 * kk + 4.231 * tt + 0.17 * kk * tt)
+    )
+    speckle = np.clip(0.95 + 0.52 * tex, 0.35, 1.65)
+
+    # 1. Voiceless labiodental fricative /f/ at onset of "far" (0.038 - 0.145 s)
+    f_env = smooth_interp(t, [
+        (0.000, 0.000),
+        (0.038, 0.000),
+        (0.064, 0.0046),
+        (0.114, 0.0044),
+        (0.146, 0.000),
+        (4.684, 0.000),
+    ])
+    # Broadband /f/ spectral shape (gentle rise above 1.2 kHz, broad plateau 2-6.8 kHz)
+    f_shape = (
+        (1.0 / (1.0 + (1350.0 / np.maximum(freqs, 1.0)) ** 3))
+        * (1.0 / (1.0 + (freqs / 7200.0) ** 4))
+        * (0.72 + 0.38 * np.exp(-0.5 * ((freqs - 4200.0) / 1800.0) ** 2))
+    )
+    f_noise = f_shape[:, None] * f_env[None, :] * speckle
+
+    # 2. Voiced labiodental fricative /v/ noise in "where-ev-er" (3.33 - 3.45 s)
+    v_env = smooth_interp(t, [
+        (0.000, 0.000),
+        (3.325, 0.000),
+        (3.368, 0.0034),
+        (3.418, 0.0032),
+        (3.455, 0.000),
+        (4.684, 0.000),
+    ])
+    v_noise = f_shape[:, None] * v_env[None, :] * speckle
+
+    # 3. Subtle breathy onset /hw/ puff at start of "wherever" (1.796 - 1.850 s)
+    hw_env = smooth_interp(t, [
+        (0.000, 0.000),
+        (1.796, 0.000),
+        (1.816, 0.0018),
+        (1.852, 0.000),
+        (4.684, 0.000),
+    ])
+    hw_shape = np.exp(-0.5 * ((freqs - 1600.0) / 950.0) ** 2) * (1.0 / (1.0 + (500.0 / np.maximum(freqs, 1.0)) ** 3))
+    hw_noise = hw_shape[:, None] * hw_env[None, :] * speckle
+
+    # 4. Vocal-tract-shaped glottal aspiration (natural female voice breathiness)
+    asp_level = smooth_interp(t, [
+        (0.000, 0.000),
+        (0.130, 0.000),
+        (0.175, 0.0012),
+        (1.150, 0.0011),
+        (1.430, 0.0006),
+        (1.448, 0.000),
+        (1.800, 0.000),
+        (1.850, 0.0017),
+        (2.650, 0.0015),
+        (2.860, 0.0013),
+        (3.320, 0.0012),
+        (3.480, 0.0012),
+        (4.250, 0.0011),
+        (4.450, 0.0010),
+        (4.624, 0.000),
+        (4.684, 0.000),
+    ])
+    # Formant-filtered upper-band aspiration (F2/F3/F4 peaks)
+    f_col = freqs[:, None]
+    asp_filt = (
+        (1.0 / (1.0 + (1100.0 / np.maximum(f_col, 1.0)) ** 3))
+        * (1.0 / (1.0 + (f_col / 6400.0) ** 4))
+        * (
+            0.35
+            + 0.45 * np.exp(-0.5 * ((f_col - F2[None, :]) / 240.0) ** 2)
+            + 0.60 * np.exp(-0.5 * ((f_col - F3[None, :]) / 280.0) ** 2)
+            + 0.55 * np.exp(-0.5 * ((f_col - F4[None, :]) / 350.0) ** 2)
+        )
+    )
+    asp_noise = asp_filt * asp_level[None, :] * speckle
+
+    # Combine harmonic power and independent noise powers
+    spec_power += f_noise * f_noise + v_noise * v_noise + hw_noise * hw_noise + asp_noise * asp_noise
+    mag = np.sqrt(spec_power)
+
+    # Convert normalized STFT amplitude (magnitude / 100) to dB in [-80, 0]
+    db = 20.0 * np.log10(np.maximum(mag, 1e-4))
+    db = np.clip(db, -80.0, 0.0)
+
+    # Enforce clean leading, mid-phrase rest, and trailing silence
+    db[:, :9] = -80.0
+    db[:, 364:448] = -80.0
+    db[:, 1158:] = -80.0
+
+    return db.astype(np.float32)
